@@ -19,7 +19,7 @@ import { Anim } from "@/engine/renderable/entity/Anim";
 import { MoveSoundFxPlugin } from "@/engine/renderable/entity/plugin/MoveSoundFxPlugin";
 import { VehicleDisguisePlugin } from "@/engine/renderable/entity/plugin/VehicleDisguisePlugin";
 import { ChronoSparkleFxPlugin } from "@/engine/renderable/entity/plugin/ChronoSparkleFxPlugin";
-import { TntFxPlugin } from "@/engine/renderable/entity/plugin/TntFxPlugin";
+import { BombClock, TntFxPlugin } from "@/engine/renderable/entity/plugin/TntFxPlugin";
 import { DesignatorBeamPlugin } from "@/engine/renderable/entity/plugin/DesignatorBeamPlugin";
 import { MindControlLinkPlugin } from "@/engine/renderable/entity/plugin/MindControlLinkPlugin";
 import { DrainLinkPlugin } from "@/engine/renderable/entity/plugin/DrainLinkPlugin";
@@ -176,7 +176,8 @@ export class RenderableFactory {
     private bridgeImageCache: Map<any, any>;
     /** `game.currentTick`. Of the tester tools only UnitMovementTester runs a Game and passes it. */
     private currentTick?: () => number;
-    constructor(localPlayer: LocalPlayer, unitSelection: UnitSelection, alliances: Alliances, rules: Rules, art: Art, mapRenderable: MapRenderable | null, imageFinder: ImageFinder, palettes: Palettes, voxels: Voxels, voxelAnims: VoxelAnims, theater: Theater, camera: Camera, lighting: Lighting, lightingDirector: LightingDirector, debugWireframes: DebugWireframes, debugText: DebugText, gameSpeed: GameSpeed, worldSound: WorldSound | null, strings: Strings, flyerHelperOpt: FlyerHelperOpt, hiddenObjectsOpt: HiddenObjectsOpt, vxlBuilderFactory: VxlBuilderFactory, buildingImageDataCache: BuildingImageDataCache, useSpriteBatching: boolean = false, useMeshInstancing: boolean = false, currentTick?: () => number) {
+    private readonly bombClock: BombClock;
+    constructor(localPlayer: LocalPlayer, unitSelection: UnitSelection, alliances: Alliances, rules: Rules, art: Art, mapRenderable: MapRenderable | null, imageFinder: ImageFinder, palettes: Palettes, voxels: Voxels, voxelAnims: VoxelAnims, theater: Theater, camera: Camera, lighting: Lighting, lightingDirector: LightingDirector, debugWireframes: DebugWireframes, debugText: DebugText, gameSpeed: GameSpeed, worldSound: WorldSound | null, strings: Strings, flyerHelperOpt: FlyerHelperOpt, hiddenObjectsOpt: HiddenObjectsOpt, vxlBuilderFactory: VxlBuilderFactory, buildingImageDataCache: BuildingImageDataCache, useSpriteBatching: boolean = false, useMeshInstancing: boolean = false, currentTick?: () => number, campaignHouses?: readonly Player[]) {
         this.localPlayer = localPlayer;
         this.unitSelection = unitSelection;
         this.alliances = alliances;
@@ -203,6 +204,7 @@ export class RenderableFactory {
         this.useSpriteBatching = useSpriteBatching;
         this.useMeshInstancing = useMeshInstancing;
         this.currentTick = currentTick;
+        this.bombClock = new BombClock(currentTick, campaignHouses);
         this.bridgeImageCache = new Map();
     }
     createTransientAnim(name: string, callback?: any): TransientAnim {
@@ -305,7 +307,7 @@ export class RenderableFactory {
                 throw new Error("Unhandled game object type " + entity.type);
             }
             if (entity.tntChargeTrait) {
-                plugins.push(new TntFxPlugin(entity as any, entity.tntChargeTrait, this.rules.combatDamage.ivanIconFlickerRate, renderable, this.imageFinder, this.art, this.alliances, this.localPlayer, this.worldSound, (name: string) => this.createAnim(name)));
+                plugins.push(new TntFxPlugin(entity as any, entity.tntChargeTrait, this.rules.combatDamage.ivanIconFlickerRate, renderable, this.imageFinder, this.art, this.bombClock, this.localPlayer, this.worldSound, (name: string) => this.createAnim(name)));
             }
             plugins.push(new ObjectCloakPlugin(entity, this.localPlayer, this.alliances, renderable));
             plugins.forEach((plugin) => renderable.registerPlugin(plugin));

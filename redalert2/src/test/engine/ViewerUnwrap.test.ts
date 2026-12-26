@@ -1,10 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import * as THREE from 'three';
-import { TntFxPlugin } from '@/engine/renderable/entity/plugin/TntFxPlugin';
+import { BombClock, TntFxPlugin } from '@/engine/renderable/entity/plugin/TntFxPlugin';
 import { PipOverlay } from '@/engine/renderable/entity/PipOverlay';
 import { unbox } from '@/util/BoxedVar';
 
-const makePlayer = (isObserver = false): any => ({ isObserver });
+const makePlayer = (isObserver = false): any => ({ isObserver, getOwnedObjects: () => [] });
 const alliances: any = {
     areAllied: () => false,
     haveSharedIntel: (a: any, b: any) => a.isObserver || b.isObserver || a === b,
@@ -33,7 +33,7 @@ function bombAnimsMade(viewer: any, chargeOwner: any): number {
     const art = { getObject: () => ({}) };
     const anim = { setRenderOrder() {}, create3DObject() {}, getAnimProps: () => ({ rate: 1 }), get3DObject: () => new THREE.Object3D() };
     const renderable = { get3DObject: () => new THREE.Object3D() };
-    const plugin = new TntFxPlugin(gameObject, trait, 1, renderable, imageFinder, art, alliances,
+    const plugin = new TntFxPlugin(gameObject, trait, 1, renderable, imageFinder, art, new BombClock(undefined),
         viewer, { playEffect() {} }, () => { made++; return anim; });
     plugin.onCreate();
     plugin.update(0);
@@ -41,7 +41,7 @@ function bombAnimsMade(viewer: any, chargeOwner: any): number {
 }
 
 describe('TntFxPlugin viewer', () => {
-    test('AC-11 no BOMBCURS for a bare viewer that shares no intel with the owner', () => {
+    test('AC-11 no BOMBCURS for a bare viewer without ownership or a detector', () => {
         expect(bombAnimsMade(makePlayer(), makePlayer())).toBe(0);
     });
     test('AC-11 BOMBCURS for the charge owner and for an observer, bare and boxed', () => {

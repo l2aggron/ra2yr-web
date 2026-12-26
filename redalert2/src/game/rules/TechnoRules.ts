@@ -313,6 +313,7 @@ export class TechnoRules extends ObjectRules {
     declare radialFireSegments: number;
     declare attackCursorOnFriendlies: boolean;
     declare bombable: boolean;
+    declare bombSight: number;
     declare trainable: boolean;
     declare crewed: boolean;
     declare parasiteable: boolean;
@@ -790,6 +791,7 @@ export class TechnoRules extends ObjectRules {
         this.distributedFire = this.ini.getBool("DistributedFire");
         this.radialFireSegments = this.ini.getNumber("RadialFireSegments");
         this.attackCursorOnFriendlies = this.ini.getBool("AttackCursorOnFriendlies");
+        this.bombSight = this.ini.getNumber("BombSight");
         this.bombable = this.ini.getBool("Bombable", true);
         this.trainable = this.ini.getBool("Trainable", this.type !== ObjectType.Building);
         this.crewed = this.ini.getBool("Crewed");

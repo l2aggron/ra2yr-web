@@ -1,6 +1,61 @@
 import { unbox } from "@/util/BoxedVar";
 import { ObjectType } from "@/engine/type/ObjectType";
 import { SoundKey } from "@/engine/sound/SoundKey";
+import { Coords } from "@/game/Coords";
+import type { Player } from "@/game/Player";
+import type { Vector3 } from "@/game/math/Vector3";
+import { controlsHouse } from "@/game/playerControl";
+
+interface Positioned {
+    position: { worldPosition: Vector3 };
+}
+interface Detector extends Positioned {
+    owner: Player;
+    rules: { bombSight: number };
+}
+
+export function isBombVisible(charged: Positioned, chargeOwner: Player, viewer: Player | undefined,
+    isCampaign: boolean, detectors: Iterable<Detector>): boolean {
+    if (!viewer || viewer.isObserver || controlsHouse(viewer, chargeOwner, isCampaign)) return true;
+    for (const detector of detectors) {
+        const radius = detector.rules.bombSight * Coords.LEPTONS_PER_TILE;
+        if (radius > 0 && controlsHouse(viewer, detector.owner, isCampaign) &&
+            Math.trunc(charged.position.worldPosition.distanceTo(detector.position.worldPosition)) < radius) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Keep the last due tick so planting another bomb cannot cancel a check
+// for plugins that update later in the same tick.
+export class BombClock {
+    private next = Infinity;
+    private last = -1;
+
+    constructor(readonly currentTick: (() => number) | undefined,
+        readonly campaignHouses?: readonly Player[]) {}
+
+    recheck(planted: boolean): number {
+        if (!this.currentTick) return 0;
+        const tick = this.currentTick();
+        if (tick >= this.next) {
+            this.last = tick - (tick - this.next) % 46;
+            this.next = this.last + 46;
+        }
+        if (planted) this.next = tick + 1;
+        return this.last;
+    }
+
+    *detectors(viewer: Player): Iterable<Detector> {
+        for (const house of this.campaignHouses ?? [viewer]) {
+            if (controlsHouse(viewer, house, !!this.campaignHouses)) {
+                yield* house.getOwnedObjects() as unknown as Detector[];
+            }
+        }
+    }
+}
+
 export class TntFxPlugin {
     private gameObject: any;
     private tntChargeTrait: any;
@@ -8,7 +63,8 @@ export class TntFxPlugin {
     private renderable: any;
     private imageFinder: any;
     private art: any;
-    private alliances: any;
+    private lastCheck = -1;
+    private visible = false;
     private viewer: any;
     private worldSound: any;
     private animFactory: any;
@@ -17,14 +73,13 @@ export class TntFxPlugin {
     private bombAnim?: any;
     private lastStartFrame?: number;
     private soundHandle?: any;
-    constructor(gameObject: any, tntChargeTrait: any, frameDurationTicks: number, renderable: any, imageFinder: any, art: any, alliances: any, viewer: any, worldSound: any, animFactory: any) {
+    constructor(gameObject: any, tntChargeTrait: any, frameDurationTicks: number, renderable: any, imageFinder: any, art: any, private readonly clock: BombClock, viewer: any, worldSound: any, animFactory: any) {
         this.gameObject = gameObject;
         this.tntChargeTrait = tntChargeTrait;
         this.frameDurationTicks = frameDurationTicks;
         this.renderable = renderable;
         this.imageFinder = imageFinder;
         this.art = art;
-        this.alliances = alliances;
         this.viewer = viewer;
         this.worldSound = worldSound;
         this.animFactory = animFactory;
@@ -52,7 +107,22 @@ export class TntFxPlugin {
         }
         const frameChanged = startFrame !== this.lastStartFrame;
         this.bombAnim?.update(time);
-        if (chargeChanged || frameChanged) {
+        if (hasCharge) {
+            const check = this.clock.recheck(chargeChanged);
+            const viewer = unbox<Player>(this.viewer);
+            if (!viewer || viewer.isObserver) {
+                this.visible = true;
+            } else if (chargeChanged && this.clock.currentTick) {
+                this.visible = false;
+            } else if (check !== this.lastCheck || chargeChanged) {
+                this.visible = isBombVisible(this.gameObject, this.tntChargeTrait.getChargeOwner(),
+                    viewer, !!this.clock.campaignHouses, this.clock.detectors(viewer));
+            }
+            this.lastCheck = check;
+        } else if (chargeChanged) {
+            this.visible = false;
+        }
+        if (chargeChanged || frameChanged || this.visible !== !!this.bombAnim) {
             this.lastHasCharge = hasCharge;
             this.lastStartFrame = startFrame;
             if (hasCharge) {
@@ -61,9 +131,7 @@ export class TntFxPlugin {
                     this.soundHandle = this.worldSound?.playEffect(SoundKey.BombTickingSound, this.gameObject);
                 }
                 this.disposeBombAnim();
-                const chargeOwner = this.gameObject.tntChargeTrait.getChargeOwner();
-                const viewer = unbox<any>(this.viewer);
-                if (!viewer || this.alliances.haveSharedIntel(chargeOwner, viewer)) {
+                if (this.visible) {
                     const anim = this.bombAnim = this.animFactory("BOMBCURS");
                     anim.setRenderOrder(999995);
                     anim.create3DObject();
@@ -87,6 +155,7 @@ export class TntFxPlugin {
             this.renderable.get3DObject()?.remove(this.bombAnim.get3DObject());
         }
         this.bombAnim?.dispose();
+        this.bombAnim = undefined;
     }
     onRemove(): void {
         this.disposeBombAnim();
