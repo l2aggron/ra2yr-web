@@ -11,10 +11,19 @@ function source(path: string) {
     return cache.get(path)!;
 }
 
+/** A method in a type is no state: its signature may change with no change in a save. */
 function tokens(node: ts.Node): string {
+    const methods: ts.Node[] = [];
+    (function find(n: ts.Node) {
+        if (ts.isMethodSignature(n)) methods.push(n);
+        else ts.forEachChild(n, find);
+    })(node);
     const scanner = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.Standard, node.getText());
     const parts = [];
-    while (scanner.scan() !== ts.SyntaxKind.EndOfFileToken) parts.push(scanner.getTokenText());
+    while (scanner.scan() !== ts.SyntaxKind.EndOfFileToken) {
+        const at = node.getStart() + scanner.getTokenStart();
+        if (!methods.some(m => at >= m.getStart() && at < m.end)) parts.push(scanner.getTokenText());
+    }
     return JSON.stringify(parts);
 }
 
@@ -212,4 +221,11 @@ test('fingerprint follows imported types and hash functions', () => {
     } finally {
         cache.delete(path);
     }
+});
+
+test('fingerprint ignores methods of a type and keeps its data', () => {
+    const sample = (member: string) => shape(ts.createSourceFile('fixture.ts',
+        `interface Item { trait?: { ${member} } } class Root { items: Item[] }`, ts.ScriptTarget.Latest, true), 'Root');
+    expect(sample('isMoving(): boolean')).toEqual(sample('isMoving(): boolean; isDisabled?(): boolean'));
+    expect(sample('isMoving(): boolean')).not.toEqual(sample('isMoving(): boolean; disabled: boolean'));
 });
