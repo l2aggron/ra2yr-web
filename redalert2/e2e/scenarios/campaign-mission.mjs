@@ -37,7 +37,7 @@ async function baseline(win, limit) {
     const game = await openMission(map);
     try {
         const { links, lockTicks, tick, kills } = runMission(game, win, 'win', limit);
-        return { links, unlock: lockTicks[1], tick, kills };
+        return { links, lock: lockTicks[0], unlock: lockTicks[1], tick, kills };
     } finally {
         game.dispose();
         Bun.gc(true);
@@ -75,7 +75,7 @@ export async function run({ page, config, log, expect, missionErrors }) {
             },
             attack(id, target, units) {
                 if (--attacks) return;
-                state.attack = { id, name: target.name, tick: game.currentTick };
+                state.attack = { id, name: target.name, tick: game.currentTick, staged: units.length };
                 // Some of the staged units can fall before the last order.
                 window.__e2eCast = { target, units: units.filter(unit => unit.isSpawned && !unit.isDestroyed) };
                 state.hold = 'attack';
@@ -122,7 +122,7 @@ export async function run({ page, config, log, expect, missionErrors }) {
     // Allow four times the nominal path duration for slow rendering, plus movies and score transitions.
     const deadline = Date.now() + 120000 + 4000 * limitTicks / settings.rate;
     let state = await read();
-    let clear = false, visible = false, framing = null;
+    let clear = false, visible = false, framing = null, seen = false, input = null;
     while (!state.error && !state.end && !errors.length && Date.now() < deadline) {
         if (state.hold === 'opening') {
             await page.waitForTimeout(350);
@@ -130,17 +130,28 @@ export async function run({ page, config, log, expect, missionErrors }) {
             await release();
         } else if (state.hold === 'attack') {
             const { id, name, tick } = state.attack;
-            log('Last attack ' + id + ' at ' + time(tick));
+            const cast = await page.evaluate(() => window.__e2eCast.units.length);
+            log('Last attack ' + id + ' at ' + time(tick) + ', ' + cast + ' of ' + state.attack.staged + ' staged units alive');
             await caption(page, label(10, id, 'Final attack on ' + name));
-            // Scouting in the walk already required natural visibility before the order.
-            // ceiling: revealCast also clears the surrounding tiles for the recording.
-            // The shroud applies a reveal on a turn, and the turns are held here: apply it by hand, then check.
-            await revealCast(page);
-            await page.evaluate(() => {
-                const { game, localPlayer } = window.__ra2debug;
-                game.mapShroudTrait.getPlayerShroud(localPlayer).update();
+            // Read before the pan event below, which also ends a scripted camera move and its lock.
+            input = await page.evaluate(() => {
+                const { worldInteraction } = window.__ra2debug.gameScreen.playerUi;
+                return { enabled: worldInteraction.isEnabled(), locked: worldInteraction.isInputLocked() };
             });
-            clear = (await revealCast(page)).clear;
+            seen = !(await frameCast(page, ['target'])).shrouded.length;
+            const covered = (await frameCast(page)).shrouded;
+            clear = !covered.length;
+            if (!clear) {
+                // A reveal is simulation state, so only a covered attacker gets one. The shroud applies it on a
+                // turn, and the turns are held here: apply it by hand, then check.
+                log('Revealed for the recording: ' + covered.join(', '));
+                await revealCast(page);
+                await page.evaluate(() => {
+                    const { game, localPlayer } = window.__ra2debug;
+                    game.mapShroudTrait.getPlayerShroud(localPlayer).update();
+                });
+                clear = (await revealCast(page)).clear;
+            }
             // A scripted camera glide writes the pan on every render, even while the turns are held.
             // An instant pan event replaces it, as a later trigger would.
             await page.evaluate(async () => {
@@ -199,17 +210,22 @@ export async function run({ page, config, log, expect, missionErrors }) {
     expect(lock?.locked && lock.ui, 'AC-9 player input locked', lock);
     expect(open?.locked === false && open.ui === false && lock?.tick < open.tick, 'AC-9 player input reopened', open);
     // Both probes run in the turn itself. Rendering can delay a frame but cannot cost a tick.
+    expect(lock?.tick === reference.lock, 'AC-9 input locks at ' + time(reference.lock), lock);
     expect(open?.tick === reference.unlock, 'AC-9 input opens at ' + time(reference.unlock), open);
+    expect(input?.enabled && !input.locked, 'AC-9 mouse and keyboard work at the last attack', input);
     for (const [index, [id, tick]] of reference.links.entries()) {
         const actual = state.links[index];
         expect(actual?.[0] === id && actual[1] === tick, 'AC-10 link ' + id + ' at ' + time(tick), actual);
     }
+    expect(seen, 'AC-10 the player sees the final target before any reveal');
     expect(clear, 'AC-10 final attack out of shroud');
     expect(visible, 'AC-10 final attack inside viewport', framing);
     const kill = state.end?.kills.at(-1);
     expect(kill?.weapon && kill.target === state.attack?.name && kill.tick >= state.attack.tick,
         'AC-10 ordered weapon killed the final target', kill);
+    expect(kill?.tick === reference.kills.at(-1).tick, 'AC-10 final kill at ' + time(reference.kills.at(-1).tick), kill);
     expect(state.end?.result === 'win', 'AC-10 ended in victory', state.end);
+    expect(state.tick === reference.tick, 'AC-10 ended at ' + time(reference.tick), state.tick);
     const score = page.locator('.mission-score');
     if (state.end && !errors.length) {
         await score.waitFor({ state: 'visible', timeout: 60000 }).catch(error => log(String(error)));
