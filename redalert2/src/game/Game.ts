@@ -22,6 +22,7 @@ import { ObjectDestroyEvent } from "./event/ObjectDestroyEvent";
 import { PlayerDefeatedEvent } from "./event/PlayerDefeatedEvent";
 import { GameModeType } from "./ini/GameModeType";
 import { Traits } from "./Traits";
+import { RadarTrait } from './trait/RadarTrait';
 import { NotifyTick } from "./trait/interface/NotifyTick";
 import { NotifyDestroy } from "./trait/interface/NotifyDestroy";
 import { NotifySpawn } from "./trait/interface/NotifySpawn";
@@ -1102,6 +1103,7 @@ export class Game {
         this.afterTickCallbacks.length = 0;
         this.triggers.update(this);
         this.countdownTimer.update(this);
+        this.traits.find(RadarTrait)?.updateOutages(this);
         // Retail updates the teams after the logic tags and before the objects (LogicClass::Update
         // 0x55AFB0, asm:613941-614012); the port's tag loop runs at the end of the tick, so the teams
         // follow it here (SPEC-TEAM-44).

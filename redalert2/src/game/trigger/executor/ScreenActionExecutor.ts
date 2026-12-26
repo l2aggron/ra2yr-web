@@ -4,6 +4,7 @@ import { cachedMovementRegion } from "@/game/map/movementRegion";
 import { MovementZone } from "@/game/type/MovementZone";
 import { RadarTrait } from "@/game/trait/RadarTrait";
 import type { TriggerHouses } from "../triggerHouse";
+import type { MapShroud } from "@/game/map/MapShroud";
 import type { Player } from "@/game/Player";
 import { TriggerThemeEvent, TriggerRadarMovieEvent, TriggerMovieEvent, TriggerInputLockEvent, TriggerCameraPanEvent, TriggerSidebarTabEvent, TriggerCameoFlashEvent } from "@/game/event/TriggerScreenEvents";
 import { TriggerExecutor } from "../TriggerExecutor";
@@ -32,15 +33,18 @@ export class ScreenActionExecutor extends TriggerExecutor {
                 }
                 break;
             case TriggerActionType.RevealZone: {
-                const player = game.getCombatants().find((p: Player) => !p.isAi);
-                const shroud = player && game.mapShroudTrait.getPlayerShroud(player);
-                if (!shroud || shroud.fullyRevealed) break;
+                const shrouds = game.getCombatants()
+                    .filter((p: Player) => !p.isAi)
+                    .map((p: Player) => game.mapShroudTrait.getPlayerShroud(p))
+                    .filter((shroud: MapShroud | undefined) => shroud && !shroud.fullyRevealed);
+                if (!shrouds.length) break;
                 const start = game.map.getTileAtWaypoint(value);
                 if (!start) break;
                 // Both GetTileIndex calls use ground level, even at a bridge.
                 const contains = cachedMovementRegion(game, MovementZone.Crusher, start, false);
                 for (const tile of game.map.tiles.getAll()) {
-                    if (contains(tile, false)) shroud.revealAround(tile, 2);
+                    if (!contains(tile, false)) continue;
+                    for (const shroud of shrouds) shroud.revealAround(tile, 2);
                 }
                 // MapShroud.update flushes the invalidations together.
                 break;

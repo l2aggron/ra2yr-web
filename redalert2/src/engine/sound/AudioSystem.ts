@@ -275,8 +275,7 @@ export class AudioSystem {
         this.stopMusic();
         const musicState = this.musicState ?? this.initMusicNode();
         const audioElement = musicState.source.mediaElement;
-        musicState.gain.cancelScheduledValues(0);
-        musicState.gain.value = 1;
+        this.resetMusicGain();
         audioElement.loop = repeat;
         const objectUrl = URL.createObjectURL(file.asFile());
         audioElement.src = objectUrl;
@@ -322,6 +321,12 @@ export class AudioSystem {
                 this.musicState.playing = false;
             }
         }
+    }
+    resetMusicGain(): void {
+        if (!this.musicState) return;
+        const { gain } = this.musicState;
+        gain.cancelScheduledValues(0);
+        gain.value = 1;
     }
     async fadeMusic(): Promise<void> {
         if (!this.musicState || !this.audioContext) return;

@@ -31,7 +31,7 @@ test.skipIf(!dir)('sov01 AC-6 AC-9 AC-10 clear map smudges and restore the radar
     const hash = game.getHash();
     outage(5);
     expect(game.getHash()).not.toBe(hash);
-    const expiry = game.currentTick + 5;
+    const expiry = game.currentTick + 4;
     game.update();
     const saved = encode(game);
     function trace(g: any) {
@@ -44,7 +44,7 @@ test.skipIf(!dir)('sov01 AC-6 AC-9 AC-10 clear map smudges and restore the radar
         return ticks;
     }
     const expected = trace(game);
-    expect(expected).toEqual([expiry - 4, expiry - 3, expiry - 2, expiry - 1]);
+    expect(expected).toEqual([expiry - 3, expiry - 2, expiry - 1]);
     game.dispose();
     const resumed = await fresh();
     try {

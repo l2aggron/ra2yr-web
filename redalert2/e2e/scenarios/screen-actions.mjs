@@ -76,10 +76,11 @@ export async function run({ page, expect, log }) {
     const track = await page.evaluate(() => {
         const music = window.__ra2debug.gameScreen.music;
         return { name: music.getCurrentPlaylistItem()?.name, wanted: music.musicSpecs.getSpec('DefendTheBase')?.name,
-            playing: music.musicPlaying(), flash: window.__e2eCast.plant.flashTicks };
+            playing: music.musicPlaying(), gain: window.__ra2debug.audioSystem.musicState.gain.value, flash: window.__e2eCast.plant.flashTicks };
     });
     expect(track.flash === 0, 'AC-3 flash expired', track);
     expect(track.playing && track.name && track.name === track.wanted, 'AC-5 DefendTheBase playing', track);
+    expect(track.gain === 1, 'AC-5 full gain after fade', track);
     await caption(page, 'AC-6 - Remove the crater next to the power plant');
     const result = await page.evaluate(() => {
         const { game, crater } = window.__e2eCast;

@@ -8,8 +8,12 @@ import { AudioSystem } from '@/engine/sound/AudioSystem';
 import { Music, MusicType } from '@/engine/sound/Music';
 import { RadarTrait } from '@/game/trait/RadarTrait';
 import { RadarTrait as PlayerRadar } from '@/game/player/trait/RadarTrait';
-import { NotifyTick } from '@/game/trait/interface/NotifyTick';
 import { NotifyPower } from '@/game/trait/interface/NotifyPower';
+import { GapGeneratorTrait } from '@/game/gameobject/trait/GapGeneratorTrait';
+import { NotifyTick as BuildingTick } from '@/game/gameobject/trait/interface/NotifyTick';
+import { NotifySuperWeaponActivate } from '@/game/trait/interface/NotifySuperWeaponActivate';
+import { NotifySuperWeaponDeactivate } from '@/game/trait/interface/NotifySuperWeaponDeactivate';
+import { SuperWeaponType } from '@/game/type/SuperWeaponType';
 import { MapShroud } from '@/game/map/MapShroud';
 
 function fire(game: any, type: number, value = '0', last = 0, house?: any) {
@@ -52,7 +56,7 @@ test('small screen AC-3 replace only the matching buildings of the trigger house
     expect([...buildings, ...enemy.buildings].map(b => b.flashTicks)).toEqual([12, 90, 12, 90]);
 });
 
-test('small screen AC-4 Crusher passes a crushable wall, reaches two past the cliff in one update', () => {
+function zone() {
     const cells = Array.from({ length: 13 }, (_, rx) => ({ rx: rx + 3, ry: 5, z: 0, landType: rx === 7 ? 99 : 0 }));
     const tiles = { getAll: () => cells, getByMapCoords: (x: number, y: number) => y === 5 && cells[x - 3],
         getMapSize: () => ({ width: 24, height: 24 }), getMaxTileHeight: () => 0 };
@@ -68,9 +72,42 @@ test('small screen AC-4 Crusher passes a crushable wall, reaches two past the cl
         getCombatants: () => [ai, human],
         mapShroudTrait: { getPlayerShroud: (p: any) => { expect(p).toBe(human); return shroud; } },
     };
+    return { game, ai, human, cells, shroud, changes: () => changes };
+}
+
+test('small screen AC-4 reveals the zone for both humans', () => {
+    const { game, human, shroud, cells } = zone();
+    const second = new MapShroud().fromTiles(game.map.tiles as any);
+    game.getCombatants = () => [human, { isAi: false }];
+    game.mapShroudTrait.getPlayerShroud = p => p === human ? shroud : second;
+    fire(game, 18, '3');
+    for (const map of [shroud, second]) {
+        map.update();
+        expect(map.isShrouded(cells[0] as any)).toBe(false);
+    }
+});
+
+for (const active of [true, false]) test('small screen AC-4 gap resets full reveal, active ' + active, () => {
+    const { game, ai, shroud, cells } = zone();
+    const building = { tile: cells[2], owner: ai, poweredTrait: { isPoweredOn: () => active } };
+    Object.assign(ai, { buildings: new Set([building]) });
+    Object.assign(game, { alliances: { areAllied: () => false } });
+    Object.assign(game.map, { technosByTile: { queryRange: () => [] } });
+    Object.assign(game.mapShroudTrait, { isSpySatActive: () => false });
+    shroud.revealAll();
+    new GapGeneratorTrait(2)[BuildingTick.onTick](building as any, game as any);
+    expect(shroud.isShrouded(building.tile as any)).toBe(active);
+    fire(game, 18, '3');
+    shroud.update();
+    expect(shroud.isShrouded(building.tile as any)).toBe(false);
+    expect(shroud.fullyRevealed).toBe(false);
+});
+
+test('small screen AC-4 Crusher passes a crushable wall, reaches two past the cliff in one update', () => {
+    const { game, ai, cells, changes, shroud } = zone();
     fire(game, 18, '3', 0, ai);
     shroud.update();
-    expect(changes).toBe(1);
+    expect(changes()).toBe(1);
     expect(cells.map(t => shroud.isShrouded(t as any))).toEqual(cells.map((_, i) => i > 8));
     shroud.revealAll();
     game.map.getTileAtWaypoint = () => { throw Error('already clear'); };
@@ -128,14 +165,53 @@ for (const lost of [false, true]) test('small screen AC-7 AC-8 AC-9 shorter outa
     game.currentTick++;
     fire(game, 139, '2', 0, player);
     expect(player.radarTrait.getHash()).not.toBe(hash);
-    game.currentTick++;
     radar[NotifyPower.onPowerRestore](player, game);
-    radar[NotifyTick.onTick](game);
+    radar.updateOutages(game);
     expect(player.radarTrait.isDisabled()).toBe(true);
     if (lost) player.buildings.length = 0;
     game.currentTick++;
-    radar[NotifyTick.onTick](game);
+    radar.updateOutages(game);
     expect(player.radarTrait.isDisabled()).toBe(lost);
+    fire(game, 139, '1', 0, player);
+    expect(player.radarTrait.isDisabled()).toBe(true);
+    radar.updateOutages(game);
+    expect(player.radarTrait.outageEndTick).toBe(0);
+    expect(player.radarTrait.isDisabled()).toBe(lost);
+});
+
+for (const condition of ['observer', 'low power', 'storm']) test('small screen AC-8 expiry with ' + condition, () => {
+    const radar = new RadarTrait();
+    const player = { isObserver: false, radarTrait: new PlayerRadar(), powerTrait: { level: 1 },
+        buildings: [{ rules: { radar: true }, warpedOutTrait: { isActive: () => false } }] };
+    const enemy = {};
+    const game = { currentTick: 100, traits: { get: () => radar }, getAllPlayers: () => [player],
+        getCombatants: () => [player], alliances: { areAllied: () => false }, events: { dispatch() {} } };
+    player.radarTrait.setDisabled(false);
+    fire(game, 139, '60', 0, player);
+    if (condition === 'observer') {
+        player.buildings.length = 0;
+        player.isObserver = true;
+        player.radarTrait.setDisabled(false);
+    } else if (condition === 'low power') {
+        player.powerTrait.level = 0;
+        radar[NotifyPower.onPowerLow](player, game);
+    } else {
+        radar[NotifySuperWeaponActivate.onActivate](SuperWeaponType.LightningStorm, enemy, game);
+    }
+    game.currentTick = 158;
+    radar.updateOutages(game);
+    expect(player.radarTrait.outageEndTick).toBeGreaterThan(0);
+    game.currentTick++;
+    radar.updateOutages(game);
+    expect(player.radarTrait.outageEndTick).toBe(0);
+    expect(player.radarTrait.isDisabled()).toBe(condition !== 'observer');
+    if (condition === 'low power') {
+        player.powerTrait.level = 1;
+        radar[NotifyPower.onPowerRestore](player, game);
+    } else if (condition === 'storm') {
+        radar[NotifySuperWeaponDeactivate.onDeactivate](SuperWeaponType.LightningStorm, enemy, game);
+    }
+    expect(player.radarTrait.isDisabled()).toBe(false);
 });
 
 test('small screen AC-5 the audio channel fades to zero before the next track', async () => {
@@ -152,7 +228,7 @@ test('small screen AC-5 the audio channel fades to zero before the next track', 
     await done;
 });
 
-test('small screen AC-5 a pending request survives the natural end of the old song', async () => {
+for (const method of ['play', 'queueSong']) test('small screen AC-5 natural end during ' + method, async () => {
     const songs = ['a', 'b', 'c'].map(sound => ({ sound, name: sound, normal: true, repeat: false }));
     const calls: string[] = [];
     let finish = () => {}, end: Function = () => {};
@@ -167,7 +243,7 @@ test('small screen AC-5 a pending request survives the natural end of the old so
         },
     }, { getSpec: () => songs[2], getAll: () => songs });
     await music.play(MusicType.Normal);
-    const pending = music.queueSong('C');
+    const pending = method === 'play' ? music.play(MusicType.Score) : music.queueSong('C');
     await end();
     finish();
     await pending;
@@ -186,4 +262,61 @@ test('small screen AC-5 a special theme returns to the next normal section', asy
     await music.queueSong('Special');
     await end();
     expect(music.getCurrentPlaylistItem()).toBe(songs[2]);
+});
+
+function musicChannel() {
+    const songs = ['a', 'b', 'missing'].map(sound => ({ name: sound, sound, normal: true, repeat: false }));
+    const gain = { value: 1, cancelScheduledValues() {}, setValueAtTime() {},
+        linearRampToValueAtTime(value: number) { this.value = value; } };
+    const timer = { start() {}, stop() {}, onended() {} };
+    const element = Object.assign(new EventTarget(), {
+        paused: true, play() { this.paused = false; }, pause() { this.paused = true; }, onended() {},
+    });
+    const audio = Object.assign(Object.create(AudioSystem.prototype), {
+        audioContext: { currentTime: 0, createConstantSource: () => timer },
+        isInitialized: () => true, removeSuspendedSounds() {},
+        musicState: { source: { mediaElement: element }, gain, playing: false },
+    });
+    const files: string[] = [];
+    const music = new Music(audio, { get: async name => name === 'missing.mp3' ? undefined :
+        { asFile() { files.push(name); return new File([], name); } } },
+        { getSpec: key => songs.find(song => song.name === key), getAll: () => songs });
+    return { music, gain, timer, files, element };
+}
+
+test('small screen AC-5 radar movie holds the same song and queues one replay', async () => {
+    const { music, files, element } = musicChannel();
+    try {
+        await music.play(MusicType.Normal);
+        music.pauseMusic();
+        await music.queueSong('a');
+        music.resumeMusic();
+        expect(music.musicPlaying()).toBe(true);
+        expect(files).toEqual(['a.mp3']);
+        for (let i = 0; i < 2; i++) {
+            element.onended();
+            element.dispatchEvent(new Event('ended'));
+            await Bun.sleep(0);
+        }
+        expect(files).toEqual(['a.mp3', 'a.mp3', 'b.mp3']);
+    } finally {
+        music.dispose();
+    }
+});
+
+for (const replace of [true, false]) test('small screen AC-5 restore gain after fade, superseded ' + replace, async () => {
+    const { music, gain, timer, files } = musicChannel();
+    try {
+        await music.play(MusicType.Normal);
+        const fade = music.queueSong('b');
+        await Bun.sleep(0);
+        expect(gain.value).toBe(0);
+        if (replace) await music.queueSong('missing');
+        timer.onended();
+        await fade;
+        expect(files).toEqual(replace ? ['a.mp3'] : ['a.mp3', 'b.mp3']);
+        expect(gain.value).toBe(1);
+    } finally {
+        music.dispose();
+    }
 });

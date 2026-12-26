@@ -1,4 +1,3 @@
-import { NotifyTick } from "@/game/trait/interface/NotifyTick";
 import { NotifyDestroy } from "@/game/trait/interface/NotifyDestroy";
 import { NotifyProduceUnit } from "@/game/trait/interface/NotifyProduceUnit";
 import { NotifySpawn } from "@/game/trait/interface/NotifySpawn";
@@ -84,15 +83,16 @@ export class RadarTrait {
         this.updateRadarForPlayer(player, game);
     }
 
-    [NotifyTick.onTick](game: any): void {
-        if (!this.nextOutageEnd || game.currentTick < this.nextOutageEnd) return;
+    // HouseClass::Update clears the timer with one frame left (c:210148-210163).
+    updateOutages(game: any): void {
+        if (!this.nextOutageEnd || game.currentTick + 1 < this.nextOutageEnd) return;
         this.nextOutageEnd = 0;
         for (const player of game.getAllPlayers()) {
             const end = player.radarTrait?.outageEndTick;
             if (!end) continue;
-            if (game.currentTick >= end) {
+            if (game.currentTick + 1 >= end) {
                 player.radarTrait.outageEndTick = 0;
-                this.updateRadarForPlayer(player, game);
+                if (!player.isObserver) this.updateRadarForPlayer(player, game);
             } else if (!this.nextOutageEnd || end < this.nextOutageEnd) {
                 this.nextOutageEnd = end;
             }

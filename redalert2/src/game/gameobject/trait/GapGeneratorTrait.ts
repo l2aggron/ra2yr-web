@@ -75,6 +75,8 @@ export class GapGeneratorTrait {
             if (combatant !== building.owner && !context.alliances.areAllied(building.owner, combatant)) {
                 const shroud = context.mapShroudTrait.getPlayerShroud(combatant);
                 if (shroud) {
+                    // Both cover and uncover clear HouseClass +576 (c:631168,631293).
+                    shroud.fullyRevealed = false;
                     if (isActive) {
                         shroud.unrevealAround(building.tile, this.radiusTiles);
                         if (!technosInRange) {

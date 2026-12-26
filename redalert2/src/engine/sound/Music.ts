@@ -20,6 +20,7 @@ interface MusicSpecs {
 }
 interface AudioSystem {
     playMusicFile(file: any, repeat: boolean, onEnded?: () => void): Promise<boolean>;
+    resetMusicGain(): void;
     fadeMusic(): Promise<void>;
     stopMusic(): void;
     musicPlaying(): boolean;
@@ -42,7 +43,9 @@ export class Music {
     private playing?: MusicSpec;
     private queued?: MusicSpec;
     private request = 0;
-    private pendingTheme = false;
+    private pending = false;
+    private fading = false;
+    private ended = false;
     constructor(audioSystem: AudioSystem, audioFiles: AudioFiles, musicSpecs: MusicSpecs) {
         this.audioSystem = audioSystem;
         this.audioFiles = audioFiles;
@@ -78,28 +81,42 @@ export class Music {
             return this.playlist[this.currentPlaylistIdx];
         }
     }
+    private beginRequest(): number {
+        if (this.fading) {
+            this.audioSystem.resetMusicGain();
+            this.fading = false;
+        }
+        this.pending = true;
+        this.queued = undefined;
+        return ++this.request;
+    }
     // QueueSong writes the next slot even for the current song (c:659296-659297).
     // The theme update consumes that slot once, then selects normally (c:659200-659210).
     async queueSong(section: string): Promise<void> {
         const song = this.musicSpecs.getSpec(section);
         if (!song) return;
-        if (this.playing === song && this.musicPlaying() && !this.pendingTheme) {
+        const request = this.beginRequest();
+        // A radar movie pauses the media element without ending the song.
+        if (this.playing === song && !this.ended) {
+            this.pending = false;
             this.queued = song;
             return;
         }
-        const request = ++this.request;
-        this.queued = undefined;
-        this.pendingTheme = true;
         const file = await this.getMp3File(song.sound);
         if (request !== this.request) return;
         if (!file) {
-            this.pendingTheme = false;
-            if (!this.musicPlaying() && this.playing) await this.advancePlaylist();
+            this.pending = false;
+            if (this.ended) await this.advancePlaylist();
             return;
         }
-        if (this.musicPlaying()) await this.audioSystem.fadeMusic();
-        if (request !== this.request) return;
-        this.pendingTheme = false;
+        if (this.musicPlaying()) {
+            this.fading = true;
+            await this.audioSystem.fadeMusic();
+            if (request !== this.request) return;
+            this.fading = false;
+        }
+        this.ended = false;
+        this.pending = false;
         if (!this.playlist.length) this.playlist = this.buildPlaylist(this.shuffle);
         this.currentPlaylistIdx = this.playlist.indexOf(song);
         this.currentMusicType = MusicType.Normal;
@@ -163,7 +180,8 @@ export class Music {
     }
     stopPlaying(): void {
         this.request++;
-        this.pendingTheme = false;
+        this.ended = this.fading = false;
+        this.pending = false;
         this.playing = this.queued = undefined;
         this.audioSystem.stopMusic();
         this.currentMusicType = undefined;
@@ -184,15 +202,16 @@ export class Music {
         this.repeat = repeat;
     }
     private async playSpec(spec: MusicSpec, onEnded?: () => void): Promise<boolean> {
-        const request = ++this.request;
-        this.pendingTheme = false;
+        const request = this.beginRequest();
         const file = await this.getMp3File(spec.sound);
-        if (!file || request !== this.request)
-            return false;
+        if (request !== this.request) return false;
+        this.pending = false;
+        if (!file) return false;
+        this.ended = false;
         this.playing = spec;
         this.queued = undefined;
         await this.audioSystem.playMusicFile(file, spec.repeat, onEnded);
-        return true;
+        return request === this.request;
     }
     private async getMp3File(name: string): Promise<any> {
         const filename = name.toLowerCase() + ".mp3";
@@ -236,7 +255,8 @@ export class Music {
         return shuffled;
     }
     private async advancePlaylist(): Promise<void> {
-        if (this.pendingTheme) return;
+        this.ended = true;
+        if (this.pending) return;
         const next = this.queued ?? (this.repeat ? this.playing : undefined);
         if (next) {
             await this.playSpec(next, () => this.advancePlaylist());
