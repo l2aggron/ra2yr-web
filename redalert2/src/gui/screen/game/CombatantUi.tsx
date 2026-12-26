@@ -100,7 +100,7 @@ export class CombatantUi {
     private specialMode?: SpecialActionMode;
     public worldInteraction?: any;
     constructor(private game: any, private player: any, private isSinglePlayer: boolean, private actionQueue: any, private actionFactory: any, private sidebarModel: any, private renderer: any, private worldScene: any, private soundHandler: any, private messageList: any, private sound: any, private eva: any, private worldInteractionFactory: any, private gameMenu: any, private pointer: any, private runtimeVars: any, private speedCheat: any, private strings: any, private tauntHandler: any, private renderableManager: any, private superWeaponFxHandler: any, private beaconFxHandler: any, private messageBoxApi: any, private discordUrl?: string) { }
-    init(hud: any): void {
+    init(hud: any, restored = false): void {
         const unitSelection = this.game.getUnitSelection();
         const placementMode = PlacementMode.factory(this.game, this.player, this.renderer, this.worldScene, this.eva);
         this.placementMode = placementMode;
@@ -149,7 +149,8 @@ export class CombatantUi {
         this.initGameEventListeners();
         this.initGameMenuListeners();
         this.initHudEventListeners(hud, sellMode, repairMode, beaconMode, worldInteraction);
-        this.lastSelectionHash = unitSelection.getHash();
+        // The fresh order context has never received the restored selection.
+        this.lastSelectionHash = restored ? undefined : unitSelection.getHash();
         worldInteraction.unitSelectionHandler.onUserSelectionChange.subscribe((event: any) => {
             if (planningMode.isActive()) {
                 const updatedSelection = planningMode.updateSelection(event.selection);

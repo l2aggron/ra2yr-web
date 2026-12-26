@@ -68,7 +68,9 @@ import { MoviePlayer, actionMovies, MovieHold } from './MoviePlayer';
 import { readMovieList } from '@/game/campaign/Movies';
 import { finishCampaign } from '@/game/campaign/CampaignOutcome';
 import { nextScenario } from '@/game/campaign/MissionProgression';
-import { startMission, type MissionEntry } from '@/game/gameopts/CampaignGameOpts';
+import { compress, decompress } from '@/game/snapshot';
+import { captureCampaign, resumeCampaign, type CampaignInput, type CampaignSave } from '@/game/snapshot/loadCampaign';
+import { createCampaignGameOpts, startMission, type MissionEntry } from '@/game/gameopts/CampaignGameOpts';
 import type { MapBasic } from '@/data/map/MapBasic';
 import { Engine } from '@/engine/Engine';
 import * as A from '@/gui/screen/game/worldInteraction/WorldInteractionFactory';
@@ -120,6 +122,9 @@ export class GameScreen extends RootScreen {
     private playerName = '';
     private returnTo?: any;
     private debugMapFile?: any;
+    // ceiling: only bytes produced by this debug session have trusted input.
+    // Replace this association with the verified file header in the storage step.
+    private readonly debugSaves = new WeakMap<Uint8Array, { input: CampaignInput; original: Uint8Array }>();
     private pausedAtSpeed?: number;
     private missionBasic?: MapBasic;
     private radar?: RadarTransmission;
@@ -155,6 +160,23 @@ export class GameScreen extends RootScreen {
         return !this.isSinglePlayer && !this.isLanGame;
     }
     async onEnter(params: any): Promise<void> {
+        const save: CampaignSave | undefined = params.campaignSave;
+        if (!save) return this.enterGame(params);
+        try {
+            const { speed, ...campaign } = save.entry;
+            const gameOpts = createCampaignGameOpts(campaign.scenario, speed, campaign.difficulty);
+            gameOpts.campaign = campaign;
+            await this.enterGame({
+                create: true, singlePlayer: true, playerName: 'Player', gameOpts,
+                gameId: save.gameId, timestamp: save.timestamp,
+            }, save);
+        } catch (error) {
+            if (error instanceof OperationCanceledError) return;
+            // The menu transition calls onLeave, including the fresh game's disposables.
+            this.handleError(error, this.strings.get('TXT_ERROR_LOADING_GAME'));
+        }
+    }
+    private async enterGame(params: any, save?: CampaignSave): Promise<void> {
         this.gameEndHandled = false;
         this.pausedAtSpeed = undefined;
         this.evaPaused = false;
@@ -225,11 +247,13 @@ export class GameScreen extends RootScreen {
             this.ranking = gameOpts.campaign ? readRanking(mapFile) : undefined;
             const mapSupportError = MapSupport.check(mapFile, this.strings, Boolean(gameOpts.campaign));
             if (mapSupportError) {
+                if (save) throw mapSupportError;
                 this.handleError(mapSupportError, mapSupportError);
                 return;
             }
         }
         catch (error) {
+            if (save) throw error;
             this.handleMapLoadError(error, gameOpts.mapName);
             return;
         }
@@ -237,7 +261,7 @@ export class GameScreen extends RootScreen {
         this.movies = enableMovies ? readMovieList(Engine.getIni(Engine.getFileNameVariant('art.ini'))) : undefined;
         this.moviePlayer = enableMovies ? new MoviePlayer(this.mixer) : undefined;
         if (campaign) {
-            const intro = this.movies?.before(mapFile.basic, !!params.resumeReplay);
+            const intro = !save && this.movies?.before(mapFile.basic, !!params.resumeReplay);
             if (intro) {
                 this.music?.stopPlaying();
                 await this.moviePlayer!.play(intro);
@@ -261,7 +285,7 @@ export class GameScreen extends RootScreen {
         }
         let gameLoadResult: any;
         try {
-            gameLoadResult = await this.gameLoader.load(gameId, timestamp, gameOpts, mapFile, playerName, this.isSinglePlayer, loadingScreenApi, cancellationToken);
+            gameLoadResult = await this.gameLoader.load(gameId, timestamp, gameOpts, mapFile, playerName, this.isSinglePlayer, loadingScreenApi, cancellationToken, !!save);
         }
         catch (error) {
             console.error('[GameScreen] Failed to load game', {
@@ -273,15 +297,21 @@ export class GameScreen extends RootScreen {
                 gameOpts,
                 error,
             });
+            if (save) throw error;
             this.handleGameLoadError(error, params, gameOpts);
             return;
         }
         if (cancellationToken.isCancelled()) {
+            if (save) {
+                gameLoadResult.game.dispose();
+                Engine.unloadTheater(gameLoadResult.theater.type);
+            }
             return;
         }
         const { game, theater, hudSide, cameoFilenames } = gameLoadResult;
         this.game = game;
         this.disposables.add(game, () => this.game = undefined, () => Engine.unloadTheater(theater.type));
+        if (save) resumeCampaign(game, save);
         let localPlayer: any;
         // A campaign plays the house that the map names, so its name replaces
         // the lobby name for the rest of the session (orders, replay, stats).
@@ -306,6 +336,7 @@ export class GameScreen extends RootScreen {
             uiInitResult = this.loadUi(game, theater, localPlayer, hudSide, cameoFilenames);
         }
         catch (error) {
+            if (save) throw error;
             const errorMessage = error.message?.match(/memory|allocation/i)
                 ? this.strings.get('TS:GameInitOom')
                 : this.strings.get('TS:GameInitError') +
@@ -316,25 +347,29 @@ export class GameScreen extends RootScreen {
         const actionFactory = new ActionFactory();
         new ActionFactoryReg().register(actionFactory, game, playerName);
         const actionQueue = new ActionQueue();
-        const replay = this.replay = new Replay();
-        replay.gameId = gameId;
-        replay.gameTimestamp = Math.floor(timestamp / 1000);
-        replay.gameOpts = gameOpts;
-        replay.engineVersion = this.engineVersion;
-        replay.modHash = this.engineModHash;
-        replay.timestamp = Date.now();
-        const playerNames = (gameOpts.humanPlayers ?? []).map((p: any) => p.name).join(' vs ');
-        const mapTitle = gameOpts.mapTitle ?? gameOpts.mapName ?? 'Unknown';
-        replay.name = Replay.sanitizeFileName(`${playerNames} - ${mapTitle}`);
-        this.disposables.add(() => this.replay = undefined);
         const resumeReplay = this.isSinglePlayer ? params.resumeReplay : undefined;
-        if (resumeReplay) {
-            replay.actionRecords = resumeReplay.actionRecords.map((record: any) => ({ ...record }));
-            replay.hashCheckpoints = [...(resumeReplay.hashCheckpoints ?? [])];
-            replay.name = resumeReplay.name?.replace(/^\[SAVE\] /, '') ?? replay.name;
+        let replay: Replay | undefined;
+        let replayRecorder: ReplayRecorder | undefined;
+        if (!save) {
+            replay = this.replay = new Replay();
+            replay.gameId = gameId;
+            replay.gameTimestamp = Math.floor(timestamp / 1000);
+            replay.gameOpts = gameOpts;
+            replay.engineVersion = this.engineVersion;
+            replay.modHash = this.engineModHash;
+            replay.timestamp = Date.now();
+            const playerNames = (gameOpts.humanPlayers ?? []).map((p: any) => p.name).join(' vs ');
+            const mapTitle = gameOpts.mapTitle ?? gameOpts.mapName ?? 'Unknown';
+            replay.name = Replay.sanitizeFileName(`${playerNames} - ${mapTitle}`);
+            this.disposables.add(() => this.replay = undefined);
+            if (resumeReplay) {
+                replay.actionRecords = resumeReplay.actionRecords.map((record: any) => ({ ...record }));
+                replay.hashCheckpoints = [...(resumeReplay.hashCheckpoints ?? [])];
+                replay.name = resumeReplay.name?.replace(/^\[SAVE\] /, '') ?? replay.name;
+            }
+            replayRecorder = this.replayRecorderInstance = new ReplayRecorder(game, replay);
+            this.disposables.add(() => this.replayRecorderInstance = undefined);
         }
-        const replayRecorder = this.replayRecorderInstance = new ReplayRecorder(game, replay);
-        this.disposables.add(() => this.replayRecorderInstance = undefined);
         if (this.isSinglePlayer) {
             this.gameTurnMgr = new SoloPlayTurnManager(game, localPlayer, actionQueue, this.actionLogger, replayRecorder, resumeReplay
                 ? { records: resumeReplay.actionRecords, untilTick: resumeReplay.finishedTick, actionFactory }
@@ -370,11 +405,12 @@ export class GameScreen extends RootScreen {
         }
         this.gameTurnMgr.init();
         const startGameHandler = () => {
-            if (game.status !== GameStatus.Started) {
+            if (save || game.status !== GameStatus.Started) {
                 try {
-                    this.onGameStart(localPlayer, game, uiInitResult, actionQueue, actionFactory, replay);
+                    this.onGameStart(localPlayer, game, uiInitResult, actionQueue, actionFactory, replay, !!save);
                 }
                 catch (error) {
+                    if (save) throw error;
                     const errorMessage = error.message?.match(/memory|allocation/i)
                         ? this.strings.get('TS:GameInitOom')
                         : this.strings.get('TS:GameInitError') +
@@ -501,6 +537,8 @@ export class GameScreen extends RootScreen {
             'actionsApi',
             'unitSelection',
             'helpers',
+            'saveCampaign',
+            'loadCampaign',
         ];
         for (const key of keysToClear) {
             if (key in debugRoot) {
@@ -799,7 +837,7 @@ export class GameScreen extends RootScreen {
         this.disposables.add(() => lockstepManager.onLocalDropped.unsubscribe(onLocalDropped));
         return lockstepManager;
     }
-    private onGameStart(localPlayer: any, game: any, uiInitResult: any, actionQueue: any, actionFactory: any, replay: any): void {
+    private onGameStart(localPlayer: any, game: any, uiInitResult: any, actionQueue: any, actionFactory: any, replay: any, restored: boolean): void {
         this.localPrefs.removeItem(StorageKey.LastConnection);
         this.loadingScreenApi?.dispose();
         // ceiling: replay and resume start a new clock. Saves do not carry the timer.
@@ -812,7 +850,7 @@ export class GameScreen extends RootScreen {
         const eva = new Eva(evaSpecs, this.sound, this.renderer);
         eva.init();
         this.disposables.add(eva);
-        this.initUi(localPlayer, game, undefined, actionQueue, actionFactory, this.hud, eva, uiInitResult);
+        this.initUi(localPlayer, game, undefined, actionQueue, actionFactory, this.hud, eva, uiInitResult, restored);
         const worldScene = uiInitResult.worldViewInitResult?.worldScene;
         if (worldScene) {
             this.activeWorldScene = worldScene;
@@ -858,6 +896,28 @@ export class GameScreen extends RootScreen {
         debugRoot.actionFactory = actionFactory;
         debugRoot.actionsApi = actionsApi;
         debugRoot.unitSelection = game.getUnitSelection();
+        if (this.isSinglePlayer && game.gameOpts.campaign) {
+            debugRoot.saveCampaign = async () => {
+                const { snapshot, ...input } = this.captureCampaignSave(game, actionQueue);
+                const bytes = await compress(snapshot);
+                this.debugSaves.set(bytes, { input, original: bytes.slice() });
+                return bytes;
+            };
+            debugRoot.loadCampaign = async (bytes: Uint8Array) => {
+                try {
+                    const record = this.debugSaves.get(bytes);
+                    if (!record || record.original.length !== bytes.length ||
+                        record.original.some((byte, i) => byte !== bytes[i])) {
+                        throw new Error('Unknown or modified campaign save');
+                    }
+                    const { input } = record;
+                    const snapshot = await decompress(record.original);
+                    await this.controller.goToScreenBlocking(ScreenType.Game, { campaignSave: { ...input, snapshot } });
+                } catch (error) {
+                    this.handleError(error, this.strings.get('TXT_ERROR_LOADING_GAME'));
+                }
+            };
+        }
         if (this.lanMatchSession) {
             const updateLanMatchDebugState = (snapshot: any) => {
                 debugRoot.lanMatch = snapshot;
@@ -1243,7 +1303,7 @@ export class GameScreen extends RootScreen {
         // Marks a LAN or Internet game: the end frame rounds to a multiple of 10
         // (Flag_To_Win 0x4FC9E0) and the local cheats stay off.
         game.isNetworkGame = !this.isSinglePlayer;
-        game.start?.();
+        if (!restored) game.start?.();
         // Save-game load: resimulate the recorded ticks synchronously before
         // the render loop starts, so play resumes exactly at the saved tick.
         if (this.gameTurnMgr instanceof SoloPlayTurnManager && this.gameTurnMgr.isResuming()) {
@@ -1277,7 +1337,7 @@ export class GameScreen extends RootScreen {
         pingMonitor.monitor();
         this.disposables.add(pingMonitor);
     }
-    private initUi(localPlayer: any, game: any, replayRecorder: any, actionQueue: any, actionFactory: any, hud: any, eva: any, uiInitResult: any): void {
+    private initUi(localPlayer: any, game: any, replayRecorder: any, actionQueue: any, actionFactory: any, hud: any, eva: any, uiInitResult: any, restored: boolean): void {
         const { messageList, chatHistory } = uiInitResult;
         const soundHandler = new SoundHandler(game, uiInitResult.worldViewInitResult.worldSound, eva, this.sound, game.events, messageList, this.strings, localPlayer);
         soundHandler.init?.();
@@ -1345,7 +1405,7 @@ export class GameScreen extends RootScreen {
             const worldInteractionFactory = new A.WorldInteractionFactory(localPlayer, game, game.unitSelection, renderableManager, this.uiScene, worldScene, this.pointer, this.renderer, this.keyBinds, this.generalOptions, this.runtimeVars.freeCamera, this.runtimeVars.debugPaths, this.config.devMode, document, this.minimap, this.strings, textColor, game.debugText, this.battleControlApi, uiInitResult.worldViewInitResult.ovlPalette);
             this.playerUi = new CombatantUi(game, localPlayer, this.isSinglePlayer, actionQueue, actionFactory, this.sidebarModel, this.renderer, worldScene, soundHandler, messageList, this.sound, eva, worldInteractionFactory, menu, this.pointer, this.runtimeVars, this.speedCheat, this.strings, undefined, renderableManager, superWeaponFxHandler, beaconFxHandler, this.messageBoxApi, this.config.discordUrl);
         }
-        this.playerUi.init?.(hud);
+        this.playerUi.init?.(hud, restored);
         this.disposables.add(
             bindScriptedView(game, uiInitResult.worldViewInitResult.worldScene, this.playerUi.worldInteraction,
                 () => this.playerUi.sidebarModel ?? this.sidebarModel),
@@ -1568,6 +1628,14 @@ export class GameScreen extends RootScreen {
                 this.toastApi?.push?.(this.strings.get('GUI:SaveReplayError'));
             });
         });
+    }
+    private captureCampaignSave(game: any, queue: ActionQueue): CampaignSave {
+        const input = {
+            gameId: game.id, timestamp: game.startTimestamp,
+            entry: { ...game.gameOpts.campaign, speed: game.gameOpts.gameSpeed },
+            speed: this.pausedAtSpeed ?? game.speed.value,
+        };
+        return captureCampaign(game, input, queue, () => this.gameTurnMgr.doGameTurn(0));
     }
     private async saveGame(game: any): Promise<void> {
         const replay = this.replay;

@@ -1,0 +1,133 @@
+import { pageUrl } from '../lib/config.mjs';
+import { caption, frameCast, markAction, OrderType, revealCast, spawnCast } from '../lib/game.mjs';
+
+export const boot = 'menu';
+export const description = 'Campaign save | ALL1 speed 6 | AC-20, AC-22 through AC-26';
+
+export async function run({ page, config, expect, log }) {
+    await page.goto(pageUrl('?campaign=ALL1&speed=6&movies=0'), { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => window.__ra2debug?.game ||
+        [...document.querySelectorAll('.dialog-button')].some(b => /^OK$/i.test(b.textContent.trim())),
+        null, { timeout: config.bootTimeoutMs });
+    const ok = page.getByRole('button', { name: /^OK$/i });
+    if (await ok.isVisible()) await ok.click();
+    await page.waitForFunction(() => window.__ra2debug?.gameScreen?.gameAnimationLoop, null,
+        { timeout: config.bootTimeoutMs });
+    // Time a second, warm entry through the same controller as the load.
+    const freshMs = await page.evaluate(async () => {
+        const { gameScreen: { controller }, game } = window.__ra2debug;
+        const params = { create: true, singlePlayer: true, playerName: 'Player',
+            gameId: game.id, timestamp: game.startTimestamp, gameOpts: structuredClone(game.gameOpts) };
+        const start = performance.now();
+        await controller.goToScreenBlocking(controller.getCurrentScreenType(), params);
+        return performance.now() - start;
+    });
+    await page.waitForFunction(() => {
+        const d = window.__ra2debug;
+        return d?.game?.currentTick >= 909 && !d.worldInteraction.inputLocked;
+    }, null, { timeout: config.bootTimeoutMs });
+    const stage = await page.evaluate(async () => {
+        const { ObjectType } = await import('/src/engine/type/ObjectType.ts');
+        const { game } = window.__ra2debug;
+        const home = game.map.getStartViewLocation();
+        const rules = game.rules.getObject('ENGINEER', ObjectType.Infantry);
+        for (let dy = -5; dy <= 5; dy++) {
+            for (let dx = -5; dx <= 5; dx++) {
+                const rx = home.x + dx, ry = home.y + dy;
+                const clear = [0, 1, 2, 3].every(n => {
+                    const tile = game.map.tiles.getByMapCoords(rx + n, ry);
+                    return tile && !game.map.tileOccupation.getObjectsOnTile(tile).length &&
+                        game.map.terrain.getPassableSpeed(tile, rules.speedType, false, false) > 0;
+                });
+                if (clear) return { anchor: { rx, ry }, type: ObjectType.Infantry };
+            }
+        }
+        throw Error('No open path near HomeCell');
+    });
+    await spawnCast(page, { unit: ['ENGINEER', stage.type, 0, 0] }, { anchor: stage.anchor });
+    const dest = { rx: stage.anchor.rx + 3, ry: stage.anchor.ry };
+    const id = await page.evaluate(() => {
+        const d = window.__ra2debug;
+        const { unit } = window.__e2eCast;
+        delete window.__e2eCast.game;
+        d.unitSelection.deselectAll();
+        d.unitSelection.addToSelection(unit);
+        d.gameScreen.pausedAtSpeed = d.game.desiredSpeed.value;
+        d.game.desiredSpeed.value = Number.EPSILON;
+        d.gameScreen.gameTurnMgr.doGameTurn(0);
+        return unit.id;
+    });
+    async function frame(extraTiles = []) {
+        const reveal = await revealCast(page, ['unit'], { extraTiles });
+        const frame = await frameCast(page, ['unit'], { extraTiles });
+        expect(reveal.clear && frame.visible, 'selected infantry and destination visible and clear');
+    }
+    await frame([dest]);
+    await markAction(page, { caption: 'ALL1 speed 6 | AC-20 AC-22 | Save with screen listeners and compare hashes' });
+    const saved = await page.evaluate(async () => {
+        const d = window.__ra2debug;
+        const tick = d.game.currentTick, hash = d.game.getHash();
+        window.__campaignBytes = await d.saveCampaign();
+        return { tick, hash, after: d.game.getHash(), bytes: window.__campaignBytes.byteLength };
+    });
+    expect(saved.bytes > 0 && saved.hash === saved.after, 'AC-20 AC-22 live save preserves hash');
+    await caption(page, 'ALL1 | AC-25 | Run the original for 600 ticks (10 game seconds)');
+    const original = await page.evaluate(() => {
+        const { game, gameScreen } = window.__ra2debug;
+        game.desiredSpeed.value = gameScreen.pausedAtSpeed;
+        gameScreen.pausedAtSpeed = undefined;
+        for (let i = 0; i < 600; i++) gameScreen.gameTurnMgr.doGameTurn(0);
+        return { tick: game.currentTick, hash: game.getHash() };
+    });
+    await caption(page, 'ALL1 | AC-23 AC-24 | Load and check tick, hash and elapsed time before rendering');
+    const loaded = await page.evaluate(async id => {
+        const start = performance.now();
+        await window.__ra2debug.loadCampaign(window.__campaignBytes);
+        delete window.__campaignBytes;
+        const ms = performance.now() - start;
+        const { game, gameScreen, localPlayer } = window.__ra2debug;
+        // Keep rendering captions while the scenario owns the simulation clock.
+        gameScreen.gameTurnMgr.setMoviePlaying('campaign-save', true);
+        window.__e2eCast = { unit: localPlayer.getOwnedObjectById(id) };
+        return { ms, tick: game.currentTick, hash: game.getHash(), speed: game.speed.value };
+    }, id);
+    log(JSON.stringify({ saved, loaded, freshMs, overheadMs: loaded.ms - freshMs }));
+    expect(loaded.tick === saved.tick && loaded.hash === saved.hash && loaded.speed === 4, 'AC-23 loaded state at speed 6');
+    // ceiling: step 0 reports no load budget yet. Supply the measured limit when available.
+    const limit = process.env.CAMPAIGN_LOAD_OVERHEAD_MS;
+    if (limit !== undefined) expect(loaded.ms - freshMs <= Number(limit), 'AC-24 load overhead within budget');
+    else log('AC-24 timing only, no step 0 limit supplied');
+    const restoredFrame = await frameCast(page, ['unit'], { extraTiles: [dest] });
+    expect(restoredFrame.visible, 'restored selection and destination visible');
+    await caption(page, 'ALL1 | AC-25 | Compare after 600 more ticks (10 game seconds)');
+    const continued = await page.evaluate(() => {
+        const { game, gameScreen } = window.__ra2debug;
+        gameScreen.gameTurnMgr.setMoviePlaying('campaign-save', false);
+        for (let i = 0; i < 600; i++) gameScreen.gameTurnMgr.doGameTurn(0);
+        gameScreen.gameTurnMgr.setMoviePlaying('campaign-save', true);
+        return { tick: game.currentTick, hash: game.getHash() };
+    });
+    expect(continued.tick === saved.tick + 600 && original.tick === continued.tick &&
+        original.hash === continued.hash, 'AC-25 continued hash');
+    await frame([dest]);
+    await caption(page, 'ALL1 | AC-26 | Move the restored infantry without selecting again');
+    const start = await page.evaluate(([dest, move, id]) => {
+        const { game, gameScreen, unitSelection } = window.__ra2debug;
+        if (unitSelection.getSelectedUnits()[0]?.id !== id) throw Error('Lost saved selection');
+        const tile = game.map.tiles.getByMapCoords(dest.rx, dest.ry);
+        gameScreen.gameTurnMgr.setMoviePlaying('campaign-save', false);
+        gameScreen.playerUi.pushOrder(move, game.createTarget(undefined, tile));
+        return game.currentTick;
+    }, [dest, OrderType.Move, id]);
+    await page.waitForFunction(({ start, dest }) => {
+        const { tile } = window.__e2eCast.unit;
+        return (tile.rx === dest.rx && tile.ry === dest.ry) || window.__ra2debug.game.currentTick >= start + 180;
+    }, { start, dest });
+    const result = await page.evaluate(({ start, dest }) => {
+        const { tile } = window.__e2eCast.unit;
+        return { reached: tile.rx === dest.rx && tile.ry === dest.ry, ticks: window.__ra2debug.game.currentTick - start };
+    }, { start, dest });
+    log('Move took ' + result.ticks + ' ticks (' + result.ticks / 60 + ' s)');
+    expect(result.reached, 'AC-26 restored engineer reaches the order destination');
+    await frame([dest]);
+}

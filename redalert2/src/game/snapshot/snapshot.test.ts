@@ -782,3 +782,105 @@ test.skipIf(!locateGameRes().dir)('all01umd screen subscription preserves the ca
     position._onPositionChange.dispatch(position, { tileChanged: false });
     expect(calls).toBe(1);
 }, 120000);
+
+import { captureCampaign, resumeCampaign } from './loadCampaign';
+import { ActionQueue } from '../action/ActionQueue';
+
+const campaignInput = {
+    gameId: 'test', timestamp: 1000, speed: 4,
+    entry: { scenario: 'all01umd.map', difficulty: 1 as const, speed: 6, carryOver: { globals: [3] } },
+};
+
+function pausedCampaign() {
+    const game = fixture();
+    const { speed, ...campaign } = campaignInput.entry;
+    game.gameOpts = { gameSpeed: speed, campaign };
+    game.speed = new BoxedVar(Number.EPSILON);
+    game.desiredSpeed = new BoxedVar(Number.EPSILON);
+    return game;
+}
+
+test('fixture campaign starts once before overlay and restores real speed', () => {
+    const fresh = pausedCampaign();
+    fresh.currentTick = 0;
+    const starts: number[] = [];
+    Object.defineProperty(fresh, 'start', { value: () => starts.push(fresh.currentTick) });
+    resumeCampaign(fresh, { ...campaignInput, snapshot: encode(pausedCampaign()) });
+    expect(starts).toEqual([0]);
+    expect(fresh.currentTick).toBe(17);
+    expect([fresh.speed.value, fresh.desiredSpeed.value]).toEqual([4, 4]);
+});
+
+test('fixture campaign rejects different restored globals', () => {
+    const fresh = pausedCampaign();
+    Object.defineProperty(fresh, 'start', { value() {} });
+    const source = pausedCampaign();
+    source.gameOpts.campaign = { ...source.gameOpts.campaign, carryOver: { globals: [4] } };
+    expect(() => resumeCampaign(fresh, { ...campaignInput, snapshot: encode(source) })).toThrow(/campaign input/i);
+});
+
+for (const state of ['paused', 'pending pause', 'queued', 'blocked']) {
+    test('fixture campaign save ' + state, () => {
+        const game = pausedCampaign();
+        const queue = new ActionQueue();
+        if (state === 'queued') queue.push({} as any);
+        if (state === 'pending pause' || state === 'blocked') game.speed.value = 4;
+        const capture = () => captureCampaign(game, campaignInput, queue, () => {
+            game.currentTick++;
+            if (state !== 'blocked') game.speed.value = Number.EPSILON;
+            queue.clear();
+        });
+        if (state === 'blocked') {
+            expect(capture).toThrow(/pause/i);
+            expect(game.currentTick).toBe(18);
+            return;
+        }
+        const before = state === 'paused' ? game.getHash() : undefined;
+        const { snapshot, ...input } = capture();
+        expect(snapshot.tick).toBe(state === 'paused' ? 17 : 18);
+        expect(input).toEqual(campaignInput);
+        expect(snapshot.hash).toBe(before ?? game.getHash());
+        expect(game.currentTick).toBe(snapshot.tick);
+    });
+}
+
+test.skipIf(!locateGameRes().dir)('all01umd campaign load continues for 600 ticks at speed 6', async () => {
+    const { createHeadlessGame, loadHeadlessEngine, loadMapFile } = await import('@/test/support/headlessGame');
+    const { createCampaignGameOpts } = await import('../gameopts/CampaignGameOpts');
+    const engine = await loadHeadlessEngine(locateGameRes().dir!);
+    const { gameId, timestamp, entry: { scenario, speed, difficulty } } = campaignInput;
+    const make = () => {
+        const mapFile = loadMapFile(engine, scenario);
+        return createHeadlessGame({
+            gameId, timestamp, mapFile, gameOpts: createCampaignGameOpts(scenario, speed, difficulty),
+            localPlayerName: (mapFile as any).basic.player,
+        });
+    };
+    const source = await make();
+    source.start();
+    for (let i = 0; i < 909; i++) source.update();
+    source.speed.value = source.desiredSpeed.value = Number.EPSILON;
+    const save = captureCampaign(source, { gameId, timestamp, entry: { scenario, speed, difficulty }, speed: 4 },
+        new ActionQueue(), () => { throw new Error('unexpected turn'); });
+    source.speed.value = source.desiredSpeed.value = 4;
+    for (let i = 0; i < 600; i++) source.update();
+    const expected = source.getHash();
+    source.dispose();
+    const fresh = await make();
+    try {
+        resumeCampaign(fresh, save);
+        expect(fresh.currentTick).toBe(save.snapshot.tick);
+        for (let i = 0; i < 600; i++) fresh.update();
+        expect(fresh.getHash()).toBe(expected);
+    } finally {
+        fresh.dispose();
+    }
+}, 120000);
+
+test('fixture campaign refuses an unexpected restored entry field', () => {
+    const fresh = pausedCampaign();
+    Object.defineProperty(fresh, 'start', { value() {} });
+    const source = pausedCampaign();
+    source.gameOpts.campaign.unexpected = true;
+    expect(() => resumeCampaign(fresh, { ...campaignInput, snapshot: encode(source) })).toThrow(/campaign input/i);
+});
