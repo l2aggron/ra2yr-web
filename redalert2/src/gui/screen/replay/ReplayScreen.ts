@@ -1,3 +1,5 @@
+import type { MessageBoxApi } from '@/gui/component/MessageBoxApi';
+import type { Pointer } from '@/gui/Pointer';
 import { bindScriptedView } from "@/gui/screen/game/ScriptedCameraPan";
 import type { Palette } from '@/data/Palette';
 import { powerFrameCap } from '@/engine/PowerState';
@@ -77,9 +79,6 @@ interface RuntimeVars {
     freeCamera: any;
     debugPaths: any;
 }
-interface MessageBoxApi {
-    show(message: string, buttonText: string, onClose?: () => void): void;
-}
 interface UiAnimationLoop {
     stop(): void;
     start(): void;
@@ -89,12 +88,6 @@ interface Viewport {
 }
 interface JsxRenderer {
     render(jsx: any): any[];
-}
-interface Pointer {
-    lock(): void;
-    unlock(): void;
-    setVisible(visible: boolean): void;
-    pointerEvents: any;
 }
 interface Sound {
     play(key: SoundKey, channel: ChannelType): void;
@@ -453,7 +446,7 @@ export class ReplayScreen extends RootScreen {
         this.disposables.add(this.playerUi, () => (this.playerUi = undefined));
     }
     private initGameMenuEvents(menu: GameMenu): void {
-        menu.bindPointer(this.pointer);
+        menu.bindPointer(this.pointer, this.messageBoxApi);
         menu.onOpen.subscribe(() => {
             this.playerUi!.worldInteraction.setEnabled(false);
         });

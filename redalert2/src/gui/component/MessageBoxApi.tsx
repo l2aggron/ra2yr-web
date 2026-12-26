@@ -1,3 +1,4 @@
+import { EventDispatcher } from '../../util/event';
 import React from 'react';
 import { jsx } from '../jsx/jsx';
 import { HtmlView } from '../jsx/HtmlView';
@@ -19,6 +20,19 @@ export class MessageBoxApi {
     private jsxRenderer: any;
     private disposables: CompositeDisposable;
     private component: any;
+    private open = false;
+    private _onChange = new EventDispatcher<MessageBoxApi, boolean>();
+    get onChange() {
+        return this._onChange.asEvent();
+    }
+    isOpen(): boolean {
+        return this.open;
+    }
+    private setOpen(open: boolean): void {
+        if (this.open === open) return;
+        this.open = open;
+        this._onChange.dispatch(this, open);
+    }
     constructor(viewport: any, uiScene: any, jsxRenderer: any) {
         this.viewport = viewport;
         this.uiScene = uiScene;
@@ -28,7 +42,7 @@ export class MessageBoxApi {
     show(message: string | React.ReactNode, buttons: string | ButtonConfig[], callback?: (() => void) | {
         className?: string;
     }) {
-        this.destroy();
+        this.disposables.dispose();
         const options = typeof callback === 'function' ? undefined : callback;
         let [element] = this.jsxRenderer.render(jsx(HtmlView, {
             innerRef: (ref: any) => (this.component = ref),
@@ -42,14 +56,14 @@ export class MessageBoxApi {
                     ? [{
                             label: buttons,
                             onClick: () => {
-                                this.disposables.dispose();
+                                this.destroy();
                                 typeof callback === 'function' && callback();
                             }
                         }]
                     : (buttons ?? []).map(btn => ({
                         label: btn.label,
                         onClick: () => {
-                            this.disposables.dispose();
+                            this.destroy();
                             btn.onClick?.();
                         }
                     }))
@@ -57,6 +71,7 @@ export class MessageBoxApi {
         }));
         this.uiScene.add(element);
         this.disposables.add(element, () => this.uiScene.remove(element), () => (this.component = undefined));
+        this.setOpen(true);
     }
     splitNewLines(text: string): React.ReactNode[] {
         return text.split(/\n/g).map((line, index) => index ? (<React.Fragment key={index}>
@@ -76,7 +91,7 @@ export class MessageBoxApi {
         return new Promise((resolve) => this.show(message, buttonLabel, resolve));
     }
     async prompt(promptText: string, submitLabel: string, cancelLabel: string, inputProps?: any): Promise<string | undefined> {
-        this.destroy();
+        this.disposables.dispose();
         return new Promise((resolve) => {
             let [element] = this.jsxRenderer.render(jsx(HtmlView, {
                 innerRef: (ref: any) => (this.component = ref),
@@ -88,17 +103,18 @@ export class MessageBoxApi {
                     inputProps,
                     onSubmit: (value: string) => {
                         resolve(value);
-                        element.destroy();
+                        this.destroy();
                     },
                     onDismiss: () => {
                         resolve(undefined);
-                        element.destroy();
+                        this.destroy();
                     },
                     viewport: this.viewport.value || this.viewport
                 }
             }));
             this.uiScene.add(element);
             this.disposables.add(element, () => this.uiScene.remove(element), () => (this.component = undefined));
+            this.setOpen(true);
         });
     }
     updateViewport(viewport: any): void {
@@ -117,5 +133,6 @@ export class MessageBoxApi {
     }
     destroy(): void {
         this.disposables.dispose();
+        this.setOpen(false);
     }
 }

@@ -1510,7 +1510,7 @@ export class GameScreen extends RootScreen {
         );
     }
     private initGameMenuEvents(menu: GameMenu, eva: any, game: any, localPlayer: any, actionQueue: any, actionFactory: any): void {
-        menu.bindPointer(this.pointer);
+        menu.bindPointer(this.pointer, this.messageBoxApi);
         menu.onOpen.subscribe(() => {
             this.radar?.setHeld('menu', true);
             this.missionTimer?.pause('menu');
@@ -1640,7 +1640,6 @@ export class GameScreen extends RootScreen {
                 eva.resume();
                 this.evaPaused = false;
             }
-            this.pointer.lock();
             this.playerUi.worldInteraction.setEnabled(true);
             actionQueue.push(actionFactory.create(ActionType.ObserveGame));
             this.logGame(game, false);

@@ -36,8 +36,6 @@ export class SidebarMenu extends UiComponent<SidebarMenuProps> {
         const spriteRef = createRef<any>();
         let label: HtmlReactElement;
         const buttonElement = () => label.getElement()?.firstElementChild as HTMLElement | null;
-        const hover = (type: "mouseover" | "mouseout") =>
-            buttonElement()?.dispatchEvent(new Event(type, { bubbles: true }));
         const press = () => {
             spriteRef.current.setFrame(1);
             document.addEventListener("mouseup", () => spriteRef.current.setFrame(0), { once: true, capture: true });
@@ -48,9 +46,6 @@ export class SidebarMenu extends UiComponent<SidebarMenuProps> {
             x: pos.x,
             y: pos.y,
             ref: spriteRef,
-            tooltip: btn.tooltip,
-            onMouseEnter: () => hover("mouseover"),
-            onMouseLeave: () => hover("mouseout"),
             onMouseDown: ({ button }: { button: number }) => {
                 if (!btn.disabled && button === 0) press();
             },

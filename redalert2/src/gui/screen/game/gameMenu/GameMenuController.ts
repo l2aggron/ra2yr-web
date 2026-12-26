@@ -26,8 +26,11 @@ export class GameMenuController extends Controller {
     goToScreen(screenType: any, params?: any): void {
         super.goToScreen(screenType, params);
     }
-    async pushScreen(screenType: any, params?: any): Promise<void> {
+    beforePush?: (screenType: number) => void;
+    async pushScreen(screenType: number, params?: any): Promise<void> {
         this.setMainComponent();
+        // onEnter can wait for a dialog before onScreenChange fires.
+        this.beforePush?.(screenType);
         await super.pushScreen(screenType, params);
     }
     async popScreen(result?: any): Promise<any> {

@@ -1,5 +1,6 @@
 import { CompositeDisposable } from '@/util/disposable/CompositeDisposable';
 import { GameMenuController } from '@/gui/screen/game/gameMenu/GameMenuController';
+import type { MessageBoxApi } from '@/gui/component/MessageBoxApi';
 import type { Pointer } from '@/gui/Pointer';
 import { needsOsCursor, ScreenType } from '@/gui/screen/game/gameMenu/ScreenType';
 import { EventDispatcher } from '@/util/event';
@@ -55,15 +56,30 @@ export class GameMenu {
         return this._onSendMessage.asEvent();
     }
     constructor(private screens: Map<number, any>, private game: any, private localPlayer: any, private chatHistory: any, private gservCon?: any, private isSinglePlayer: boolean = false, private isTournament: boolean = false) { }
-    bindPointer(pointer: Pick<Pointer, 'lock' | 'unlock'>): void {
+    bindPointer(pointer: Pointer, boxes: MessageBoxApi): void {
         const controller = this.controller!;
-        // lock() does nothing while the browser holds the lock and asks again after Esc or a focus change ended it.
-        controller.onScreenChange.subscribe(screen => {
+        let released = false;
+        const restore = () => {
+            released = false;
+            pointer.lock();
+        };
+        const update = (screen: number | undefined) => {
             if (controller.isClosing || screen === undefined) return;
-            if (needsOsCursor(screen)) pointer.unlock();
-            else pointer.lock();
-        });
-        this.onCancel.subscribe(() => pointer.lock());
+            if (needsOsCursor(screen) || boxes.isOpen()) {
+                if (pointer.getPointerLock().isActive()) released = true;
+                pointer.unlock();
+            } else if (released) {
+                // After Esc the browser requires a gesture, so wait for Resume.
+                restore();
+            }
+        };
+        const boxChanged = () => update(controller.getCurrentScreenType());
+        controller.beforePush = update;
+        controller.onScreenChange.subscribe(update);
+        boxes.onChange.subscribe(boxChanged);
+        this.disposables.add(() => boxes.onChange.unsubscribe(boxChanged));
+        this.onCancel.subscribe(restore);
+        this.onObserve.subscribe(restore);
     }
     init(hud: any): void {
         const controller = this.controller = new GameMenuController(hud);
