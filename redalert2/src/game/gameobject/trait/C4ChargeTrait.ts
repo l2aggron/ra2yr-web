@@ -30,7 +30,10 @@ export class C4ChargeTrait {
                     if (target.isBuilding()) {
                         target.absorbTrait?.destroyAbsorbedContents(context, this.attackerInfo);
                     }
-                    context.destroyObject(target, this.attackerInfo, true);
+                    // A passenger who carries an Ivan bomb can take the reactor with him.
+                    if (!target.isDestroyed) {
+                        context.destroyObject(target, this.attackerInfo, true);
+                    }
                 }
             }
         }

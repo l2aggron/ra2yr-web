@@ -688,6 +688,14 @@ describe('SPEC-BIOR-39: C4 on a loaded reactor', () => {
         expect(victims).toEqual([ordinary.id, ...s.men.map(man => man.id)]);
     });
 
+    test('AC-1: a passenger whose own bomb finishes the reactor does not break the tick', () => {
+        const s = chargedReactor();
+        // Crazy Ivan's bomb on a passenger goes off as he dies, on a foundation cell.
+        s.men[0].onDestroy = () => s.game.destroyObject(s.building, s.attacker, true);
+        expect(() => s.detonate()).not.toThrow();
+        expect([s.building, ...s.men].map(o => o.isDestroyed)).toEqual([true, true, true]);
+    });
+
     test('AC-5: the Iron Curtain leaves the passengers inside when C4 expires', () => {
         const s = chargedReactor();
         s.detonate(true);
