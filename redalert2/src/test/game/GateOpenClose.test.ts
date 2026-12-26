@@ -14,6 +14,7 @@ import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 import { MoveState, MoveTrait } from '@/game/gameobject/trait/MoveTrait';
 import { UnitOrderTrait } from '@/game/gameobject/trait/UnitOrderTrait';
 import { ObjectPosition } from '@/game/gameobject/ObjectPosition';
+import { WaitTicksTask } from '@/game/gameobject/task/system/WaitTicksTask';
 import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
 import { AttackTask } from '@/game/gameobject/task/AttackTask';
 import { ZoneType } from '@/game/gameobject/unit/ZoneType';
@@ -827,12 +828,25 @@ describe('an enemy at a closed gate (AC-18, AC-19)', () => {
         expect(c.samples.every((s) => s.ry < 5)).toBe(true);
     });
 
-    test('3.5b AC-19: an unarmed enemy with no detour repaths with the gate in blockedPathNodes', () => {
+    test('3.5b AC-19: an unarmed enemy with no detour stops before the gate and does not attack', () => {
         const c = corridor({ gateOwner: house('Americans'), moverOwner: house('Russians'), rules: MCV });
         c.run(300);
-        const repath = c.samples.find((s) => s.gateBlocked && s.needsPathUpdate);
-        expect(repath).toBeDefined();
-        expect(repath!.ry).toBe(4);
+        expect(c.mover.unitOrderTrait.hasTasks()).toBe(false);
+        expect(c.mover.tile.ry).toBe(4);
         expect(c.samples.some((s) => s.attackChild)).toBe(false);
+    });
+
+    test('3.5d AC-2: an armed enemy with a comrade parked beside it attacks the gate, and takes no way through it as a detour', () => {
+        const them = house('Russians');
+        const c = corridor({ gateOwner: house('Americans'), moverOwner: them });
+        spawnUnit(c.world, GRIZZLY, 'vehicle', 0, 3, them);
+        const attacks: any[] = [];
+        c.mover.attackTrait = {
+            isDisabled: () => false, isIdle: () => true,
+            selectWeaponVersus: () => ({ name: '105mm', rules: {}, warhead: { rules: {} } }),
+            createAttackTask: (_game: any, target: any) => { attacks.push(target); return new WaitTicksTask(1000); },
+        };
+        c.run(60);
+        expect(attacks).toEqual([c.gate]);
     });
 });

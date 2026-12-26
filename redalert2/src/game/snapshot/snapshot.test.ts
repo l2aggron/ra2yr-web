@@ -277,6 +277,7 @@ test('fixture AC-2 retains path tie order, islands and pending invalidations', (
     b.addLink(c);
     source.map.terrain.passabilityGraphs.set('road', { graph, allowOffMap: true });
     source.map.terrain.invalidatedTiles.set('road', new Set([tile]));
+    Object.defineProperty(fresh.map.terrain, 'nodeData', { value: () => ({}) });
     restore(fresh, JSON.parse(JSON.stringify(encode(source))));
     const terrain = fresh.map.terrain;
     const entry = terrain.passabilityGraphs.get('road');

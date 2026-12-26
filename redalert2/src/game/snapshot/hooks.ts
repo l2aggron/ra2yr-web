@@ -193,7 +193,7 @@ export function afterRestore(value: any, getKey: Function, art: any) {
 
 // Path search breaks ties in neighbor order. A rebuild loses the order
 // left by temporary blockers, even if it produces the same set of edges.
-type NodeData = { tile: { id: string }; onBridge?: object; islandId?: number };
+type NodeData = { tile: { id: string }; onBridge?: object; islandId?: number; gate?: object };
 type Road = { graph: Graph<NodeData>; allowOffMap: boolean };
 
 export function packGraphs(graphs: Map<string, Road>) {
@@ -252,6 +252,8 @@ export function restoreGraphs(terrain?: Terrain) {
                 if (!neighbor) throw Error('Invalid graph neighbor');
                 node.neighbors.add(neighbor);
             }
+            // The gate is not packed: the restored tile occupation names it.
+            node.data.gate = (terrain as any).nodeData(node.data.tile, node.data.onBridge).gate;
         });
         graphs.set(key, { graph, allowOffMap });
     }

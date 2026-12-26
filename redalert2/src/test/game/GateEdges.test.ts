@@ -9,6 +9,7 @@ import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 import { UnitOrderTrait } from '@/game/gameobject/trait/UnitOrderTrait';
 import { ZoneType } from '@/game/gameobject/unit/ZoneType';
 import { Terrain } from '@/game/map/Terrain';
+import { packGraphs, restoreGraphs } from '@/game/snapshot/hooks';
 import { TileCollection } from '@/game/map/TileCollection';
 import { TileOccupation } from '@/game/map/TileOccupation';
 import { LandType } from '@/game/type/LandType';
@@ -152,4 +153,25 @@ test('AC-8 an open gate leaves all three infantry places free', () => {
 
 test('AC-9 the gate-free route retains its original nodes', () => {
     expect(scene().path()).toEqual(straight);
+});
+
+test('AC-2 a unit that is carrying out an attack still counts as armed', () => {
+    const s = scene(11);
+    s.build();
+    s.unit.attackTrait = {
+        isDisabled: () => false, isIdle: () => false,
+        selectWeaponVersus: () => ({ name: '105mm', rules: {}, warhead: { rules: {} } }),
+    };
+    expect(s.path()).toEqual(straight);
+});
+
+test('AC-3 a loaded game still knows its gates', () => {
+    const s = scene();
+    s.build();
+    const before = s.path();
+    expect(before).toContain('4_1');
+    const terrain: any = s.game.map.terrain;
+    terrain.passabilityGraphs = packGraphs(terrain.passabilityGraphs);
+    restoreGraphs(terrain);
+    expect(s.path()).toEqual(before);
 });
