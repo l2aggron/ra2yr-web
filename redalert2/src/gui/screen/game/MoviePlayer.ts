@@ -1,14 +1,18 @@
 import { ChannelType } from '@/engine/sound/ChannelType';
 import type { Mixer } from '@/engine/sound/Mixer';
 
+export function movieVolume(mixer: Mixer): number {
+    return mixer.isMuted(ChannelType.Voice) ? 0
+        : Math.min(1, Math.max(0, mixer.getVolume(ChannelType.Voice) * mixer.getVolume(ChannelType.Master)));
+}
+
 export async function playWithSound(mixer: Mixer, play: (volume: number) => Promise<void>,
     warn: (error: unknown) => void): Promise<void> {
-    const volume = mixer.isMuted(ChannelType.Music) ? 0
-        : mixer.getVolume(ChannelType.Music) * mixer.getVolume(ChannelType.Master);
+    const volume = movieVolume(mixer);
     // EVA, effects and music all feed Master. The video has its own output.
     mixer.setMuted(ChannelType.Master, true, 'movie');
     try {
-        await play(Math.min(1, Math.max(0, volume)));
+        await play(volume);
     } catch (error) {
         warn(error);
     } finally {
@@ -16,10 +20,8 @@ export async function playWithSound(mixer: Mixer, play: (volume: number) => Prom
     }
 }
 
-interface ActionMovieDeps {
-    player: Pick<MoviePlayer, 'play'>;
-    movieAt(index: number): string | undefined;
-    turns: { moviePlaying: boolean; isResuming(): boolean };
+interface HoldDeps {
+    turns: { readonly moviePlaying: boolean; setMoviePlaying(owner: string, playing: boolean): void };
     timer?: { pause(reason: 'movie'): void; resume(reason: 'movie'): void };
     chrono?: { setHeld(held: boolean): void };
     eva: { pause(): void; resume(): void };
@@ -27,30 +29,53 @@ interface ActionMovieDeps {
     input?: { isEnabled(): boolean; setEnabled(enabled: boolean): void };
 }
 
-/** Trigger action 10 (SPEC-TRIG-144): the handler of TriggerMovie. */
-export function actionMovies({ player, movieAt, turns, timer, chrono, eva, menuOpen, input }: ActionMovieDeps) {
-    let playing = 0;
-    let inputWasEnabled = false;
-    return ({ index }: { index: number }): void => {
-        const name = movieAt(index);
-        // A save that catches up has shown its movies already.
-        if (!name || turns.isResuming()) return;
-        if (!playing++) {
-            turns.moviePlaying = true;
+export class MovieHold {
+    private inputWasEnabled = false;
+    constructor(private deps: HoldDeps) {}
+
+    set(owner: 'radar' | 'fullscreen', held: boolean): void {
+        const { turns, timer, chrono, eva, menuOpen, input } = this.deps;
+        const before = turns.moviePlaying;
+        turns.setMoviePlaying(owner, held);
+        if (before === turns.moviePlaying) return;
+        if (held) {
             timer?.pause('movie');
             chrono?.setHeld(true);
             eva.pause();
-            // The movie swallows the release of a held key or button, so let go of them now.
-            inputWasEnabled = !!input?.isEnabled();
+            // Release held buttons before the movie swallows their key-up events.
+            this.inputWasEnabled = !!input?.isEnabled();
             input?.setEnabled(false);
-        }
-        void player.play(name).finally(() => {
-            if (--playing) return;
-            if (inputWasEnabled) input?.setEnabled(true);
+        } else {
+            if (this.inputWasEnabled) input?.setEnabled(true);
             eva.resume();
             chrono?.setHeld(menuOpen());
             timer?.resume('movie');
-            turns.moviePlaying = false;
+        }
+    }
+}
+
+interface ActionMovieDeps {
+    player: Pick<MoviePlayer, 'play'>;
+    movieAt(index: number): string | undefined;
+    turns: { isResuming(): boolean };
+    hold: MovieHold;
+    radar?: { setHeld(owner: string, held: boolean): void };
+}
+
+/** Trigger action 10 (SPEC-TRIG-144). */
+export function actionMovies({ player, movieAt, turns, hold, radar }: ActionMovieDeps) {
+    let playing = 0;
+    return ({ index }: { index: number }): void => {
+        const name = movieAt(index);
+        if (!name || turns.isResuming()) return;
+        if (!playing++) {
+            radar?.setHeld('fullscreen', true);
+            hold.set('fullscreen', true);
+        }
+        void player.play(name).finally(() => {
+            if (--playing) return;
+            hold.set('fullscreen', false);
+            radar?.setHeld('fullscreen', false);
         });
     };
 }

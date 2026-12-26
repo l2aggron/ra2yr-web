@@ -20,13 +20,15 @@ export class SidebarRadarAnimationRunner {
     }
     radarOff(skipInit: boolean = false) {
         this.currentAnimationType = AnimationType.RadarOff;
-        if (!skipInit) {
+        if (skipInit) this.animation = undefined;
+        else {
             this.initAnimation();
         }
     }
     radarOn(skipInit: boolean = false) {
         this.currentAnimationType = AnimationType.RadarOn;
-        if (!skipInit) {
+        if (skipInit) this.animation = undefined;
+        else {
             this.initAnimation();
         }
     }
@@ -36,7 +38,9 @@ export class SidebarRadarAnimationRunner {
         const anim = new Animation(props, new BoxedVar(Engine.UI_ANIM_SPEED));
         this.animation = anim;
     }
+    transmissionFrame?: number;
     tick(now: number) {
+        if (this.transmissionFrame !== undefined) return;
         const anim = this.animation;
         const type = this.currentAnimationType;
         if (anim && type !== AnimationType.None) {
@@ -63,6 +67,7 @@ export class SidebarRadarAnimationRunner {
         return this.currentAnimationType === AnimationType.None;
     }
     getCurrentFrame(): number {
+        if (this.transmissionFrame !== undefined) return this.transmissionFrame;
         if (!this.animation) {
             return this.currentAnimationType === AnimationType.RadarOn
                 ? this.shpFile.numImages - 1

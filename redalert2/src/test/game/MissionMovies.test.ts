@@ -7,7 +7,7 @@ import { finishCampaign } from '@/game/campaign/CampaignOutcome';
 import { createCampaignGameOpts } from '@/game/gameopts/CampaignGameOpts';
 import { Mixer } from '@/engine/sound/Mixer';
 import { ChannelType } from '@/engine/sound/ChannelType';
-import { playWithSound, actionMovies } from '@/gui/screen/game/MoviePlayer';
+import { playWithSound, actionMovies, MovieHold } from '@/gui/screen/game/MoviePlayer';
 import { ScreenActionExecutor } from '@/game/trigger/executor/ScreenActionExecutor';
 import { TriggerExecutorFactory } from '@/game/trigger/TriggerExecutorFactory';
 import { EventType } from '@/game/event/EventType';
@@ -76,7 +76,8 @@ for (const won of [true, false]) test('fixture AC-9,10 order won=' + won, async 
 
 test('fixture AC-13,16 mute and restore after playback failure', async () => {
     const mixer = new Mixer();
-    mixer.setVolume(ChannelType.Music, 0.4);
+    mixer.setVolume(ChannelType.Voice, 0.8);
+    mixer.setVolume(ChannelType.Master, 0.5);
     const observed: unknown[] = [];
     await playWithSound(mixer, async volume => {
         observed.push(volume, mixer.isMuted(ChannelType.Master));
@@ -101,14 +102,18 @@ test('fixture AC-8,14 action 10 holds everything once and a resumed save plays n
     const log: string[] = [];
     const ends: (() => void)[] = [];
     let resuming = true;
-    const turns = { moviePlaying: false, isResuming: () => resuming };
-    const onMovie = actionMovies({
-        player: { play: name => { log.push(name); return new Promise<void>(resolve => ends.push(resolve)); } },
-        movieAt: list.movieAt, turns, menuOpen: () => false,
+    const turns = new SoloPlayTurnManager({}, {}, { dequeueAll: () => [] });
+    turns.isResuming = () => resuming;
+    const hold = new MovieHold({
+        turns, menuOpen: () => false,
         timer: { pause: () => log.push('timer-'), resume: () => log.push('timer+') },
         chrono: { setHeld: held => log.push('chrono ' + held) },
         eva: { pause: () => log.push('eva-'), resume: () => log.push('eva+') },
         input: { isEnabled: () => true, setEnabled: on => log.push('input ' + on) },
+    });
+    const onMovie = actionMovies({
+        player: { play: name => { log.push(name); return new Promise<void>(resolve => ends.push(resolve)); } },
+        movieAt: list.movieAt, turns, hold,
     });
     onMovie({ index: 0 });
     expect(log).toEqual([]);
@@ -140,10 +145,10 @@ test('fixture AC-15 action 10 emits the index', () => {
 test('fixture AC-14 movie holds turns without releasing another pause', () => {
     const game = { currentTick: 0, desiredSpeed: { value: Number.EPSILON }, update() { this.currentTick++; } };
     const turns = new SoloPlayTurnManager(game, {}, { dequeueAll: () => [] });
-    turns.moviePlaying = true;
+    turns.setMoviePlaying('fullscreen', true);
     turns.doGameTurn(0);
     expect(game.currentTick).toBe(0);
-    turns.moviePlaying = false;
+    turns.setMoviePlaying('fullscreen', false);
     expect(game.desiredSpeed.value).toBe(Number.EPSILON);
     game.desiredSpeed.value = 1;
     turns.doGameTurn(1);

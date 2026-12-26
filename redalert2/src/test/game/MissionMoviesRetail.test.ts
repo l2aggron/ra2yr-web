@@ -26,23 +26,26 @@ describe.skipIf(!res.dir)('retail mission movies', () => {
         expect(names).not.toContain('a00_f00e');
     });
 
-    test('AC-15 action 10 leaves the world hash unchanged', async () => {
-        const name = 'all01umd.map';
-        const mapFile = loadMapFile(await loadHeadlessEngine(res.dir!), name);
-        const game = await createHeadlessGame({
-            mapFile, gameOpts: createCampaignGameOpts(name), gameId: '0', timestamp: 1000,
-            localPlayerName: mapFile.basic.player,
+    for (const type of [10, 100, 117]) {
+        const id = type === 10 ? 'AC-15' : 'radar AC-3';
+        test(id + ' action ' + type + ' leaves the world hash unchanged', async () => {
+            const name = 'all01umd.map';
+            const mapFile = loadMapFile(await loadHeadlessEngine(res.dir!), name);
+            const game = await createHeadlessGame({
+                mapFile, gameOpts: createCampaignGameOpts(name), gameId: '0', timestamp: 1000,
+                localPlayerName: mapFile.basic.player,
+            });
+            try {
+                const before = game.getHash();
+                const action = new TriggerExecutorFactory().create({ type, params: [0, type === 10 ? '5' : '3'] }, {});
+                if (!(action instanceof ScreenActionExecutor)) throw Error('Missing movie executor');
+                action.execute(game);
+                expect(game.getHash()).toBe(before);
+                game.nextObjectId.value++;
+                expect(game.getHash()).not.toBe(before);
+            } finally {
+                game.dispose();
+            }
         });
-        try {
-            const before = game.getHash();
-            const action = new TriggerExecutorFactory().create({ type: 10, params: [0, '5'] }, {});
-            if (!(action instanceof ScreenActionExecutor)) throw Error('Missing movie executor');
-            action.execute(game);
-            expect(game.getHash()).toBe(before);
-            game.nextObjectId.value++;
-            expect(game.getHash()).not.toBe(before);
-        } finally {
-            game.dispose();
-        }
-    });
+    }
 });

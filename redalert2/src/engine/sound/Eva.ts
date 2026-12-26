@@ -108,7 +108,7 @@ export class Eva {
      * Retail `VoxClass::PlayIndex(index, type, priority)` 0x752480 (c:699082-699114).
      * An omitted or -1 `type` / `priority` takes the line's evamd `Type=` / `Priority=` (R1).
      * Callers (R14): trigger action 21 passes Interrupt; EVA_BattleControlTerminated passes
-     * Interrupt; every other caller passes nothing.
+     * Interrupt; the radar announcement passes Standard and Critical. Other callers use the defaults.
      */
     play(name: string, type: VoxType | -1 = -1, priority: EvaPriority | -1 = -1): void {
         const spec = this.evaSpecs.getSpec(name);
@@ -232,8 +232,15 @@ export class Eva {
             this.queues[0].find(byName) ??
             this.queuedInterrupts.find(byName);
     }
+    cancelLine(name: string): void {
+        this.silence(name);
+        if (this.currentName === name) this.stop(false);
+    }
+    isIdle(name: string): boolean {
+        return this.currentName !== name && !this.findQueued(name);
+    }
     /** Retail `ClearQueues` 0x752370 (c:699012-699058): pending slot and every list. */
-    private clearQueues(): void {
+    clearQueues(): void {
         this.pending = undefined;
         this.critical = [];
         this.queuedInterrupts = [];

@@ -17,7 +17,10 @@ export class WorldInteraction {
         event.preventDefault();
     };
 
+    private pointerCaptured = false;
     private capturePointer(block: boolean): void {
+        if (this.pointerCaptured === block) return;
+        this.pointerCaptured = block;
         for (const type of ["mousedown", "mouseup", "mousemove", "click", "dblclick", "contextmenu",
             "wheel", "touchstart", "touchmove", "touchend", "touchcancel"]) {
             if (block) this.document.addEventListener(type, this.blockPointer, { capture: true, passive: false });
@@ -139,7 +142,7 @@ export class WorldInteraction {
         this.customScrollHandler.cancel();
     }
     dispose(): void {
-        if (this.inputLocked && this.enabled) this.capturePointer(false);
+        this.capturePointer(false);
         if (this.initialized && this.enabled) {
             this.teardownHandlers();
             this.pointer.setPointerType(PointerType.Default);
@@ -157,12 +160,13 @@ export class WorldInteraction {
         this.targetLines.dispose?.();
         this.tooltipHandler.dispose();
     }
-    setEnabled(enabled: boolean): void {
+    setEnabled(enabled: boolean, reason?: "movie"): void {
         if (this.enabled === enabled) {
             return;
         }
         this.enabled = enabled;
-        if (this.inputLocked) this.capturePointer(enabled);
+        // Menus need their buttons. A movie must also swallow clicks on the HUD.
+        this.capturePointer(enabled ? this.inputLocked : reason === "movie");
         if (enabled) {
             this.setupHandlers();
         }

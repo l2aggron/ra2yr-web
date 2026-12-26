@@ -298,12 +298,14 @@ export class Minimap extends UiObject {
         mesh.frustumCulled = false;
         return mesh;
     }
+    transmissionActive = false;
     setupListeners(mesh: THREE.Mesh): void {
         const pointerEvents = (this as any).pointerEvents;
         if (!pointerEvents) {
             throw new Error("Must call setPointerEvents before rendering");
         }
         this.disposables.add(pointerEvents.addEventListener(mesh, "click", (event: PointerEvent) => {
+            if (this.transmissionActive) return;
             const tile = this.computeIntersectionTile(event.intersection.uv);
             if (tile) {
                 if (event.button === 2 || event.isTouch) {

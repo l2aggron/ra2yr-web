@@ -118,11 +118,11 @@ export class ChronoScreenEffect {
     /**
      * Run on every render frame. Steps the effect by the wall clock, then drains: while the status is 0 the
      * radar AI calls `mute--` (asm:1028817-1028832, c:494395-494399; clamped at 0).
-     * ceiling: the retail drain skips the radar transfer mode 4; the port has no such mode (row 1.8m).
+     * The retail drain skips radar mode 4 while the transmission is announced.
      */
-    update(timeMs: number): void {
+    update(timeMs: number, announcing = false): void {
         if (this.phase === 0) {
-            this.deps.eva.unmute();
+            if (!announcing) this.deps.eva.unmute();
             return;
         }
         if (this.held) {

@@ -1,3 +1,5 @@
+import type { RadarTransmission } from '../../RadarTransmission';
+import { RadarVideo } from '../../RadarVideo';
 import * as THREE from "three";
 import { jsx } from "@/gui/jsx/jsx";
 import { UiObject } from "@/gui/UiObject";
@@ -20,6 +22,7 @@ export class SidebarRadar extends UiComponent<SidebarRadarProps> {
     minimapContainer!: any;
     minimap?: any;
     coverOpen?: boolean;
+    radar?: RadarTransmission;
     createUiObject() {
         const obj = new UiObject(new THREE.Object3D(), new HtmlContainer());
         obj.setPosition(this.props.x || 0, this.props.y || 0);
@@ -43,11 +46,31 @@ export class SidebarRadar extends UiComponent<SidebarRadarProps> {
         obj.visible = this.visible;
         const sidebarModel = this.props.sidebarModel;
         const radarEnabled = sidebarModel?.radarEnabled ?? true;
+        const runner = this.cover.getAnimationRunner();
+        const radar = this.radar;
+        const active = !!radar && radar.phase !== 'idle';
+        if (this.minimap) this.minimap.transmissionActive = active;
+        if (active) {
+            runner.transmissionFrame = radar.frame;
+            this.cover.setFrame(radar.frame);
+            const clip = radar.movie;
+            const container = this.minimapContainer.get3DObject();
+            if (clip instanceof RadarVideo && clip.mesh && clip.mesh.parent !== container) {
+                container.add(clip.mesh);
+            }
+            this.minimap?.setVisible(radar.minimapVisible);
+            this.minimapContainer.setVisible(radar.minimapVisible || !!clip);
+            return;
+        }
+        if (runner.transmissionFrame !== undefined) {
+            runner.transmissionFrame = undefined;
+            this.minimap?.setVisible(true);
+            this.coverOpen = undefined;
+        }
         if (radarEnabled !== this.coverOpen) {
             this.toggleCover(radarEnabled, this.coverOpen === undefined);
             this.coverOpen = radarEnabled;
         }
-        const runner = this.cover.getAnimationRunner();
         if (runner.isStopped()) {
             this.minimapContainer.setVisible(this.coverOpen);
         }

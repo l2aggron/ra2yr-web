@@ -9,7 +9,7 @@ interface Mixer {
         subscribe(handler: (channel: ChannelType, mixer: Mixer) => void): void;
         unsubscribe(handler: (channel: ChannelType, mixer: Mixer) => void): void;
     };
-    getVolume(channel: ChannelType): number;
+    gain(channel: ChannelType): number;
     isMuted(channel: ChannelType): boolean;
     setMuted(channel: ChannelType, muted: boolean): void;
 }
@@ -30,13 +30,26 @@ export class AudioSystem {
     private disposables = new CompositeDisposable();
     private soundsPlaying = new Set<AudioBufferSourceNode>();
     private musicState?: MusicState;
+    private musicPaused = false;
+    private musicUrl?: string;
+
+    musicPlaying(): boolean {
+        return !!this.musicState?.playing && !this.musicState.source.mediaElement.paused;
+    }
+    pauseMusic(): void {
+        this.musicPaused = true;
+        this.musicState?.source.mediaElement.pause();
+    }
+    resumeMusic(): void {
+        if (!this.musicPaused) return;
+        this.musicPaused = false;
+        if (this.musicUrl) void this.playOrResumeMusic();
+    }
     constructor(mixer: Mixer) {
         this.mixer = mixer;
     }
     private handleVolumeChange = (channel: ChannelType, mixer: Mixer): void => {
-        this.getChannel(channel).gain.value = mixer.isMuted(channel)
-            ? 0
-            : mixer.getVolume(channel);
+        this.getChannel(channel).gain.value = mixer.gain(channel);
     };
     isInitialized(): boolean {
         return !!this.audioContext;
@@ -57,6 +70,7 @@ export class AudioSystem {
         this.createChannels(this.audioContext, this.mixer);
     }
     dispose(): void {
+        this.stopMusic();
         this.disposables.dispose();
         if (this.audioContext) {
             const ctx = this.audioContext;
@@ -77,7 +91,7 @@ export class AudioSystem {
             .filter((num) => !Number.isNaN(num));
         channelTypes.forEach((channelType) => {
             const gainNode = audioContext.createGain();
-            gainNode.gain.value = mixer.getVolume(channelType);
+            gainNode.gain.value = mixer.gain(channelType);
             this.channels.set(channelType, gainNode);
         });
         const masterChannel = this.getChannel(ChannelType.Master);
@@ -263,7 +277,10 @@ export class AudioSystem {
         audioElement.loop = repeat;
         const objectUrl = URL.createObjectURL(file.asFile());
         audioElement.src = objectUrl;
-        audioElement.onended = audioElement.onpause = () => {
+        this.musicUrl = objectUrl;
+        audioElement.onended = () => {
+            this.musicUrl = undefined;
+            musicState.playing = false;
             URL.revokeObjectURL(objectUrl);
         };
         if (onEnded) {
@@ -283,9 +300,6 @@ export class AudioSystem {
         audioElement.loop = true;
         const sourceNode = audioContext.createMediaElementSource(audioElement);
         this.musicState = { source: sourceNode, playing: false };
-        sourceNode.addEventListener("ended", () => {
-            this.musicState!.playing = false;
-        });
         sourceNode
             .connect(panNode)
             .connect(gainNode)
@@ -293,10 +307,10 @@ export class AudioSystem {
         return this.musicState;
     }
     private async playOrResumeMusic(): Promise<void> {
-        if (this.musicState && !this.musicState.playing) {
+        if (!this.musicPaused && this.musicState && !this.musicPlaying()) {
             this.musicState.playing = true;
             try {
-                await this.musicState.source.mediaElement.play()?.catch((error) => console.error(error));
+                await this.musicState.source.mediaElement.play();
             }
             catch (error) {
                 console.error(error);
@@ -305,7 +319,10 @@ export class AudioSystem {
         }
     }
     stopMusic(): void {
-        if (this.musicState?.playing) {
+        if (this.musicState && this.musicUrl) {
+            URL.revokeObjectURL(this.musicUrl);
+            this.musicUrl = undefined;
+            this.musicState.source.mediaElement.onended = null;
             try {
                 if (this.musicState.onEnd) {
                     this.musicState.source.mediaElement.removeEventListener("ended", this.musicState.onEnd);

@@ -77,5 +77,6 @@ export enum EventType {
     TriggerSidebarTab = 75,
     TriggerCameoFlash = 76,
     ReinforcementArrival = 77,
-    TriggerMovie = 78
+    TriggerMovie = 78,
+    TriggerRadarMovie = 79
 }

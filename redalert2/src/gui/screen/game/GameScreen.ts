@@ -62,7 +62,9 @@ import { ChatHistory } from '@/gui/chat/ChatHistory';
 import { PingMonitor } from '@/gui/screen/game/PingMonitor';
 import { SidebarModel } from '@/gui/screen/game/component/hud/viewmodel/SidebarModel';
 import { MissionTimer, missionScore, readRanking } from '../mainMenu/score/MissionScore';
-import { MoviePlayer, actionMovies } from './MoviePlayer';
+import { RadarTransmission } from './RadarTransmission';
+import { RadarVideo } from './RadarVideo';
+import { MoviePlayer, actionMovies, MovieHold } from './MoviePlayer';
 import { readMovieList } from '@/game/campaign/Movies';
 import { finishCampaign } from '@/game/campaign/CampaignOutcome';
 import { nextScenario } from '@/game/campaign/MissionProgression';
@@ -120,6 +122,7 @@ export class GameScreen extends RootScreen {
     private debugMapFile?: any;
     private pausedAtSpeed?: number;
     private missionBasic?: MapBasic;
+    private radar?: RadarTransmission;
     private moviePlayer?: MoviePlayer;
     private movies?: ReturnType<typeof readMovieList>;
     private ranking?: ReturnType<typeof readRanking>;
@@ -422,6 +425,7 @@ export class GameScreen extends RootScreen {
     }
 
     async onLeave(): Promise<void> {
+        this.radar?.dispose();
         inGameViewportActive.value = false;
         this.pointer.unlock();
         const hadGameAnimationLoop = Boolean(this.gameAnimationLoop);
@@ -518,6 +522,7 @@ export class GameScreen extends RootScreen {
             const newHud = this.hudFactory.create();
             this.hud = newHud;
             newHud.setMinimap(this.minimap);
+            newHud.setRadarMovie(this.radar);
             this.worldView?.handleViewportChange(this.viewport.value);
             if (this.playerUi) {
                 this.uiScene.add(newHud);
@@ -1279,24 +1284,49 @@ export class GameScreen extends RootScreen {
         this.initChronoScreenEffect(game, eva);
         this.uiScene.add(hud);
         const menu = this.menu = new GameMenu(this.gameMenuSubScreens, game, localPlayer, chatHistory, this.gservCon, this.isSinglePlayer, this.isTournament);
-        menu.blocked = () => this.gameEndHandled || !!this.moviePlayer?.active;
+        menu.blocked = () => this.gameEndHandled || !!this.moviePlayer?.active || !!this.gameTurnMgr?.moviePlaying;
         menu.init(hud);
         this.initGameMenuEvents(menu, eva, game, localPlayer, actionQueue, actionFactory);
         const turns = this.gameTurnMgr;
         const player = this.moviePlayer;
         const movies = this.movies;
         if (turns instanceof SoloPlayTurnManager && player && movies) {
-            this.disposables.add(game.events.subscribe(EventType.TriggerMovie, actionMovies({
-                player, turns, eva,
-                movieAt: movies.movieAt,
+            const hold = new MovieHold({
+                turns, eva,
                 timer: this.missionTimer,
                 chrono: this.chronoEffect,
                 menuOpen: () => !!this.pausedAtSpeed,
                 input: {
                     isEnabled: () => !!this.playerUi?.worldInteraction?.isEnabled(),
-                    setEnabled: enabled => this.playerUi?.worldInteraction?.setEnabled(enabled),
+                    setEnabled: enabled => this.playerUi?.worldInteraction?.setEnabled(enabled, 'movie'),
                 },
-            })));
+            });
+            const radar = this.radar = new RadarTransmission({
+                eva, hold, mixer: this.mixer, audio: this.sound.audioSystem,
+                available: () => !!this.sidebarModel?.radarEnabled,
+                loop: key => this.sound.play(key, ChannelType.Effect),
+                load: name => new RadarVideo(name),
+                warn: name => console.warn('[RadarTransmission] Skipping', name),
+            });
+            hud.setRadarMovie(radar);
+            const visibility = () => radar.setHeld('hidden', document.hidden);
+            visibility();
+            document.addEventListener('visibilitychange', visibility);
+            this.disposables.add(
+                game.events.subscribe(EventType.TriggerMovie, actionMovies({ player, turns, hold, radar, movieAt: movies.movieAt })),
+                game.events.subscribe(EventType.TriggerRadarMovie, ({ index, pausesGame }: { index: number; pausesGame: boolean }) => {
+                    const name = movies.movieAt(index);
+                    if (name) radar.trigger(name, pausesGame, {
+                        campaign: game.isCampaign, solo: this.isSinglePlayer,
+                        replay: localPlayer.isObserver, resuming: turns.isResuming(),
+                    });
+                }),
+                () => {
+                    document.removeEventListener('visibilitychange', visibility);
+                    radar.dispose();
+                    this.radar = undefined;
+                },
+            );
         }
         this.disposables.add(menu, () => this.menu = undefined);
         if (localPlayer.isObserver) {
@@ -1359,7 +1389,10 @@ export class GameScreen extends RootScreen {
             },
         });
         this.chronoEffect = effect;
-        const onFrame = (timeMs: number) => effect.update(timeMs);
+        const onFrame = (timeMs: number) => {
+            effect.update(timeMs, this.radar?.announcing);
+            this.radar?.update(timeMs);
+        };
         this.renderer.onFrame.subscribe(onFrame);
         this.disposables.add(
             game.events.subscribe(EventType.ChronoScreenEffect, (event: any) => {
@@ -1376,6 +1409,7 @@ export class GameScreen extends RootScreen {
     }
     private initGameMenuEvents(menu: any, eva: any, game: any, localPlayer: any, actionQueue: any, actionFactory: any): void {
         menu.onOpen.subscribe(() => {
+            this.radar?.setHeld('menu', true);
             this.missionTimer?.pause('menu');
             this.pointer.unlock();
             this.playerUi.worldInteraction.setEnabled(false);
@@ -1403,6 +1437,7 @@ export class GameScreen extends RootScreen {
             // A quit during the savour (result flagged, match still running)
             // owns the end path; onGameEnd must not run a second one.
             this.gameEndHandled = true;
+            this.radar?.dispose();
             console.log('[Quit] onQuit start', {
                 isSinglePlayer: this.isSinglePlayer,
                 pausedAtSpeed: this.pausedAtSpeed
@@ -1497,6 +1532,7 @@ export class GameScreen extends RootScreen {
         menu.onQuit.subscribe(() => leaveGame());
         menu.onRestart.subscribe(leaveGame);
         menu.onObserve.subscribe(() => {
+            this.radar?.setHeld('menu', false);
             this.chronoEffect?.setHeld(!!this.moviePlayer?.active);
             if (this.evaPaused) {
                 eva.resume();
@@ -1509,6 +1545,7 @@ export class GameScreen extends RootScreen {
         });
         menu.onCancel.subscribe(() => {
             this.missionTimer?.resume('menu');
+            this.radar?.setHeld('menu', false);
             this.chronoEffect?.setHeld(!!this.moviePlayer?.active);
             if (this.evaPaused) {
                 eva.resume();
@@ -1570,6 +1607,7 @@ export class GameScreen extends RootScreen {
         }
     }
     private showGameResult(game: any, localPlayer: any, eva: any): void {
+        this.radar?.dispose();
         // Game decides the result at the flag (SPEC-END-23). The popup and EVA
         // follow that result. updateDefeatedPlayers also marks a defeated
         // player an observer, so isObserver alone can hide a network win
@@ -1630,6 +1668,7 @@ export class GameScreen extends RootScreen {
             return;
         }
         this.gameEndHandled = true;
+        this.radar?.dispose();
 
         try {
             // Fallback: onEnd fired with no onResultFlagged first. The map trigger

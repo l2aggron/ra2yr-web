@@ -551,6 +551,9 @@ export class Hud extends UiObject {
             this.menuContent = component;
         }
     }
+    setRadarMovie(radar?: import('../RadarTransmission').RadarTransmission): void {
+        this.sidebarRadar.radar = radar;
+    }
     setMinimap(minimap: any): void {
         this.sidebarRadar.setMinimap(minimap);
     }

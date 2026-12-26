@@ -72,6 +72,8 @@ export class TriggerExecutorFactory {
             case TriggerActionType.ReinforcementAtWaypoint:
             case TriggerActionType.Reinforcement:
                 return new ReinforcementExecutor(e, t);
+            case TriggerActionType.RadarMovie:
+            case TriggerActionType.RadarMoviePause:
             case TriggerActionType.PlayMovie:
             case TriggerActionType.DisableInput:
             case TriggerActionType.EnableInput:

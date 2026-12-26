@@ -290,3 +290,17 @@ test("1.9b AC-26 bindScriptedView retargets from the current bridge pan and unsu
         IsoCoords.init(origin);
     }
 });
+
+for (const locked of [true, false]) test("radar AC-18 hold blocks HUD clicks with input lock " + locked, () => {
+    const { fire, canvas, world, doc } = fixture();
+    if (locked) fire(46);
+    world.setEnabled(false, "movie");
+    const click = () => doc.dispatchEvent(new Event("click", { cancelable: true }));
+    expect(click()).toBe(false);
+    expect(canvas.style.cursor).toBe("none");
+    world.setEnabled(true, "movie");
+    expect(click()).toBe(!locked);
+    if (locked) fire(47);
+    expect(click()).toBe(true);
+    expect(canvas.style.cursor).toBe("default");
+});

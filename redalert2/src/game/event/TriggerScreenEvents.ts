@@ -20,6 +20,11 @@ export class TriggerCameoFlashEvent {
     constructor(readonly name: string, readonly duration: number) {}
 }
 
+export class TriggerRadarMovieEvent {
+    readonly type = EventType.TriggerRadarMovie;
+    constructor(readonly index: number, readonly pausesGame: boolean) {}
+}
+
 export class TriggerMovieEvent {
     readonly type = EventType.TriggerMovie;
     constructor(readonly index: number) {}
