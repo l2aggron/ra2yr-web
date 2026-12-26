@@ -861,16 +861,21 @@ export class TriggerManager {
             }
         }
     }
+    /** Successful selection, TechnoClass 0x6FBFA0 (c:631634-631638). */
+    raiseSelected(object: MapObject): void {
+        const tag = this.holderTag.get(object);
+        if (tag) {
+            this.raiseEvent(tag, TriggerEventType.SelectedByPlayer, [], this.context, object);
+        }
+    }
     forceTrigger(triggerId: string, context: GameContext): void {
         // ceiling: the port always builds a map instance, even for a team-only tag. Omit it
         // when the reader distinguishes unreferenced types. No stock team trigger uses action 22.
         // 0x7265C0 (action 22, c:664659) returns at once when the byte at +0x44
         // is clear; the difficulty check in the ctor clears it (c:664490).
-        // ceiling: retail also blocks a plainly disabled trigger here; the port
-        // still forces it (SPEC-TRIG-43, diverges).
         const map = this.triggerInstances.get(triggerId);
         for (const instance of this.matchingInstances(triggerId)) {
-            if (instance.difficultyAllowed && (instance === map || !instance.finished)) {
+            if (!instance.disabled && instance.difficultyAllowed && (instance === map || !instance.finished)) {
                 this.executeActions(instance, [...instance.attached], context);
             }
         }

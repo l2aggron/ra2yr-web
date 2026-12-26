@@ -1,3 +1,4 @@
+import '@/game/gameobject/trait/HarvesterTrait';
 // yr-port row 1.4b-2c-1 trigger-house-levels, AC-1..AC-21: retail tests the house events as levels, the counters of a
 // house at the time of the walk, not as a destroy or a spawn in that tick. Addresses are gamemd.exe 1.001, `c:` lines of
 // kflow/sources/gamemd-decompile/RA2YR_ReSource/decompile-results/gamemd.exe.c.
@@ -408,6 +409,11 @@ function scannedTrigger(game: any): { instance: any; houses: Array<{ kind: numbe
 }
 
 describe.skipIf(!gameRes.dir)('1.4b-2c-1 the levels on the retail maps', () => {
+    test('campaign AC-18 SOV01 parses every event', async () => {
+        const map = loadMapFile(await getEngine(), 'sov01umd.map');
+        expect([...map.unknownEventTypes]).toEqual([]);
+    }, MAP_TIMEOUT_MS);
+
     test('1.4b-2c-1 AC-18 the map objects leave the last-built index of every house at -1 (sov06lmd)', async () => {
         const { game } = await mapGame('sov06lmd.map');
         const types = [ObjectType.Building, ObjectType.Vehicle, ObjectType.Infantry, ObjectType.Aircraft];

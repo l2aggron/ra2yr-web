@@ -22,6 +22,7 @@ import { ElapsedTimeCondition } from "@/game/trigger/condition/ElapsedTimeCondit
 import { EnteredByCondition } from "@/game/trigger/condition/EnteredByCondition";
 import { GlobalVariableCondition } from "@/game/trigger/condition/GlobalVariableCondition";
 import { LocalVariableCondition } from "@/game/trigger/condition/LocalVariableCondition";
+import { FullPowerCondition } from "@/game/trigger/condition/FullPowerCondition";
 import { LowPowerCondition } from "@/game/trigger/condition/LowPowerCondition";
 import { NoEventCondition } from "@/game/trigger/condition/NoEventCondition";
 import { NoFactoriesLeftCondition } from "@/game/trigger/condition/NoFactoriesLeftCondition";
@@ -46,6 +47,7 @@ export class TriggerConditionFactory {
             case TriggerEventType.SpiedBy:
                 return new SpiedByCondition(e, t);
             // SPEC-TRIG-94, -108: the walk decides these kinds with no check (PlainKindCondition.ts).
+            case TriggerEventType.SelectedByPlayer:
             case TriggerEventType.DiscoveredByPlayer:
             case TriggerEventType.AttackedByAny:
             case TriggerEventType.DestroyedByAny:
@@ -103,6 +105,8 @@ export class TriggerConditionFactory {
                 return new GlobalVariableCondition(e, t, true);
             case TriggerEventType.GlobalIsCleared:
                 return new GlobalVariableCondition(e, t, false);
+            case TriggerEventType.FullPower:
+                return new FullPowerCondition(e, t);
             case TriggerEventType.LowPower:
                 return new LowPowerCondition(e, t);
             case TriggerEventType.BuildingExists:

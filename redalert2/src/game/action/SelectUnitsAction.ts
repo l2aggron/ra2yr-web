@@ -40,6 +40,17 @@ export class SelectUnitsAction extends Action {
     }
     process(): void {
         const player = this.player;
+        // Compare the transmitted ids before the ownership filter. A neutral
+        // object may carry event 33 even though it cannot receive orders.
+        const seen = new Set<number>(player.previousSelection);
+        player.previousSelection = [...this.unitIds];
+        for (const id of this.unitIds) {
+            if (!seen.has(id) && this.game.triggers && this.game.world.hasObjectId(id)) {
+                seen.add(id);
+                const object = this.game.getObjectById(id);
+                if (object?.isTechno()) this.game.triggers.raiseSelected(object);
+            }
+        }
         const units: GameObject[] = [];
         // The issuer's own houses: itself, and in a campaign every
         // `PlayerControl=yes` house (0x5F4520 c:418088-418095, controlsHouse).

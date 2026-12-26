@@ -36,6 +36,8 @@ export interface AngerNode {
     anger: number;
 }
 export class Player {
+    /** Last selection command, including foreign ids that cannot receive orders. */
+    previousSelection: number[] = [];
     private _credits: number = 0;
     public readonly name: string;
     public readonly country?: Country;
@@ -382,6 +384,7 @@ export class Player {
             pushHashString(out, name);
             out.push(count);
         }
+        if (this.previousSelection.length) out.push(0x1f3, this.previousSelection.length, ...this.previousSelection);
         if (this.productionBegun) out.push(0x1ee);
         if (this.aiTriggersActive) out.push(0x1f2);
     }

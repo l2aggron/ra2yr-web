@@ -1,3 +1,4 @@
+import { faceMembers, inlineAction, waitUntilLoaded } from "./scriptInline";
 import { greatestThreat, quarryThreatFlags } from "./greatestThreat";
 import { cellObject } from "./cellObject";
 import { findEnemyStructure } from "./enemyStructure";
@@ -342,6 +343,18 @@ export const scriptActions: readonly (ScriptAction | undefined)[] = Object.freez
                 return setLocal;
             case 16:
                 return patrolToWaypoint;
+            case 19:
+            case 20:
+            case 21:
+            case 34:
+            case 37:
+            case 41:
+            case 50:
+                return inlineAction;
+            case 42:
+                return faceMembers;
+            case 43:
+                return waitUntilLoaded;
             case 46:
                 return attackEnemyStructure;
             case 49:

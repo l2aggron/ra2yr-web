@@ -6,7 +6,7 @@ import { houseOfType } from "@/game/trigger/triggerHouse";
  */
 export class LowPowerCondition extends TriggerCondition {
     private houseId: number;
-    private targetPlayer?: any;
+    protected targetPlayer?: any;
     constructor(event: any, trigger: any) {
         super(event, trigger);
         this.houseId = Number(this.event.params[1]);

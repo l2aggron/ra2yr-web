@@ -1,0 +1,148 @@
+import '@/game/gameobject/trait/HarvesterTrait';
+import { expect, test } from 'bun:test';
+import { Game } from '@/game/Game';
+import { PanicTrait } from '@/game/gameobject/trait/PanicTrait';
+import { ScatterTask } from '@/game/gameobject/task/ScatterTask';
+import { TriggerCameraPanEvent } from '@/game/event/TriggerScreenEvents';
+import { scriptActions } from '@/game/team/scriptActions';
+import { pushTeamsHash, type Team } from '@/game/team/Team';
+import { E1, MTNK, house, inf, setup, tank, teamType } from './teamFakes';
+
+function pair() {
+    const scene = setup(teamType([MTNK(1), E1(1)]));
+    const carrier = tank(scene.owner, { passengers: 1 });
+    const man = Object.assign(inf(scene.owner), { panicTrait: new PanicTrait() });
+    scene.team.addMember(carrier);
+    scene.team.addMember(man);
+    return { ...scene, carrier, man };
+}
+
+function run(team: Team, action: number, argument = 0, first = true) {
+    team.stepCompleted = false;
+    scriptActions[action]?.(team, { action, argument }, first);
+    return team.stepCompleted;
+}
+
+test('campaign AC-7 give every member to the human house in head order', () => {
+    const { game, team, carrier, man } = pair();
+    const human = house('human', { countryId: 8, isAi: false });
+    game.players.push(human);
+    const order: number[] = [];
+    Object.assign(team.owner, { removeOwnedObject() {} });
+    Object.assign(human, {
+        addOwnedObject(obj: any) { order.push(obj.id); obj.owner = human; },
+        addUnitsKilled() {}, score: 0,
+    });
+    for (const member of team.members) Object.assign(member, { onOwnerChange() {} });
+    Object.assign(game, {
+        changeObjectOwner: Game.prototype.changeObjectOwner,
+        sellTrait: { computePurchaseValue: () => 0 },
+        traits: { filter: () => [] }, events: { dispatch() {} },
+    });
+    run(team, 20, 8);
+    expect(order).toEqual([man.id, carrier.id]);
+    expect(carrier.owner).toBe(human);
+    expect(man.owner).toBe(human);
+    expect(team.members.length).toBe(0);
+});
+
+test('campaign AC-8 flash sets the counter on first call only', () => {
+    const { team, carrier, man } = pair();
+    expect(run(team, 50, 72)).toBe(true);
+    expect(run(team, 50, 10, false)).toBe(false);
+    expect([man.flashTicks, carrier.flashTicks]).toEqual([72, 72]);
+});
+
+test('campaign AC-9 delete releases the loaded team without a death or loss', () => {
+    const { game, team, carrier, man, owner } = pair();
+    man.isSpawned = false;
+    man.limboData = { transport: carrier };
+    const guest = inf(owner);
+    guest.isSpawned = false;
+    guest.limboData = { transport: carrier };
+    const cargo = [man, guest];
+    carrier.transportTrait = { units: cargo };
+    const removed: number[] = [];
+    let losses = 0;
+    Object.assign(owner, { removeOwnedObject(obj: any) { removed.push(obj.id); }, addUnitsLost() { losses++; } });
+    Object.assign(game, {
+        unspawnObject: Game.prototype.unspawnObject,
+        doUnspawnObject(obj: any) { obj.isSpawned = false; },
+        destroyObject() { losses++; },
+    });
+    run(team, 37);
+    expect(removed).toEqual([man.id, guest.id, carrier.id]);
+    expect([losses, team.members.length, cargo.length]).toEqual([0, 0, 0]);
+    expect([carrier.isSpawned, carrier.isDestroyed, man.isDestroyed]).toEqual([false, false, false]);
+});
+
+test('campaign AC-11 scatter orders both members', () => {
+    const { team, carrier, man } = pair();
+    run(team, 21);
+    for (const member of [carrier, man]) expect(member.unitOrderTrait.getTasks()[0]).toBeInstanceOf(ScatterTask);
+});
+
+test('campaign AC-12 panic sets 300 frames on infantry alone', () => {
+    const { team, carrier, man } = pair();
+    const vehicle = Object.assign(carrier, { panicTrait: new PanicTrait() });
+    run(team, 19);
+    expect([man.panicTrait.frames, vehicle.panicTrait.frames]).toEqual([300, 0]);
+});
+
+test('campaign AC-13 unpanic clears the counter', () => {
+    const { team, man } = pair();
+    man.panicTrait.frames = 268;
+    run(team, 41);
+    expect(man.panicTrait.frames).toBe(0);
+});
+
+test('campaign AC-14 pan once at the zone with no extra hash state', () => {
+    const { team, game } = pair();
+    const events: unknown[] = [];
+    Object.assign(game, { events: { dispatch(event: unknown) { events.push(event); } } });
+    const tile = game.tileAt(8, 9);
+    team.zone = tile;
+    const hash = () => {
+        const out: number[] = [];
+        pushTeamsHash(out, game);
+        return out;
+    };
+    team.stepCompleted = true;
+    const before = hash();
+    run(team, 34, 3);
+    expect(events).toEqual([new TriggerCameraPanEvent(tile, 3)]);
+    expect(hash()).toEqual(before);
+});
+
+for (const action of [19, 20, 21, 34, 37, 41, 50]) {
+    test('campaign AC-16 empty team completes line ' + action, () => {
+        const { team } = setup(teamType([MTNK(1)]));
+        expect(run(team, action)).toBe(true);
+    });
+}
+
+test('campaign AC-10 facing starts turns and completes when nobody moves', () => {
+    const { team, carrier, man } = pair();
+    const tasks: any[] = [];
+    let moving = true;
+    Object.assign(carrier, {
+        direction: 0, moveTrait: { isMoving: () => moving },
+        unitOrderTrait: { getCurrentTask: () => tasks[0], addTask: (task: any) => tasks.push(task) },
+    });
+    Object.assign(man, { direction: 0 });
+    expect(run(team, 42, 2)).toBe(false);
+    expect([man.direction, tasks.length]).toEqual([270, 0]);
+    moving = false;
+    expect(run(team, 42, 2, false)).toBe(true);
+    expect(run(team, 42, 2, false)).toBe(true);
+    // One turn only, to the third eighth clockwise from north.
+    expect(tasks.map(task => task.direction)).toEqual([270]);
+});
+
+test('campaign AC-15 the load wait ends when every transport is full', () => {
+    const { team, carrier } = pair();
+    carrier.transportTrait = { units: [] };
+    expect(run(team, 43)).toBe(false);
+    carrier.transportTrait.units.push({});
+    expect(run(team, 43, 0, false)).toBe(true);
+});

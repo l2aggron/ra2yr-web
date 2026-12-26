@@ -33,6 +33,7 @@ export enum TriggerEventType {
     LowPower = 30,
     DestroyedBridge = 31,
     BuildingExists = 32,
+    SelectedByPlayer = 33,
     ComesNearWaypoint = 34,
     LocalIsSet = 36,
     LocalIsCleared = 37,
@@ -56,6 +57,7 @@ export enum TriggerEventType {
     DestroyedAllUnitsNaval = 55,
     DestroyedAllUnitsLand = 56,
     BuildingNotExists = 57,
+    FullPower = 58,
     /** Entered or overflown by: the cell entry raises it after 1 (c:180436-180437); HasOccured is the case of 1 (0x71E940 c:657550-657573). */
     EnteredOrOverflownBy = 59,
     TechnoTypeExists = 60,
