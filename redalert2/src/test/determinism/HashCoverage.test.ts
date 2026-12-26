@@ -204,6 +204,14 @@ describe('pushHashDouble', () => {
  * `getHash`, or stops existing, fails the scan as a stale entry.
  */
 const EXEMPT: Record<string, string> = {
+    // The last step of a queued task, kept beside the trait that queues it.
+    'gameobject/trait/DetonateMissile': 'not a trait: references of one CallbackTask step, fixed when it is queued',
+    'gameobject/trait/FinishAirstrike': 'not a trait: references of one CallbackTask step, fixed when it is queued',
+    'gameobject/trait/FinishGuardReturn': 'not a trait: references of one CallbackTask step, fixed when it is queued',
+    'gameobject/trait/CrashDockedUnit': 'not a trait: references of one CallbackTask step, fixed when it is queued',
+    'gameobject/trait/BeginFactoryExit': 'not a trait: references of one CallbackTask step, fixed when it is queued',
+    'gameobject/trait/ResetGuard': 'not a trait: references of one CallbackTask step, fixed when it is queued',
+    'gameobject/trait/FinishFlight': 'not a trait: references of one CallbackTask step, fixed when it is queued',
     // No instance state at all.
     'gameobject/trait/AgentTrait': 'no instance state',
     'gameobject/trait/CrewedTrait': 'no instance state',
@@ -1507,7 +1515,7 @@ const TABLE_REST: TraitCase[] = [
             armedSlot: WeaponType.Primary,
             master: ref(5),
             lastTick: 40,
-            onCharged: () => undefined,
+            chargedUnit: {},
             chargeOwner: {},
         }),
         fields: [
@@ -1517,7 +1525,7 @@ const TABLE_REST: TraitCase[] = [
             { field: 'armedSlot', stateKey: 'armedSlot', mutate: (t) => (t.armedSlot = WeaponType.Secondary) },
             { field: 'master', stateKey: 'master', mutate: (t) => (t.master = ref(6)) },
             { field: 'lastTick', stateKey: 'lastTick', mutate: (t) => bump(t, 'lastTick') },
-            { field: 'onCharged (bound)', stateKey: 'chargeBound', mutate: (t) => (t.onCharged = undefined) },
+            { field: 'chargedUnit (bound)', stateKey: 'chargeBound', mutate: (t) => (t.chargedUnit = undefined) },
         ],
     },
     {
