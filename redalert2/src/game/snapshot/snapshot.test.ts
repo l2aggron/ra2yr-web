@@ -1,4 +1,8 @@
 import '@/game/GameFactory';
+import { Game } from '../Game';
+import { Traits } from '../Traits';
+import { ProductionTrait } from '../trait/ProductionTrait';
+import { BoxedVar } from '@/util/BoxedVar';
 import { Rules } from '../rules/Rules';
 import { IniFile } from '@/data/IniFile';
 import { Infantry } from '../gameobject/Infantry';
@@ -447,12 +451,63 @@ test('fixture rejects excess gzip output before parsing', async () => {
     await expect(decompress(bytes, 32)).rejects.toThrow(/limit/i);
 });
 
+test('fixture afterTick queued after the drain runs on the restored next tick', () => {
+    const a = fixture(), b = fixture();
+    a.afterTickCallbacks = [];
+    a.world.player = { production: {}, buildings: [{ helipadTrait: {}, dockTrait: { numberOfDocks: 3 } }] };
+    function tick(game: any, trigger: () => void) {
+        Object.assign(game, {
+            afterTick: Game.prototype.afterTick, isCampaign: true, teams: [], updatableObjects: [],
+            botManager: { update() {} }, traits: new Traits(), playerList: { getCombatants: () => [] },
+            triggers: { update: trigger }, countdownTimer: { update() {} },
+        });
+        Game.prototype.update.call(game);
+        for (const key of ['afterTick', 'botManager', 'playerList', 'triggers', 'countdownTimer']) delete game[key];
+    }
+    tick(a, () => (ProductionTrait.prototype as any).updateAircraftQueueMaxSize(a.world.player, a));
+    restore(b, encode(a));
+    expect(b.afterTickCallbacks[0]).toMatchObject({ kind: 'aircraft-queue-size', subjectId: -1 });
+    const queue = { maxSize: 0 };
+    b.world.player.getOwnedObjectsByType = () => [];
+    b.world.player.production.getQueueForFactory = () => queue;
+    tick(b, () => {});
+    expect(queue.maxSize).toBe(3);
+    expect(b.afterTickCallbacks).toHaveLength(0);
+    expect(a.afterTickCallbacks).toHaveLength(1);
+});
+
+test('fixture UI boxes stay connected across restore', () => {
+    const a = fixture(), b = fixture();
+    for (const game of [a, b]) {
+        game.traits = new Traits();
+        const rules = { buildingRules: [], infantryRules: [], vehicleRules: [], aircraftRules: [] };
+        game.traits.add(new ProductionTrait(rules, new BoxedVar(game === a)));
+        game.botManager = { botDebugIndex: new BoxedVar(0) };
+        game.speed = new BoxedVar(game === a ? 6 : 5);
+        game.desiredSpeed = new BoxedVar(6);
+        game.debugText = new BoxedVar('');
+    }
+    const { speed, desiredSpeed, debugText, botManager: { botDebugIndex } } = b;
+    const cheat = b.traits.get(ProductionTrait).speedCheat;
+    restore(b, encode(a));
+    expect(b.traits.get(ProductionTrait).speedCheat).toBe(cheat);
+    expect(cheat.value).toBe(false);
+    expect(b.botManager.botDebugIndex).toBe(botDebugIndex);
+    expect(b.speed).toBe(speed);
+    expect(speed.value).toBe(6);
+    expect(b.desiredSpeed).toBe(desiredSpeed);
+    expect(b.debugText).toBe(debugText);
+});
+
 test('fixture stored actions have data or snapshot hooks', async () => {
     const violations: string[] = [];
     for await (const path of new Bun.Glob('**/*.ts').scan({ cwd: import.meta.dir + '/..' })) {
         if (path.endsWith('.test.ts')) continue;
         const source = await Bun.file(import.meta.dir + '/../' + path).text();
         if (/new\s+CallbackTask\s*\(/.test(source)) violations.push(path);
+        for (const call of source.matchAll(/\.afterTick\s*\(\s*(?:new\s+(\w+))?/g)) {
+            if (!call[1] || !classes.has(call[1])) violations.push(path + ' afterTick needs a registered action');
+        }
         if (!/^(gameobject[/\\](task|trait)|trait|order)[/\\]/.test(path)) continue;
         // The fresh MapShroudTrait supplies its game and tile subscriptions.
         const state = path.endsWith('MapShroudTrait.ts')

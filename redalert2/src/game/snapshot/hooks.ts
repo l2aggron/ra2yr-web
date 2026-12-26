@@ -3,6 +3,7 @@ import { resolveDeployingAnimArt } from '../art/animDuration';
 import { Graph, GraphNode } from '@/util/Graph';
 import { EventDispatcher } from '@/util/event';
 import { QuadTree } from '@/util/QuadTree';
+import { ProductionTrait } from '../trait/ProductionTrait';
 import { Traits } from '../Traits';
 import { WeaponTargeting } from '../WeaponTargeting';
 import { Terrain } from '../map/Terrain';
@@ -26,6 +27,9 @@ export function bindings(game: any) {
         owner.traits?.getAll().forEach((trait: any, i: number) => anchor(path + '.traits.' + i, trait));
     }
     anchor('game', game);
+    anchor('speed', game.speed);
+    anchor('desiredSpeed', game.desiredSpeed);
+    anchor('debugText', game.debugText);
     anchor('world', game.world);
     anchor('events', game.events, 'dispatchersByType');
     anchor('triggers', game.triggers, 'disposables', 'cellView');
@@ -37,6 +41,9 @@ export function bindings(game: any) {
     anchor('tileOccupation', game.map?.tileOccupation);
     anchor('shroud', game.mapShroudTrait);
     traits('game', game);
+    for (const trait of game.traits?.getAll() ?? []) {
+        if (trait instanceof ProductionTrait) keep.get(trait)!.add('speedCheat');
+    }
     for (const key of ['teamTypeArray', 'scriptTypeArray', 'taskForceArray']) {
         // TypeArray is module-private. The fresh instance supplies its prototype and allocator.
         anchor('teamData.' + key, game.teamData?.[key], 'allocate');

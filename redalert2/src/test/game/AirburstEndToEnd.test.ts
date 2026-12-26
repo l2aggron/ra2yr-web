@@ -178,7 +178,7 @@ function makeWorld(rx: number, ry: number) {
     };
     const live = new Set<any>();
     const spawned: any[] = [];
-    let afterTick: (() => void)[] = [];
+    let afterTick: { run(): void }[] = [];
     let nextId = 1;
     const weaponRules = new Map<string, WeaponRules>();
     const projectileRules = new Map<string, ProjectileRules>();
@@ -235,12 +235,12 @@ function makeWorld(rx: number, ry: number) {
             obj.isSpawned = false;
             live.delete(obj);
         },
-        afterTick: (fn: () => void) => { afterTick.push(fn); },
+        afterTick: (action: { run(): void }) => { afterTick.push(action); },
     };
     const drainAfterTick = () => {
         const queue = afterTick;
         afterTick = [];
-        queue.forEach((fn) => fn());
+        queue.forEach((action) => action.run());
     };
     const tick = () => {
         for (const obj of [...live]) {

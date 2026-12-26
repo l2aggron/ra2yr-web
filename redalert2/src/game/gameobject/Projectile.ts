@@ -298,12 +298,7 @@ export class Projectile extends GameObject {
         // Retail BulletClass::MoveTo 0x468670 arms the fuse once, at launch, off
         // the target point of that moment - and an aircraft target arms it at once.
         this.fuse = new BulletFuse(this.position.worldPosition, this.target.getWorldCoords(), this.target.obj?.isAircraft() ? 0 : this.rules.arm);
-        game.afterTick(() => {
-            const rangeHelper = new RangeHelper(this.tileOccupation);
-            const tileDistance = rangeHelper.distance2(this.target.getWorldCoords(), this as any) / Coords.LEPTONS_PER_TILE;
-            this.initialTileDistToTarget = tileDistance;
-            this.maxSpeed = this.computeMaxSpeed(this.fromWeapon.speed, tileDistance, this.getGravity(game));
-        }, 'projectile-launch-speed', this);
+        game.afterTick(new SetLaunchSpeed(this, game), 'projectile-launch-speed', this);
         if (this.isHoming()) {
             if (this.iniRot === 1) {
                 this.homingMoveDir = this.target
@@ -321,43 +316,50 @@ export class Projectile extends GameObject {
         }
         else {
             const initialTargetPos = this.target.getWorldCoords().clone();
-            game.afterTick(() => {
-                const targetMovement = this.target.getWorldCoords().clone().sub(initialTargetPos);
-                const targetMoved = targetMovement.length() > Coords.LEPTONS_PER_TILE;
-                let aimPoint = targetMoved
-                    ? initialTargetPos
-                    : this.target.obj?.isUnit() &&
-                        this.target.obj.moveTrait.velocity.length() &&
-                        isFinite(this.maxSpeed!)
-                        ? this.computeAimPointVersusMovingTarget(this.target.obj, this.maxSpeed!, this.position.worldPosition, game.map)
-                        : this.target.getWorldCoords().clone();
-                this.aimPoint = aimPoint;
-                this.snapToTarget = !targetMoved &&
-                    isFinite(this.maxSpeed!) &&
-                    !this.fromWeapon.warhead.rules.sonic &&
-                    !this.rules.airburst;
-                if (this.rules.inaccurate || this.rules.flakScatter) {
-                    this.adjustAimForBallisticScatter(game, aimPoint);
+            game.afterTick(new AimProjectile(this, game, initialTargetPos), 'projectile-aim', this);
+        }
+    }
+    setLaunchSpeed(game: any): void {
+        const rangeHelper = new RangeHelper(this.tileOccupation);
+        const tileDistance = rangeHelper.distance2(this.target.getWorldCoords(), this as any) / Coords.LEPTONS_PER_TILE;
+        this.initialTileDistToTarget = tileDistance;
+        this.maxSpeed = this.computeMaxSpeed(this.fromWeapon.speed, tileDistance, this.getGravity(game));
+    }
+    aimAtLaunch(game: any, initialTargetPos: Vector3): void {
+        const targetMovement = this.target.getWorldCoords().clone().sub(initialTargetPos);
+        const targetMoved = targetMovement.length() > Coords.LEPTONS_PER_TILE;
+        let aimPoint = targetMoved
+            ? initialTargetPos
+            : this.target.obj?.isUnit() &&
+                this.target.obj.moveTrait.velocity.length() &&
+                isFinite(this.maxSpeed!)
+                ? this.computeAimPointVersusMovingTarget(this.target.obj, this.maxSpeed!, this.position.worldPosition, game.map)
+                : this.target.getWorldCoords().clone();
+        this.aimPoint = aimPoint;
+        this.snapToTarget = !targetMoved &&
+            isFinite(this.maxSpeed!) &&
+            !this.fromWeapon.warhead.rules.sonic &&
+            !this.rules.airburst;
+        if (this.rules.inaccurate || this.rules.flakScatter) {
+            this.adjustAimForBallisticScatter(game, aimPoint);
+            this.snapToTarget = false;
+        }
+        if (!targetMoved && this.rules.arcing) {
+            if (this.rules.inaccurate) {
+                this.overshootTiles = this.calculateInaccurateBallisticOvershoot(game);
+                this.snapToTarget = false;
+            }
+            else if (this.target.obj?.isVehicle() &&
+                this.target.obj.moveTrait.isMoving()) {
+                this.overshootTiles = this.calculateBallisticOvershootVsMoving(game, this.target.obj);
+                if (this.overshootTiles) {
                     this.snapToTarget = false;
                 }
-                if (!targetMoved && this.rules.arcing) {
-                    if (this.rules.inaccurate) {
-                        this.overshootTiles = this.calculateInaccurateBallisticOvershoot(game);
-                        this.snapToTarget = false;
-                    }
-                    else if (this.target.obj?.isVehicle() &&
-                        this.target.obj.moveTrait.isMoving()) {
-                        this.overshootTiles = this.calculateBallisticOvershootVsMoving(game, this.target.obj);
-                        if (this.overshootTiles) {
-                            this.snapToTarget = false;
-                        }
-                    }
-                }
-                const toTarget = aimPoint.clone().sub(this.position.worldPosition);
-                if (toTarget.length() < this.fromWeapon.speed) {
-                    this.update(game);
-                }
-            }, 'projectile-aim', this);
+            }
+        }
+        const toTarget = aimPoint.clone().sub(this.position.worldPosition);
+        if (toTarget.length() < this.fromWeapon.speed) {
+            this.update(game);
         }
     }
     private adjustAimForBallisticScatter(game: any, aimPoint: Vector3): void {
@@ -1387,5 +1389,19 @@ export class Projectile extends GameObject {
             }
         }
         return aimPoint.clone();
+    }
+}
+
+export class SetLaunchSpeed {
+    constructor(private readonly projectile: Projectile, private readonly game: any) {}
+    run(): void {
+        this.projectile.setLaunchSpeed(this.game);
+    }
+}
+
+export class AimProjectile {
+    constructor(private readonly projectile: Projectile, private readonly game: any, private readonly initialTargetPos: Vector3) {}
+    run(): void {
+        this.projectile.aimAtLaunch(this.game, this.initialTargetPos);
     }
 }

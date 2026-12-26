@@ -354,7 +354,7 @@ describe('AC-5: capturing a factory destroys its production queue', () => {
         expect(conYard.rules.factory).toBe(FactoryType.BuildingType);
         expect(queue.getAll()).toHaveLength(1);
         const trait = new ProductionTrait({ general: { buildSpeed: 1, padAircraft: [] }, buildingRules: new Map(), infantryRules: new Map(), vehicleRules: new Map(), aircraftRules: new Map() } as any, { value: false });
-        trait[NotifyOwnerChange.onChange](conYard, oldOwner, { afterTick: (fn: any) => fn() } as any);
+        trait[NotifyOwnerChange.onChange](conYard, oldOwner, { afterTick: (action: { run(): void }) => action.run() } as any);
         expect(queue.getAll()).toHaveLength(0);
         expect(oldOwner.credits).toBe(300);
         expect(newOwner.production.getAllQueues()).toHaveLength(0);

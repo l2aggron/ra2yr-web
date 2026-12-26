@@ -59,15 +59,15 @@ import { RadarOnOffEvent } from "./event/RadarOnOffEvent";
 import { updateComputerHouses, type HouseProduction } from "./house/HouseProduction";
 import { applyMapMission } from "./gameobject/task/StandingMissionTask";
 /**
- * One deferred call of `Game.afterTick`. The hash reads `kind` and `subjectId`, never the closure:
- * what a closure captured shows at a later checkpoint, through the fields it writes.
+ * One deferred call of `Game.afterTick`. The hash reads `kind` and `subjectId` only.
+ * The action affects later checkpoints through the fields it writes.
  */
 export interface AfterTickEntry {
     /** What the call does, a fixed name per call site. */
     kind: string;
     /** The id of the object the call acts on, -1 for none. */
     subjectId: number;
-    run: () => void;
+    action: { run(): void };
 }
 export enum GameStatus {
     NotStarted = 0,
@@ -1077,7 +1077,7 @@ export class Game {
             }
         }
         for (const entry of this.afterTickCallbacks) {
-            entry.run();
+            entry.action.run();
         }
         this.afterTickCallbacks.length = 0;
         this.triggers.update(this);
@@ -1111,12 +1111,12 @@ export class Game {
         this.currentTime += 1000 / GameSpeed.BASE_TICKS_PER_SECOND;
     }
     /**
-     * Runs `callback` after the objects and the game traits of this tick, before the triggers.
+     * Runs the action at the next drain, after objects and game traits and before triggers.
      * `kind` names the call site and `subject` the object it acts on; both go into the hash while
      * the entry waits (SPEC-NET-HASHCOV-8).
      */
-    afterTick(callback: () => void, kind: string, subject?: { id: number }) {
-        this.afterTickCallbacks.push({ kind, subjectId: subject?.id ?? -1, run: callback });
+    afterTick(action: AfterTickEntry['action'], kind: string, subject?: { id: number }) {
+        this.afterTickCallbacks.push({ kind, subjectId: subject?.id ?? -1, action });
     }
     checkGameEndConditions() {
         const combatants = this.playerList.getCombatants();

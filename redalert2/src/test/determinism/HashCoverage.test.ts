@@ -204,6 +204,8 @@ describe('pushHashDouble', () => {
  * `getHash`, or stops existing, fails the scan as a stale entry.
  */
 const EXEMPT: Record<string, string> = {
+    'gameobject/trait/StartHarvesterTask': 'not a trait: Game hashes the afterTick kind and harvester id',
+    'trait/ResizeAircraftQueue': 'not a trait: Game hashes the afterTick kind with no subject',
     // The last step of a queued task, kept beside the trait that queues it.
     'gameobject/trait/DetonateMissile': 'not a trait: references of one CallbackTask step, fixed when it is queued',
     'gameobject/trait/FinishAirstrike': 'not a trait: references of one CallbackTask step, fixed when it is queued',
@@ -2149,7 +2151,7 @@ function makeGame(): any {
         { getHash: () => 7, debugGetState: () => [] }, { value: 9 }, {}, {},
     );
     addTriggers(game.triggers, player);
-    game.afterTick(() => {}, 'hash-test-kind', ref(40));
+    game.afterTick({ run() {} }, 'hash-test-kind', ref(40));
     return game;
 }
 
@@ -2204,7 +2206,7 @@ const GAME_CASES: Record<'AC-1' | 'AC-2', GameFieldCase[]> = {
     'AC-1': [
         { field: 'countdown ticks', stateKey: 'game.countdownTimer.ticks', mutate: (g) => g.countdownTimer.setSeconds(5) },
         { field: 'countdown running', stateKey: 'game.countdownTimer.running', mutate: (g) => g.countdownTimer.start() },
-        { field: 'afterTick queue length', stateKey: 'game.afterTick', mutate: (g) => g.afterTick(() => {}, 'hash-test-kind', ref(40)) },
+        { field: 'afterTick queue length', stateKey: 'game.afterTick', mutate: (g) => g.afterTick({ run() {} }, 'hash-test-kind', ref(40)) },
         { field: 'afterTick entry kind', stateKey: 'game.afterTick.0.kind', mutate: (g) => (afterTickEntry(g).kind = 'hash-test-other') },
         { field: 'afterTick entry subject', stateKey: 'game.afterTick.0.subject', mutate: (g) => (afterTickEntry(g).subjectId = 41) },
         { field: 'afterTick entry subject (absent)', stateKey: 'game.afterTick.0.subject', mutate: (g) => (afterTickEntry(g).subjectId = -1) },

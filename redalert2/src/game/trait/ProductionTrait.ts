@@ -199,17 +199,7 @@ export class ProductionTrait implements NotifyTick, NotifySpawn, NotifyUnspawn, 
     private updateAircraftQueueMaxSize(player: any, gameState: any): void {
         if (!player.production)
             return;
-        gameState.afterTick(() => {
-            const helipadCapacity = [...player.buildings]
-                .filter(building => building.helipadTrait)
-                .reduce((total, building) => total + building.dockTrait.numberOfDocks, 0);
-            const currentAircraft = player
-                .getOwnedObjectsByType(ObjectType.Aircraft, true)
-                .filter(aircraft => gameState.rules.general.padAircraft.includes(aircraft.name))
-                .length;
-            const aircraftQueue = player.production.getQueueForFactory(FactoryType.AircraftType);
-            aircraftQueue.maxSize = Math.max(0, helipadCapacity - currentAircraft);
-        }, 'aircraft-queue-size');
+        gameState.afterTick(new ResizeAircraftQueue(player, gameState), 'aircraft-queue-size');
     }
     private tickQueue(queue: ProductionQueue, player: any, gameState: any): void {
         if (queue.status !== QueueStatus.Active)
@@ -302,5 +292,21 @@ export class ProductionTrait implements NotifyTick, NotifySpawn, NotifyUnspawn, 
     }
     getAvailableObjects(): any[] {
         return [...this.availableObjectRules];
+    }
+}
+
+export class ResizeAircraftQueue {
+    constructor(private readonly player: any, private readonly gameState: any) {}
+    run(): void {
+        const { player, gameState } = this;
+        const helipadCapacity = [...player.buildings]
+            .filter(building => building.helipadTrait)
+            .reduce((total, building) => total + building.dockTrait.numberOfDocks, 0);
+        const currentAircraft = player
+            .getOwnedObjectsByType(ObjectType.Aircraft, true)
+            .filter(aircraft => gameState.rules.general.padAircraft.includes(aircraft.name))
+            .length;
+        const aircraftQueue = player.production.getQueueForFactory(FactoryType.AircraftType);
+        aircraftQueue.maxSize = Math.max(0, helipadCapacity - currentAircraft);
     }
 }

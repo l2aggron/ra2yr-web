@@ -79,7 +79,7 @@ function world() {
             getObjectsOnTile: objectsOnTile,
         },
         areFriendly: () => true,
-        afterTick: (cb: () => void) => cb(),
+        afterTick: (action: { run(): void }) => action.run(),
     };
     const owner = { isCombatant: () => true, buildings: new Set<any>(), credits: 0, isAi: false };
     const refinery: any = {

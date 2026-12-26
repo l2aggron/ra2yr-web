@@ -93,7 +93,7 @@ export class MoveToDockTask extends Task {
                     closeEnoughTiles: 0,
                     strictCloseEnough: true,
                 }), CallbackTask.from(new CheckDockMove(this, unit)));
-                this.game.afterTick(() => unit.unitOrderTrait[NotifyTick.onTick](unit, this.game), 'dock-order-tick', unit);
+                this.game.afterTick(new TickDockOrder(unit, this.game), 'dock-order-tick', unit);
                 return false;
             }
             this.dockingStatus = DockingStatus.Docking;
@@ -159,5 +159,12 @@ export class CheckDockMove {
         if (unit.moveTrait.lastMoveResult === MoveResult.Fail) {
             owner.cancel();
         }
+    }
+}
+
+export class TickDockOrder {
+    constructor(private readonly unit: any, private readonly game: any) {}
+    run(): void {
+        this.unit.unitOrderTrait[NotifyTick.onTick](this.unit, this.game);
     }
 }

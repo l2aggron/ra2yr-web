@@ -318,7 +318,7 @@ function fakeGame(overrides: { gravity?: number; randomInts?: number[] } = {}) {
         },
         destroyed: [] as any[],
         spawned: [] as any[],
-        afterTick: (fn: () => void) => { /* the caller decides when, see runAfterTick */ afterTickQueue.push(fn); },
+        afterTick: (action: { run(): void }) => { /* the caller decides when, see runAfterTick */ afterTickQueue.push(action); },
         destroyObject: (obj: any) => { (obj as any).isSpawned = false; },
         spawnObject: (obj: any) => { },
         createTarget: (obj: any, tile: any) => ({ obj, tile, getWorldCoords: () => new Vector3((tile.rx + 0.5) * Coords.LEPTONS_PER_TILE, 0, (tile.ry + 0.5) * Coords.LEPTONS_PER_TILE) }),
@@ -338,7 +338,7 @@ function fakeGame(overrides: { gravity?: number; randomInts?: number[] } = {}) {
     };
 }
 
-let afterTickQueue: (() => void)[] = [];
+let afterTickQueue: { run(): void }[] = [];
 
 /**
  * A Projectile with only the fields the flight and detonation paths touch,

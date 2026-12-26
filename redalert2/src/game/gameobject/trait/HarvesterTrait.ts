@@ -47,18 +47,14 @@ export class HarvesterTrait {
     }
     [NotifySpawn.onSpawn](unit: any, world: any): void {
         if (unit.owner.isCombatant()) {
-            world.afterTick(() => {
-                unit.unitOrderTrait.addTask(new GatherOreTask(world, undefined));
-            }, 'harvester-gather-on-spawn', unit);
+            world.afterTick(new StartHarvesterTask(world, unit), 'harvester-gather-on-spawn', unit);
             unit.attackTrait?.increasePassiveScanCooldown(1);
         }
     }
     [NotifyOwnerChange.onChange](unit: any, oldOwner: any, world: any): void {
         if ((!oldOwner.isCombatant() && unit.owner.isCombatant()) ||
             world.alliances.areAllied(unit.owner, oldOwner)) {
-            world.afterTick(() => {
-                unit.unitOrderTrait.addTask(new GatherOreTask(world, undefined));
-            }, 'harvester-gather-on-owner-change', unit);
+            world.afterTick(new StartHarvesterTask(world, unit), 'harvester-gather-on-owner-change', unit);
         }
     }
     /** Called by the long scan that found no ore, on the tick it failed. */
@@ -142,9 +138,7 @@ export class HarvesterTrait {
             this.status = HarvesterStatus.Idle;
             this.lastOreSite = undefined;
             if (tile && unit.rules.teleporter) {
-                world.afterTick(() => {
-                    unit.unitOrderTrait.addTask(new (this.isFull() ? ReturnOreTask : GatherOreTask)(world, undefined));
-                }, 'harvester-resume-after-teleport', unit);
+                world.afterTick(new StartHarvesterTask(world, unit, this), 'harvester-resume-after-teleport', unit);
             }
         }
     }
@@ -210,5 +204,13 @@ export class HarvesterTrait {
             lastOreSiteRx: this.lastOreSite?.rx ?? -1,
             lastOreSiteRy: this.lastOreSite?.ry ?? -1,
         };
+    }
+}
+
+export class StartHarvesterTask {
+    constructor(private readonly world: any, private readonly unit: any, private readonly resume?: HarvesterTrait) {}
+    run(): void {
+        const Task = this.resume?.isFull() ? ReturnOreTask : GatherOreTask;
+        this.unit.unitOrderTrait.addTask(new Task(this.world, undefined));
     }
 }

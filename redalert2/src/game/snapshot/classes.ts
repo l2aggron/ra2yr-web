@@ -157,7 +157,7 @@ import { GlobalVariableCondition } from '@/game/trigger/condition/GlobalVariable
 import { GrinderTrait } from '@/game/gameobject/trait/GrinderTrait';
 import { GuardAreaOrder } from '@/game/order/GuardAreaOrder';
 import { GunnerTrait } from '@/game/gameobject/trait/GunnerTrait';
-import { HarvesterTrait } from '@/game/gameobject/trait/HarvesterTrait';
+import { HarvesterTrait, StartHarvesterTask } from '@/game/gameobject/trait/HarvesterTrait';
 import { HealthChangeEvent } from '@/game/event/HealthChangeEvent';
 import { HealthTrait } from '@/game/gameobject/trait/HealthTrait';
 import { HelipadTrait } from '@/game/gameobject/trait/HelipadTrait';
@@ -216,7 +216,7 @@ import { MovePositionHelper } from '@/game/gameobject/unit/MovePositionHelper';
 import { MoveTargetTask } from '@/game/gameobject/task/move/MoveTargetTask';
 import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
 import { MoveToBlockTask } from '@/game/gameobject/task/move/MoveToBlockTask';
-import { MoveToDockTask } from '@/game/gameobject/task/MoveToDockTask';
+import { MoveToDockTask, TickDockOrder } from '@/game/gameobject/task/MoveToDockTask';
 import { MoveTrait } from '@/game/gameobject/trait/MoveTrait';
 import { NoActionFactory } from '@/game/action/factories/NoActionFactory';
 import { NoEventCondition } from '@/game/trigger/condition/NoEventCondition';
@@ -275,8 +275,8 @@ import { PrismTrait } from '@/game/gameobject/trait/PrismTrait';
 import { Prng } from '@/game/Prng';
 import { Production } from '@/game/player/production/Production';
 import { ProductionQueue } from '@/game/player/production/ProductionQueue';
-import { ProductionTrait } from '@/game/trait/ProductionTrait';
-import { Projectile } from '@/game/gameobject/Projectile';
+import { ProductionTrait, ResizeAircraftQueue } from '@/game/trait/ProductionTrait';
+import { Projectile, SetLaunchSpeed, AimProjectile } from '@/game/gameobject/Projectile';
 import { PsychicDetectorTrait } from '@/game/gameobject/trait/PsychicDetectorTrait';
 import { PsychicDominatorEffect } from '@/game/superweapon/PsychicDominatorEffect';
 import { PsychicRevealEffect } from '@/game/superweapon/PsychicRevealEffect';
@@ -667,6 +667,7 @@ export const classes = new Map<string, Function>([
     ['GuardAreaOrder', GuardAreaOrder],
     ['GuardExitTask', guardExitConstructor()],
     ['GunnerTrait', GunnerTrait],
+    ['StartHarvesterTask', StartHarvesterTask],
     ['HarvesterTrait', HarvesterTrait],
     ['HealthChangeEvent', HealthChangeEvent],
     ['HealthTrait', HealthTrait],
@@ -726,6 +727,7 @@ export const classes = new Map<string, Function>([
     ['MoveTargetTask', MoveTargetTask],
     ['MoveTask', MoveTask],
     ['MoveToBlockTask', MoveToBlockTask],
+    ['TickDockOrder', TickDockOrder],
     ['MoveToDockTask', MoveToDockTask],
     ['MoveTrait', MoveTrait],
     ['NoActionFactory', NoActionFactory],
@@ -785,7 +787,10 @@ export const classes = new Map<string, Function>([
     ['Prng', Prng],
     ['Production', Production],
     ['ProductionQueue', ProductionQueue],
+    ['ResizeAircraftQueue', ResizeAircraftQueue],
     ['ProductionTrait', ProductionTrait],
+    ['SetLaunchSpeed', SetLaunchSpeed],
+    ['AimProjectile', AimProjectile],
     ['Projectile', Projectile],
     ['PsychicDetectorTrait', PsychicDetectorTrait],
     ['PsychicDominatorEffect', PsychicDominatorEffect],
