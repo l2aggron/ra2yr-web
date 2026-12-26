@@ -1,4 +1,7 @@
-import type { CampaignDifficulty, GameOpts } from './GameOpts';
+import type { IniFile } from '@/data/IniFile';
+import type { RootController } from '@/gui/screen/RootController';
+import { readCampaigns } from '../campaign/CampaignList';
+import type { CampaignDifficulty, CampaignOpts, GameOpts } from './GameOpts';
 
 /** The network game speed; live checks run at it (CLAUDE.md, Verify gate). */
 export const MISSION_DEFAULT_SPEED = 6;
@@ -17,26 +20,31 @@ const SCENARIO_FILE_NAME = /^[A-Za-z0-9_-]+\.map$/i;
 const DIFFICULTY_NAMES = ['easy', 'normal', 'hard'] as const;
 const DEFAULT_DIFFICULTY: CampaignDifficulty = 1;
 
-export interface MissionEntry {
-    scenario: string;
+export interface MissionEntry extends CampaignOpts {
     speed: number;
-    difficulty: CampaignDifficulty;
     timestamp?: number;
     gameId?: string;
 }
 
 /**
- * The developer entry `?mission=<file>.map[&speed=N][&difficulty=easy|normal|hard]`: undefined when the URL
- * has no `mission` parameter. A file name that is not a plain `.map` name is
+ * The developer entry `?mission=<file>.map[&speed=N][&difficulty=easy|normal|hard]`: or `?campaign=<id>`.
+ * Returns undefined when neither is present. A file name that is not a plain `.map` name is
  * refused (it reaches the map loader, which falls back to an HTTP fetch). A
  * speed that is not an integer from 0 to 6 takes the default 6. A difficulty
  * that is not one of the three names (any case) takes Normal. Optional timestamp and gameId reproduce the simulation seeds.
  */
-export function parseMissionEntry(search: string): MissionEntry | undefined {
+export function parseMissionEntry(search: string, loadBattles?: () => IniFile): MissionEntry | undefined {
     const params = new URLSearchParams(search);
-    const scenario = params.get('mission');
+    let scenario = params.get('mission');
+    let campaignId: string | undefined;
     if (scenario === null) {
-        return undefined;
+        const id = params.get('campaign');
+        if (id === null) return undefined;
+        const campaign = loadBattles && readCampaigns(loadBattles()).find(entry =>
+            entry.id.toUpperCase() === id.toUpperCase());
+        if (!campaign) throw new Error(`Unknown campaign "${id}"`);
+        campaignId = campaign.id;
+        scenario = campaign.scenario;
     }
     if (!SCENARIO_FILE_NAME.test(scenario)) {
         throw new Error(`?mission= needs a scenario file name such as sov06lmd.map, not "${scenario}"`);
@@ -50,6 +58,7 @@ export function parseMissionEntry(search: string): MissionEntry | undefined {
     const gameId = params.get('gameId');
     return {
         scenario,
+        ...(campaignId ? { campaignId } : {}),
         ...(timestamp % 1000 === 0 && timestamp / 1000 <= 0xFFFFFFFF ? { timestamp } : {}),
         ...(gameId && /^[A-Za-z0-9_-]+$/.test(gameId) ? { gameId } : {}),
         speed: Number.isInteger(speed) && speed >= 0 && speed <= 6 ? speed : MISSION_DEFAULT_SPEED,
@@ -87,4 +96,15 @@ export function createCampaignGameOpts(scenario: string, speed: number = MISSION
         aiPlayers: [],
         campaign: { scenario, difficulty },
     };
+}
+
+// ceiling: row 2.2 adds the briefing before the map loads.
+export function startMission(controller: Pick<RootController, 'createGame'>, entry: MissionEntry): void {
+    const { speed, timestamp, gameId, ...campaign } = entry;
+    const opts = createCampaignGameOpts(campaign.scenario, speed, campaign.difficulty);
+    opts.campaign = campaign;
+    // Replay timestamps use whole seconds. GameScreen replaces the lobby
+    // placeholder with the house named by [Basic] Player.
+    const start = timestamp ?? Math.floor(Date.now() / 1000) * 1000;
+    controller.createGame(gameId ?? '0', start, '', 'Player', opts, true, false, false, false, undefined);
 }

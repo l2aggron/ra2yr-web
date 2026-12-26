@@ -29,6 +29,9 @@ export interface AiPlayerInfo {
  * scenario's houses, not from lobby slots (SPEC-HSCN-10..13).
  */
 export interface CampaignOpts {
+    campaignId?: string;
+    /** Set global slots (0..49) on entry, also used when replaying a loss. */
+    carryOver?: { globals: number[] };
     /** The scenario file name, e.g. `sov06lmd.map`. */
     scenario: string;
     /** The campaign slider, retail scenario+0x60C: 0 Easy, 1 Normal, 2 Hard (SPEC-HSCN-38). */

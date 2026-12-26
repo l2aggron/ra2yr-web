@@ -124,6 +124,9 @@ export class GameFactory {
             // (SPEC-HSCN-12); the civilian house is found by side (PlayerList).
             this.createCampaignHouses(game, gameOptions, playerFactory, rules, gameOpts.campaign.difficulty,
                 readAiTriggers(aiConfig, gameOptions, game.teamData, rules));
+            for (const id of gameOpts.campaign.carryOver?.globals ?? []) {
+                game.triggers.toggleGlobalVariable(String(id), true);
+            }
             return game;
         }
         const randomGen: GameOptRandomGen = GameOptRandomGen.factory(randomSeed1, randomSeed2);

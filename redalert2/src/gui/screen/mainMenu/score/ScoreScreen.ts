@@ -21,6 +21,7 @@ interface ScoreScreenParams {
     localPlayer: Player;
     singlePlayer: boolean;
     tournament: boolean;
+    onContinue?: () => void;
     returnTo: {
         screenType: any;
         params: any;
@@ -64,14 +65,15 @@ export class ScoreScreen extends MainMenuScreen {
             this.loadGameReport(params.game);
         }
     }
-    private initView({ game, localPlayer, singlePlayer, tournament, returnTo, }: ScoreScreenParams): void {
+    private initView({ game, localPlayer, singlePlayer, tournament, returnTo, onContinue, }: ScoreScreenParams): void {
         this.controller.setSidebarButtons([
             {
                 label: this.strings.get("GUI:Continue"),
                 tooltip: this.strings.get("STT:MPScoreButtonContinue"),
                 isBottom: true,
                 onClick: () => {
-                    this.controller?.goToScreen(returnTo.screenType, returnTo.params);
+                    if (onContinue) onContinue();
+                    else this.controller?.goToScreen(returnTo.screenType, returnTo.params);
                 },
             },
         ]);

@@ -4,7 +4,7 @@ import { UiScene } from './gui/UiScene.js';
 import { JsxRenderer } from './gui/jsx/JsxRenderer.js';
 import { BoxedVar } from './util/BoxedVar.js';
 import { RootController } from './gui/screen/RootController.js';
-import { createCampaignGameOpts, parseMissionEntry, type MissionEntry } from './game/gameopts/CampaignGameOpts';
+import { startMission, parseMissionEntry, type MissionEntry } from './game/gameopts/CampaignGameOpts';
 import { ScreenType, MainMenuScreenType } from './gui/screen/ScreenType.js';
 import { MainMenuRootScreen } from './gui/screen/mainMenu/MainMenuRootScreen.js';
 import { HomeScreen } from './gui/screen/mainMenu/main/HomeScreen.js';
@@ -397,7 +397,7 @@ export class Gui {
         }
     }
     /**
-     * Developer entry `?mission=<file>.map[&speed=N][&difficulty=easy|normal|hard]`: opens the game straight
+     * Developer entry `?mission=<file>.map` or `?campaign=<id>` with speed and difficulty: opens the game straight
      * in that single-player scenario, as a campaign game (SPEC-HSCN-10..14).
      * Returns false when the URL names no mission, or names it badly (the
      * error is logged and shown, and the main menu opens instead).
@@ -405,7 +405,7 @@ export class Gui {
     private startMissionFromUrl(): boolean {
         let entry: MissionEntry | undefined;
         try {
-            entry = parseMissionEntry(window.location.search);
+            entry = parseMissionEntry(window.location.search, () => Engine.getIni('battlemd.ini'));
         }
         catch (error) {
             console.error('[Gui] Mission entry refused', error);
@@ -416,11 +416,7 @@ export class Gui {
             return false;
         }
         console.log('[Gui] Starting mission from URL', entry);
-        // Second-aligned, as the skirmish start: the replay keeps whole seconds.
-        const timestamp = entry.timestamp ?? Math.floor(Date.now() / 1000) * 1000;
-        // The lobby name is a placeholder: GameScreen plays the house that the
-        // map's [Basic] Player= names, under that house's name.
-        this.rootController!.createGame(entry.gameId ?? '0', timestamp, '', 'Player', createCampaignGameOpts(entry.scenario, entry.speed, entry.difficulty), true, false, false, false, undefined);
+        startMission(this.rootController!, entry);
         return true;
     }
     private startAnimationLoop(): void {

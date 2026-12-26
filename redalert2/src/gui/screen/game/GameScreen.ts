@@ -61,6 +61,10 @@ import { RootRoute } from '@/gui/screen/RootRoute';
 import { ChatHistory } from '@/gui/chat/ChatHistory';
 import { PingMonitor } from '@/gui/screen/game/PingMonitor';
 import { SidebarModel } from '@/gui/screen/game/component/hud/viewmodel/SidebarModel';
+import { finishCampaign } from '@/game/campaign/CampaignOutcome';
+import { nextScenario } from '@/game/campaign/MissionProgression';
+import { startMission } from '@/game/gameopts/CampaignGameOpts';
+import type { MapBasic } from '@/data/map/MapBasic';
 import { Engine } from '@/engine/Engine';
 import * as A from '@/gui/screen/game/worldInteraction/WorldInteractionFactory';
 import { ChatMessageFormat } from '@/gui/chat/ChatMessageFormat';
@@ -112,6 +116,7 @@ export class GameScreen extends RootScreen {
     private returnTo?: any;
     private debugMapFile?: any;
     private pausedAtSpeed?: number;
+    private missionBasic?: MapBasic;
     private gameEndHandled = false;
     // The result shown when the game flagged it (SPEC-END-11, SPEC-END-22).
     private gameResult?: { isVictory: boolean; isObserver: boolean; popup?: any };
@@ -204,6 +209,7 @@ export class GameScreen extends RootScreen {
                 this.disposables.add(() => this.debugMapFile = undefined);
             }
             mapFile = new MapFile(mapFileData);
+            this.missionBasic = gameOpts.campaign ? mapFile.basic : undefined;
             const mapSupportError = MapSupport.check(mapFile, this.strings, Boolean(gameOpts.campaign));
             if (mapSupportError) {
                 this.handleError(mapSupportError, mapSupportError);
@@ -1614,6 +1620,28 @@ export class GameScreen extends RootScreen {
             await this.waitForEva(eva, 2000);
 
             this.hideGameResult();
+
+            if (this.missionBasic && localPlayer) {
+                const home = new MainMenuRoute(MainMenuScreenType.Home, undefined);
+                const open = (route: MainMenuRoute) => this.controller.goToScreen(ScreenType.MainMenuRoot, { route });
+                if (await finishCampaign(game.gameOpts, isVictory, this.missionBasic,
+                    () => nextScenario(Engine.getIni('mapselmd.ini'), SideType[localPlayer.country.side],
+                        game.gameOpts.campaign.scenario),
+                    id => game.triggers.getGlobalVariable(id), {
+                        score: onContinue => open(new MainMenuRoute(MainMenuScreenType.Score, {
+                            game, localPlayer, singlePlayer: true, tournament: false, returnTo: home, onContinue,
+                        })),
+                        askReplay: () => {
+                            this.pointer.unlock();
+                            this.pointer.setVisible(true);
+                            this.uiAnimationLoop.start();
+                            return this.messageBoxApi.confirm(this.strings.get('TXT_TO_REPLAY'),
+                                this.strings.get('TXT_YES'), this.strings.get('TXT_NO'));
+                        },
+                        menu: () => open(home),
+                        start: entry => startMission(this.controller, entry),
+                    })) return;
+            }
 
             const route = localPlayer
                 ? new MainMenuRoute(MainMenuScreenType.Score, {
