@@ -241,6 +241,27 @@ const watchBunker = (page, key) => page.evaluate((name) => {
         framesOccupantHidden: 0, framesOccupantUnparented: 0, framesWithNoOccupant: 0,
         muzzleAnimsPeak: 0,
     };
+    // The target is stationary. Measure the gap on every frame and inside
+    // fire itself, since a frame can span several simulation ticks.
+    const gap = (target) => {
+        const from = bunker.position.worldPosition;
+        const to = target.getWorldCoords();
+        const bearing = 270 - Math.round(Math.atan2(to.z - from.z, to.x - from.x) * 180 / Math.PI);
+        const facing = bunker.tankBunkerTrait.getUnit().turretTrait.facing;
+        return Math.abs((facing - bearing + 540) % 360 - 180);
+    };
+    seen.aimFrames = 0;
+    seen.closestAim = 180;
+    // Passive acquisition can finish the turn before the walls settle.
+    seen.framesTurningAway = 0;
+    seen.shotGaps = [];
+    const gun = bunker.primaryWeapon;
+    const fire = gun.fire;
+    gun.fire = function (target, ...args) {
+        seen.shotGaps.push(gap(target));
+        return fire.call(this, target, ...args);
+    };
+    window.__e2eRestoreGun = () => { gun.fire = fire; };
     window.__e2eWatch = seen;
     const step = () => {
         if (window.__e2eWatch !== seen) return;
@@ -248,6 +269,13 @@ const watchBunker = (page, key) => page.evaluate((name) => {
         const visible = specials.map((object) => !!object.get3DObject().visible);
         seen.frames++;
         const bump = (bag, value) => { bag[value] = (bag[value] ?? 0) + 1; };
+        const target = bunker.attackTrait?.currentTarget;
+        if (target?.obj === window.__e2eCast.target && !target.obj.isDestroyed) {
+            const error = gap(target);
+            seen.aimFrames++;
+            if (error > seen.closestAim) seen.framesTurningAway++;
+            seen.closestAim = Math.min(seen.closestAim, error);
+        }
         bump(seen.attackStates, bunker.attackTrait?.attackState);
         bump(seen.phases, renderable.bunkerAnimPhase);
         bump(seen.animTypes, renderable.currentAnimType);
@@ -284,6 +312,8 @@ const watchBunker = (page, key) => page.evaluate((name) => {
 
 const stopWatching = (page) => page.evaluate(() => {
     const seen = window.__e2eWatch;
+    window.__e2eRestoreGun();
+    delete window.__e2eRestoreGun;
     window.__e2eWatch = undefined;
     return seen;
 });
@@ -668,6 +698,7 @@ export async function run({ page, config, expect, table, section, log }) {
     // starts once the halves have settled.
     const holdFrame = await waitForHoldFrame(page, 'bunker', log);
     const targetBefore = await page.evaluate(targetProbe, ['target']);
+    await caption(page, 'tank-bunker | turret tracks the plant and fires within 11.25 degrees | turret AC-1 AC-2');
     await watchBunker(page, 'bunker');
     await castAttack(page, 'bunker', 'target');
     const firing = await sample(page, stageProbe, { every: SLOW_MS, times: FIRE_POLLS, arg: ['bunker'] });
@@ -691,6 +722,10 @@ export async function run({ page, config, expect, table, section, log }) {
     expect(fired > 0,
         'the bunker passed through FireUp/Firing/JustFired while shooting',
         { perFrameCounts: watched.attackStates, frames: watched.frames });
+    expect(watched.aimFrames > 0 && watched.closestAim < 11.25 && watched.framesTurningAway === 0,
+        'the turret tracks the plant without turning away (turret AC-1)', watched);
+    expect(watched.shotGaps.length > 0 && watched.shotGaps.every((error) => error < 11.25),
+        'every Rhino shot leaves within facing tolerance (turret AC-2)', watched.shotGaps);
     expect(watched.frames > 100, 'and the watcher really covered the engagement frame by frame',
         { frames: watched.frames });
     expect(firing.every((row) => row.phase === 1 && row.occupied),

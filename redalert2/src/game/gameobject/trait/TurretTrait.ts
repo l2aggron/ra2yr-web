@@ -18,7 +18,7 @@ const SPIN_STEPS_PER_TICK = 8;
  *   - the unit has no Target (+0x2B4);
  *   - `CurrentFrame - LastFireBulletFrame (+0x120) >= GuardAreaTargetingDelay
  *     + 5`, a non-strict jge (asm 1416703-11): 41 frames with the stock 36;
- *   - the unit has no SpawnManager (+0x2E4);
+ *   - BunkerLinkedItem (+0x2E4) is null (SpawnManager is +0x2D0);
  *   - it is not a deployed IsSimpleDeployer (+0xE13, +0x6E0).
  * Only UnitClass runs this path; buildings, aircraft and infantry never do.
  * TurretSpins is handled before this branch in retail and wins over it.
@@ -32,7 +32,7 @@ export function turretMayIdle(unit: any, game: any): boolean {
         !!unit.turretTrait &&
         !unit.turretTrait.isRotating() &&
         !unit.attackTrait?.currentTarget &&
-        !unit.airSpawnTrait &&
+        !unit.limboData?.inTankBunker &&
         !(unit.rules.isSimpleDeployer && unit.deployerTrait?.isDeployed()) &&
         game.currentTick - unit.lastFireTick >= game.rules.general.guardAreaTargetingDelay + 5
     );

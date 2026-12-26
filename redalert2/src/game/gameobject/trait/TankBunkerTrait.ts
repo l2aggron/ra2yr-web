@@ -1,3 +1,4 @@
+import { NotifyTick } from './interface/NotifyTick';
 import { NotifyDestroy } from './interface/NotifyDestroy';
 import { NotifyUnspawn } from './interface/NotifyUnspawn';
 import { RadialTileFinder } from '@/game/map/tileFinder/RadialTileFinder';
@@ -53,26 +54,37 @@ export class TankBunkerTrait {
             building.attackTrait = new AttackTrait(game.map.tiles, game.map.tileOccupation);
             building.addTrait(building.attackTrait);
         }
-        const rules = unit.rules;
-        building.armedTrait.primaryWeapon = rules.primary
-            ? Weapon.factory(rules.primary, WeaponType.Primary, building, game.rules)
-            : undefined;
-        building.armedTrait.secondaryWeapon = rules.secondary
-            ? Weapon.factory(rules.secondary, WeaponType.Secondary, building, game.rules)
-            : undefined;
+        this.syncWeapons(game);
+        building.attackTrait.setDisabled(false);
+    }
+
+    [NotifyTick.onTick](building: any, game: any): void {
+        if (!this.unit) return;
+        this.syncWeapons(game);
+        // Limbo skips the vehicle's normal tick. Only its turret keeps moving.
+        if (!building.turretTrait) this.unit.turretTrait?.[NotifyTick.onTick](this.unit, game);
+    }
+
+    private syncWeapons(game: any): void {
+        const armed = this.building.armedTrait;
+        armed.primaryWeapon = this.copyWeapon(this.unit.primaryWeapon, armed.primaryWeapon, WeaponType.Primary, game);
+        armed.secondaryWeapon = this.copyWeapon(this.unit.secondaryWeapon, armed.secondaryWeapon, WeaponType.Secondary, game);
+    }
+
+    private copyWeapon(source: Weapon | undefined, current: Weapon | undefined, type: WeaponType, game: any): Weapon | undefined {
+        if (!source) return undefined;
+        if (source.name === current?.name) return current;
+        const weapon = Weapon.factory(source.name, type, this.building, game.rules, source.flh.clone());
+        weapon.setCooldownTicks(current?.getCooldownTicks() ?? 0);
         // Retail applies all three [CombatDamage] Bunker* modifiers to the
         // dug-in vehicle. Here the bunker holds the weapons, so they ride on the
         // weapon instances: +BunkerWeaponRangeBonus whole cells on the in-range
         // test (@0x6F72A2) and the ROF divide (@0x6FD1B1). The damage multiplier
         // is applied per shot in Weapon.fire, where retail applies it.
         const combatDamage = game.rules.combatDamage;
-        for (const weapon of [building.armedTrait.primaryWeapon, building.armedTrait.secondaryWeapon]) {
-            if (weapon) {
-                weapon.rangeBonus = combatDamage.bunkerWeaponRangeBonus;
-                weapon.bunkerRofMultiplier = combatDamage.bunkerROFMultiplier;
-            }
-        }
-        building.attackTrait.setDisabled(false);
+        weapon.rangeBonus = combatDamage.bunkerWeaponRangeBonus;
+        weapon.bunkerRofMultiplier = combatDamage.bunkerROFMultiplier;
+        return weapon;
     }
 
     /**

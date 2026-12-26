@@ -293,6 +293,13 @@ export class AttackTask extends Task {
             }
             return true;
         }
+        // FireUp and Firing precede normal weapon selection. A promotion can
+        // replace the gun during that wait. Recheck the shot on the same order.
+        if (obj.tankBunkerTrait?.isOccupied() &&
+            (attackTrait.attackState === AttackState.FireUp || attackTrait.attackState === AttackState.Firing) &&
+            this.weapon !== obj.primaryWeapon && this.weapon !== obj.secondaryWeapon) {
+            attackTrait.attackState = AttackState.CheckRange;
+        }
         let justFiredUp = false;
         if (attackTrait.attackState === AttackState.FireUp) {
             if (prismCharging) {
@@ -659,9 +666,10 @@ export class AttackTask extends Task {
             const direction = new Vector3().copy(targetWorldCoords).sub(selfWorldPosition);
             const desiredFacing = FacingUtil.fromMapCoords(new Vector2(direction.x, direction.z));
             const facingTolerance = this.weapon.projectileRules.rot ? FACING_TOLERANCE_PROJECTILE : FACING_TOLERANCE;
-            if ((obj.isVehicle() || obj.isBuilding()) && obj.turretTrait) {
-                obj.turretTrait.desiredFacing = desiredFacing;
-                if (Math.abs(desiredFacing - obj.turretTrait.facing) >= facingTolerance) {
+            const turret = this.aimingTurret(obj);
+            if (turret) {
+                turret.desiredFacing = desiredFacing;
+                if (Math.abs(desiredFacing - turret.facing) >= facingTolerance) {
                     return false;
                 }
             }
@@ -832,17 +840,23 @@ export class AttackTask extends Task {
         attackTrait.lastFiredWeapon = weapon;
         attackTrait.attackState = AttackState.JustFired;
     }
+    private aimingTurret(obj: any) {
+        if (obj.isVehicle() || obj.isBuilding()) {
+            return obj.turretTrait ?? obj.tankBunkerTrait?.getUnit()?.turretTrait;
+        }
+    }
     /**
      * Point a turret at the current target and decide nothing else. Used while
      * a Magnetron channels its beam, where retail keeps aiming at the held
      * victim but refuses the shot (FireError::REARM).
      */
     private aimAt(obj: any): void {
-        if (!((obj.isVehicle() || obj.isBuilding()) && obj.turretTrait)) {
+        const turret = this.aimingTurret(obj);
+        if (!turret) {
             return;
         }
         const direction = new Vector3().copy(this.target.getWorldCoords()).sub(obj.position.worldPosition);
-        obj.turretTrait.desiredFacing = FacingUtil.fromMapCoords(new Vector2(direction.x, direction.z));
+        turret.desiredFacing = FacingUtil.fromMapCoords(new Vector2(direction.x, direction.z));
     }
     /**
      * The fire gate of retail's TechnoClass::GetFireError 0x6FC0B0 (the rule

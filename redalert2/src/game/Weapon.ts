@@ -84,7 +84,7 @@ interface GameObject {
     overpoweredTrait?: any;
     primaryWeapon?: Weapon;
     /** A Tank Bunker's dug-in unit; GetROF reads its promotion (SPEC-DIFF-18). */
-    tankBunkerTrait?: { getUnit(): { veteranTrait?: { getVeteranRofMultiplier(): number } } | undefined };
+    tankBunkerTrait?: { getUnit(): GameObject | undefined };
     garrisonTrait?: {
         isOccupied(): boolean;
         canOccupyFire(): boolean;
@@ -652,7 +652,8 @@ export class Weapon {
      */
     getFlhOffset(lateralMult: number = 1): Vector3 {
         const muzzleOffset = geometry.rotateVec2(new Vector2(this.flh.lateral * lateralMult, this.flh.forward), this.getMuzzleFacing() + this.distributedFireAngle);
-        muzzleOffset.add(geometry.rotateVec2(new Vector2(0, this.gameObject.art.turretOffset), this.gameObject.direction));
+        const hull = this.muzzleSource();
+        muzzleOffset.add(geometry.rotateVec2(new Vector2(0, hull.art.turretOffset), hull.direction));
         return new Vector3(muzzleOffset.x, this.flh.vertical, -muzzleOffset.y);
     }
     /**
@@ -736,8 +737,12 @@ export class Weapon {
             name: this.name,
         };
     }
+    private muzzleSource(): GameObject {
+        const owner = this.gameObject;
+        return owner.turretTrait ? owner : owner.tankBunkerTrait?.getUnit?.() ?? owner;
+    }
     getMuzzleFacing(): number {
-        const gameObject = this.gameObject;
+        const gameObject = this.muzzleSource();
         if (!gameObject.isInfantry() &&
             !gameObject.isAircraft() &&
             (gameObject.isBuilding() || gameObject.isVehicle()) &&

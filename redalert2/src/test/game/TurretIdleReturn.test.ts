@@ -12,7 +12,7 @@ import { Vector3 } from '@/game/math/Vector3';
 
 // Task yr-turret-idle-return, AC-1..AC-9.
 // Retail UnitClass::UpdateRotation 0x736990, idle branch (loc_736B21, asm
-// 1416680-1416781): with the turret not turning, no Target, no SpawnManager,
+// 1416680-1416781): with the turret not turning, no Target, no bunker link,
 // not a deployed IsSimpleDeployer and `CurrentFrame - LastFireBulletFrame >=
 // GuardAreaTargetingDelay + 5` (jge), the turret is asked to face the hull when
 // the unit has no Destination, and the bearing of the Destination otherwise.
@@ -135,12 +135,10 @@ describe('TurretTrait idle return (SPEC-TSPIN-5)', () => {
         expect(v.desired()).toBe(HULL);
     });
 
-    test('AC-6: a spawner (airSpawnTrait) holds the turret', () => {
+    test('AC-7: a spawner outside a bunker returns to the hull', () => {
         const v = vehicle();
         v.unit.airSpawnTrait = {};
-        v.tick();
-        expect(v.desired()).toBe(0);
-        delete v.unit.airSpawnTrait;
+        expect(turretMayIdle(v.unit, v.game)).toBe(true);
         v.tick();
         expect(v.desired()).toBe(HULL);
     });
