@@ -7,14 +7,14 @@ import { RadialBackFirstTileFinder } from '@/game/map/tileFinder/RadialBackFirst
 export class FreeUnitTrait {
     [NotifyBuildStatus.onStatusChange](oldStatus: BuildStatus, building: Building, context: Game) {
         if (building.buildStatus === BuildStatus.Ready &&
-            oldStatus === BuildStatus.BuildUp) {
+            oldStatus === BuildStatus.BuildUp &&
+            !building.owner.isNeutral) {
             this.spawnFreeUnit(building, context);
         }
     }
     spawnFreeUnit(building: Building, context: Game) {
-        // ceiling: use the port's neutral gate and radial search until retail's
-        // creation gates and Pathfinding_Find are available (c:61016-61164).
-        if (building.owner.isNeutral) return;
+        // 0x445F80 has no test of the house: the passive Soviet2 house of SOV01 gets its harvester from action 125.
+        // ceiling: the port's radial search until retail's gates and Pathfinding_Find are read (c:61016-61164).
         let unitRules;
         if (context.rules.hasObject(building.rules.freeUnit, ObjectType.Vehicle)) {
             unitRules = context.rules.getObject(building.rules.freeUnit, ObjectType.Vehicle);
