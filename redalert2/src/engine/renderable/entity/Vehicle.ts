@@ -543,8 +543,13 @@ export class Vehicle {
         if (this.gameObject.deployerTrait && this.posObj && this.renderableManager) {
             this.updateDeployAnim();
         }
+        this.updateAirborneShadow(!!u);
+    }
+    private updateAirborneShadow(submerged: boolean): void {
         this.airborneShadow?.update(this.posObj, this.getPosition(), this.lastDirection ?? this.gameObject.direction,
-            this.deckNeighbourhood?.tileOccupation, !!u || !!this.deployAnim);
+            this.deckNeighbourhood?.tileOccupation, submerged || !!this.deployAnim ||
+                // Retail skips the shadow call WHILE IsSinking (SPEC-SHDW-27).
+                (this.gameObject.isDestroyed && this.isSinker()));
     }
     private updateDeployAnim(): void {
         const transition = this.gameObject.deployerTrait!.getDeployTransition();

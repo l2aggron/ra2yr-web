@@ -182,6 +182,24 @@ for (const batch of [false, true]) {
             expect(casters).toBe(count);
         }
     });
+    test("SPEC-SHDW-27 a sinking ship draws no shadow, a floating or a burning one does, batch=" + batch, () => {
+        const s = stage(batch, false, false);
+        const unit: any = Object.assign(s.unit, { zone: ZoneType.Water, isSinker: true, direction: 0 });
+        const ship = Object.assign(Object.create(Vehicle.prototype), {
+            gameObject: unit, objectRules: { naval: true }, objectArt: { imageName: "DEST", isVoxel: true, noHva: true },
+            voxels: new Map([["dest.vxl", { sections }]]), getPosition: () => new THREE.Vector3(),
+            vxlBuilders: [], vxlBuilderFactory: s.factory, paletteRemaps: [s.palette], palette: s.palette,
+        });
+        const root = ship.posObj = ship.createMainObject();
+        for (const [destroyed, sinker, count] of [[false, true, 3], [true, true, 0], [true, false, 3]] as const) {
+            unit.isDestroyed = destroyed;
+            unit.isSinker = sinker;
+            ship.updateAirborneShadow(false);
+            let casters = 0;
+            root.traverseVisible((o: THREE.Mesh) => { if (o.castShadow) casters++; });
+            expect(casters).toBe(count);
+        }
+    });
     test("AC-1 Aircraft updates the caster after changing altitude and terrain, batch=" + batch, () => {
         const s = stage(batch, true, false);
         const unit = Object.assign(s.unit, { owner: {}, warpedOutTrait: { isActive: () => false }, yaw: 0, pitch: 0, roll: 0 });
