@@ -12,6 +12,14 @@ import { PowerupType as P } from "@/game/type/PowerupType";
 import { Game } from "@/game/Game";
 import { CreateCrateExecutor } from "@/game/trigger/executor/CreateCrateExecutor";
 
+import { Building } from "@/game/gameobject/Building";
+import { CrateBonuses } from "@/game/gameobject/unit/CrateBonuses";
+import { ZoneType } from "@/game/gameobject/unit/ZoneType";
+import { SpeedType } from "@/game/type/SpeedType";
+import { Coords } from "@/game/Coords";
+import { Weapon } from "@/game/Weapon";
+import { Warhead } from "@/game/Warhead";
+
 function setup(value: number, name = "CRATE", replace = false) {
     const trait = new CrateGeneratorTrait(replace);
     const crate = { value, name, isSpawned: true, rules: { crateTrigger: true }, tile: {}, dispose: mock(() => {}) };
@@ -149,7 +157,8 @@ test("AC-5 passive house leaves a skirmish crate, campaign still consumes", () =
 });
 
 test("AC-6 map crate remains collectible after the slot expires", () => {
-    const { game, trait, crate, pickup } = setup(8);
+    const { game, trait, crate, pickup } = setup(8, "CRATE", true);
+    trait.spawnCrateAtRandom = mock(() => true);
     const slot = trait.spawnCrateAt({ rampType: 0 }, { type: P.Darkness }, game);
     expect(trait.peekInsideCrate(slot, game)).toBe(P.Darkness);
     for (let i = 0; i < 450; i++) trait[NotifyTick.onTick](game);
@@ -336,4 +345,156 @@ test("a skirmish Unit crate with no unit draws over its own data too", () => {
 test("a move without a locomotor ends", () => {
     const task = new MoveTask({ map: {} } as any, {} as any, false);
     expect(task.onTick({ moveTrait: { locomotor: undefined, moveState: MoveState.Idle, isDisabled: () => false } } as any)).toBe(true);
+});
+
+for (const [enabled, campaign] of [[false, false], [true, true]]) {
+    test(`Retail AC-1 timer frozen enabled=${enabled} campaign=${campaign}`, () => {
+        const { game, trait } = setup(0, "CRATE", enabled);
+        game.isCampaign = campaign;
+        trait.spawnCrateAt({ rampType: 0 }, { type: P.Money }, game);
+        trait[NotifyTick.onTick](game);
+        expect(trait.debugGetState().crates[0].ticksLeft).toBe(450);
+    });
+}
+
+test("Retail AC-2 replace two expired slots above minimum", () => {
+    const { game, trait } = setup(0, "CRATE", true);
+    Object.assign(trait, { allTiles: [{ rampType: 0 }] });
+    game.generateRandomInt.mockImplementation(min => min);
+    for (let i = 0; i < 2; i++) trait.spawnCrateAt({ rampType: 0 }, { type: P.Money }, game);
+    for (let i = 0; i < 450; i++) trait[NotifyTick.onTick](game);
+    expect(game.unspawnObject).toHaveBeenCalledTimes(2);
+    expect(game.spawnObject).toHaveBeenCalledTimes(4);
+    expect(trait.debugGetState().crates.map(c => c.ticksLeft)).toEqual([450, 450]);
+});
+
+test("Retail AC-3 smudge alone permits placement", () => {
+    const { game, trait } = setup(0);
+    Object.assign(game.map, { getGroundObjectsOnTile: () => [{ isSmudge: () => true, isOverlay: () => false }] });
+    expect(trait.canPlaceCrateOnTile(game, { rampType: 0 })).toBe(true);
+});
+
+for (const [zone, speed] of [[ZoneType.Ground, SpeedType.Track], [ZoneType.Water, SpeedType.Float]]) {
+    test(`Retail AC-4 nearest free action 108 cell for speed ${speed}`, () => {
+        const { game, trait } = setup(0);
+        const start = { rx: 4, ry: 4, rampType: 0 };
+        const next = { ...start, rx: 5 };
+        Object.assign(game.map, {
+            getTileAtWaypoint: () => start, getTileZone: () => zone,
+            tiles: { getByMapCoords: (x: number, y: number) => x === 5 && y === 4 ? next : undefined },
+            getGroundObjectsOnTile: (tile: unknown) => tile === start ? [{ isSmudge: () => false, isOverlay: () => false }] : [],
+            terrain: { getPassableSpeed: (_tile: unknown, type: SpeedType) => Number(type === speed) },
+        });
+        new CreateCrateExecutor({ params: [0, "0", 0, 0, 0, 0, "1"] }, { name: "T" })
+            .execute({ ...game, crateGeneratorTrait: trait });
+        expect(game.spawnObject).toHaveBeenCalledWith(expect.anything(), next);
+    });
+}
+
+function area() {
+    const { game, trait, owner } = setup(0);
+    const tile = { rx: 8, ry: 8, z: 0 };
+    const objects: any[] = [];
+    function add(dx: number, house = owner) {
+        const obj: any = {
+            id: objects.length, owner: house, isSpawned: true, zone: ZoneType.Ground,
+            tile: { ...tile, rx: tile.rx + dx }, crateBonuses: new CrateBonuses(),
+            isUnit: () => true, isBuilding: () => false, isAircraft: () => false,
+            position: { worldPosition: Coords.tile3dToWorld(8.5 + dx, 8.5, 0) },
+            armedTrait: { getWeapons: () => [{}] }, veteranTrait: { promote: mock(() => {}), isMaxLevel: () => false },
+        };
+        objects.push(obj);
+        return obj;
+    }
+    const picker = add(0);
+    Object.assign(game.rules.crateRules, { crateRadius: 3 });
+    Object.assign(game.rules, { general: {}, buildingRules: new Map([["B", {}]]) });
+    Object.assign(game, { addObjectTrait: mock(() => {}), art: { getObject: () => ({ foundation: { width: 5, height: 1 } }) } });
+    Object.assign(game.map, {
+        tileOccupation: { calculateTilesForGameObject: (t: unknown) => [t] },
+        technosByTile: { queryRange: (box: any) => objects.filter(o => box.containsPoint({ x: o.tile.rx, y: o.tile.ry })).reverse() },
+    });
+    return { picker, owner, add, grant: (type: P) => trait.grantPowerup(picker, { type, data: 2 }, tile, game) };
+}
+
+for (const type of [P.Armor, P.Firepower, P.Speed, P.Veteran, P.Cloak]) {
+    test(`Retail AC-5 ${P[type]} reaches enemy and friendly ground units`, () => {
+        const { add, grant, owner, picker } = area();
+        const targets = [add(2, { ...owner }), add(-2), picker];
+        grant(type);
+        for (const obj of targets) {
+            if (type === P.Veteran) expect(obj.veteranTrait.promote).toHaveBeenCalledTimes(1);
+            else if (type === P.Cloak) expect(obj.cloakableTrait).toBeDefined();
+            else expect(obj.crateBonuses[P[type].toLowerCase()]).toBe(2);
+        }
+    });
+}
+
+test("Retail AC-5 foundation centre inside with corner outside", () => {
+    const { add, grant } = area();
+    const building = Object.assign(add(-4), {
+        isBuilding: () => true, isUnit: () => false, getFoundationCenterOffset: () => ({ x: 640, y: 128 }),
+    });
+    grant(P.Armor);
+    expect(building.crateBonuses.armor).toBe(2);
+});
+
+test("Retail AC-6 strict rounded 3D radius", () => {
+    const { add, grant } = area();
+    const edge = add(3);
+    const high = add(0);
+    high.position.worldPosition.y = 767.6;
+    const inside = add(767 / 256);
+    grant(P.Armor);
+    expect([edge, high, inside].map(o => o.crateBonuses.armor)).toEqual([1, 1, 2]);
+});
+
+test("Retail AC-8 airborne aircraft excluded", () => {
+    const { add, grant } = area();
+    const aircraft = Object.assign(add(1), { isAircraft: () => true, zone: ZoneType.Air });
+    grant(P.Armor);
+    expect(aircraft.crateBonuses.armor).toBe(1);
+});
+
+for (const type of [P.Speed, P.Firepower, P.Cloak]) {
+    test(`Retail AC-9 AC-10 ineligible picker converts ${P[type]} to cash`, () => {
+        const { picker, grant, owner } = area();
+        Object.assign(picker, { isAircraft: () => true, armedTrait: undefined, cloakableTrait: {} });
+        expect(grant(type)).toBe(P.Money);
+        expect(owner.credits).toBe(1);
+    });
+}
+
+test("Retail AC-7 building firepower", () => {
+    const gameObject = new Building({ firepowerMultiplier: 1 }, {} as any, {});
+    Object.assign(gameObject, { owner: { firepowerMultiplier: 1 }, crateBonuses: { firepower: 2 } });
+    const weapon = Object.assign(Object.create(Weapon.prototype), { gameObject, rules: { damage: 41 } });
+    expect(weapon.houseFirepowerFactor()).toBe(2);
+});
+
+test("Retail AC-7 building armor", () => {
+    const target = new Building({}, {} as any, {});
+    Object.assign(target, { crateBonuses: { armor: 2 }, invulnerableTrait: { isActive: () => false } });
+    const warhead = new Warhead({ verses: new Map() } as any);
+    expect(warhead.computeDamage(41, target as any, {} as any)).toBe(20);
+});
+
+test("Retail AC-11 building bonuses enter hash", () => {
+    const building = new Building({}, {} as any, {});
+    const before = building.getFieldsHash();
+    Object.assign(building, { crateBonuses: { ...new CrateBonuses(), armor: 2 } });
+    expect(building.getFieldsHash()).not.toBe(before);
+});
+
+test("Retail AC-4 overlay on the selected cell drops action 108", () => {
+    const { game, trait } = setup(0);
+    const start = { rx: 4, ry: 4 };
+    Object.assign(game.map, {
+        getTileAtWaypoint: () => start,
+        tiles: { getByMapCoords: (rx: number, ry: number) => ({ rx, ry }) },
+        getGroundObjectsOnTile: (tile: unknown) => tile === start ? [{ isSmudge: () => false, isOverlay: () => true }] : [],
+    });
+    new CreateCrateExecutor({ params: [0, "0", 0, 0, 0, 0, "1"] }, { name: "T" })
+        .execute({ ...game, crateGeneratorTrait: trait });
+    expect(game.spawnObject).not.toHaveBeenCalled();
 });

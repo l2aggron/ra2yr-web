@@ -304,3 +304,31 @@ test.skipIf(!res.dir || !!process.env.SKIRMISH_CASE || !!phase || large)('AC-70 
         match.dispose();
     }
 }, 120000);
+
+test.skipIf(!res.dir)('Retail AC-11 building crate bonuses survive a save', async () => {
+    const engine = await loadHeadlessEngine(res.dir!);
+    const a = await start(engine);
+    const b = await start(engine);
+    try {
+        const select = a.actionFactory.create(ActionType.SelectUnits);
+        select.unitIds = a.player.getOwnedObjects().map((obj: any) => obj.id);
+        a.queue.push(select);
+        const deploy = a.actionFactory.create(ActionType.OrderUnits);
+        deploy.orderType = OrderType.DeploySelected;
+        a.queue.push(deploy);
+        for (let i = 0; i < 320; i++) a.turns.doGameTurn(0);
+        const [yard] = a.player.buildings as Set<any>;
+        expect(yard.crateBonuses.armor).toBe(1);
+        const before = a.game.getHash();
+        yard.crateBonuses.firepower = 1.5;
+        yard.crateBonuses.armor = 2;
+        expect(a.game.getHash()).not.toBe(before);
+        restore(b.game, JSON.parse(JSON.stringify(encode(a.game))));
+        const [loaded] = b.game.getPlayerByName(SCRIPTED_PLAYER).buildings as Set<any>;
+        expect(loaded.crateBonuses).toEqual(yard.crateBonuses);
+        expect(b.game.getHash()).toBe(a.game.getHash());
+    } finally {
+        a.dispose();
+        b.dispose();
+    }
+}, 120000);

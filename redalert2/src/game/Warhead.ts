@@ -77,11 +77,9 @@ interface TechnoObject extends GameObject {
     submergibleTrait?: SubmergibleTrait;
     delayedKillTrait?: DelayedKillTrait;
     attackTrait?: { isAnsweringHit(): boolean };
-}
-interface UnitObject extends TechnoObject {
     crateBonuses: CrateBonuses;
 }
-interface InfantryObject extends UnitObject {
+interface InfantryObject extends TechnoObject {
     stance: StanceType;
     /** The panic counter, InfantryClass+0x6D4 (PanicTrait). */
     panicTrait?: { frames: number };
@@ -294,7 +292,7 @@ export class Warhead {
             return false;
         }
         if (obj.isUnit()) {
-            const unitObj = obj as UnitObject;
+            const unitObj = obj as TechnoObject;
             if (unitObj.moveTrait.reservedPathNodes.find(node => node.tile === tile)) {
                 return false;
             }
@@ -428,10 +426,7 @@ export class Warhead {
                 if (techno.veteranTrait) {
                     damage /= techno.veteranTrait.getVeteranArmorMultiplier();
                 }
-            }
-            if (damage > 0 && target.isUnit()) {
-                const unit = target as UnitObject;
-                damage /= unit.crateBonuses.armor;
+                if (damage > 0) damage /= techno.crateBonuses.armor;
             }
         }
         if (this.isWallHit(target)) {

@@ -1,3 +1,4 @@
+import { CrateBonuses, addCrateBonuses, crateBonusState } from "@/game/gameobject/unit/CrateBonuses";
 import { ObjectType } from "@/engine/type/ObjectType";
 import { GarrisonTrait } from "@/game/gameobject/trait/GarrisonTrait";
 import { TurretTrait } from "@/game/gameobject/trait/TurretTrait";
@@ -37,6 +38,7 @@ import { BuildStatusChangeEvent } from "@/game/event/BuildStatusChangeEvent";
 import { NotifyBuildStatus } from "@/game/gameobject/trait/interface/NotifyBuildStatus";
 import { pushHashDouble, pushHashString } from "@/util/math";
 export class Building extends Techno {
+    readonly crateBonuses = new CrateBonuses();
     public showWeaponRange: boolean = false;
     public direction: number = 0;
     // Retail BuildingClass+0x6F4: the type a SecretLab=yes building grants its
@@ -271,6 +273,7 @@ export class Building extends Techno {
         out.push(this._buildStatus);
         pushHashDouble(out, this.direction);
         pushHashString(out, this.secretProduction?.name);
+        addCrateBonuses(out, this.crateBonuses);
     }
     debugGetFields(): Record<string, unknown> {
         return {
@@ -278,6 +281,7 @@ export class Building extends Techno {
             buildStatus: this._buildStatus,
             direction: this.direction,
             secretProduction: this.secretProduction?.name ?? null,
+            ...crateBonusState(this.crateBonuses),
         };
     }
     setBuildStatus(status: BuildStatus, context: any): void {

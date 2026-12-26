@@ -1,7 +1,6 @@
 import { ObjectType } from "@/engine/type/ObjectType";
-import { TerrainType } from "@/engine/type/TerrainType";
+import { Coords } from "@/game/Coords";
 import { CratePickupEvent } from "@/game/event/CratePickupEvent";
-import { RangeHelper } from "@/game/gameobject/unit/RangeHelper";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { OBS_COUNTRY_ID } from "@/game/gameopts/constants";
 import { GameSpeed } from "@/game/GameSpeed";
@@ -95,17 +94,18 @@ export class CrateGeneratorTrait implements NotifyTick {
             gameState.gameOpts.humanPlayers.filter((player: any) => player.countryId !== OBS_COUNTRY_ID).length;
     }
     [NotifyTick.onTick](gameState: any): void {
-        for (const crate of this.crates) {
-            crate.ticksLeft--;
-            if (crate.ticksLeft <= 0) {
+        if (!this.randomCrateSpawn || gameState.isCampaign) return;
+        const expired = this.crates.filter(crate => --crate.ticksLeft <= 0);
+        if (expired.length) {
+            this.crates = this.crates.filter(crate => crate.ticksLeft > 0);
+            for (const crate of expired) {
                 gameState.unspawnObject(crate.obj);
                 crate.obj.dispose();
+                this.spawnCrateAtRandom(this.allTiles, gameState);
             }
         }
-        this.crates = this.crates.filter(crate => crate.ticksLeft > 0);
-        if (this.randomCrateSpawn) {
-            for (let i = 0; i < this.minCrates - this.crates.length && this.spawnCrateAtRandom(this.allTiles, gameState); i++)
-                ;
+        while (this.crates.length < this.minCrates) {
+            if (!this.spawnCrateAtRandom(this.allTiles, gameState)) break;
         }
     }
     spawnCrateAtRandom(tiles: any[], gameState: any): boolean {
@@ -150,30 +150,25 @@ export class CrateGeneratorTrait implements NotifyTick {
         if (gameState.generateRandom() < (this.mapEdgeIsWater ? 1 / 3 : 2 / 3) && this.availEdgeTiles.length) {
             tilesToUse = this.availEdgeTiles;
         }
-        return this.chooseRandomTile(tilesToUse, gameState);
-    }
-    chooseRandomTile(tiles: any[], gameState: any): any {
-        let selectedTile: any;
-        let attempts = 0;
-        do {
-            selectedTile = tiles[gameState.generateRandomInt(0, tiles.length - 1)];
-            attempts++;
-        } while (attempts < 100 && !this.canPlaceCrateOnTile(gameState, selectedTile));
-        if (attempts >= 100) {
-            const emptyTiles = gameState.map.tileOccupation.getEmptyTiles();
-            if (!emptyTiles.length) {
-                return null;
-            }
-            selectedTile = emptyTiles[gameState.generateRandomInt(0, emptyTiles.length - 1)];
+        for (let attempt = 0; attempt < 1000 && tilesToUse.length; attempt++) {
+            const origin = tilesToUse[gameState.generateRandomInt(0, tilesToUse.length - 1)];
+            const tile = this.findCrateTile(gameState, origin);
+            if (tile && this.canPlaceCrateOnTile(gameState, tile)) return tile;
+            tilesToUse = tiles;
         }
-        return selectedTile;
+        return null;
     }
     canPlaceCrateOnTile(gameState: any, tile: any): boolean {
         return gameState.map.mapBounds.isWithinBounds(tile) &&
-            !gameState.map.getGroundObjectsOnTile(tile).length &&
-            gameState.map.terrain.getPassableSpeed(tile, SpeedType.Amphibious, false, false) > 0 &&
-            tile.terrainType !== TerrainType.Shore &&
-            tile.rampType === 0;
+            !gameState.map.getGroundObjectsOnTile(tile).some((obj: any) => obj.isOverlay());
+    }
+    findCrateTile(gameState: any, origin: any): any {
+        const map = gameState.map;
+        const speed = map.getTileZone(origin, true) === ZoneType.Water ? SpeedType.Float : SpeedType.Track;
+        // ceiling: use MagnetizedTrait and ParasiteableTrait's 32 rings until NearByLocation's limit is read.
+        return new RadialTileFinder(map.tiles, map.mapBounds, origin, { width: 1, height: 1 }, 0, 32,
+            tile => map.getGroundObjectsOnTile(tile).every((obj: any) => obj.isSmudge() || obj.isOverlay()) &&
+                map.terrain.getPassableSpeed(tile, speed, false, false) > 0).getNextTile();
     }
     choosePowerup(isWater: boolean, powerups: any[], gameState: any): any {
         const availablePowerups = isWater ?
@@ -183,7 +178,8 @@ export class CrateGeneratorTrait implements NotifyTick {
             return null;
         }
         const totalShares = availablePowerups.reduce((sum, powerup) => sum + powerup.probShares, 0);
-        const randomValue = gameState.generateRandomInt(0, totalShares);
+        if (totalShares <= 0) return null;
+        const randomValue = gameState.generateRandomInt(0, totalShares - 1);
         let currentSum = 0;
         for (const powerup of availablePowerups) {
             currentSum += powerup.probShares;
@@ -294,19 +290,19 @@ export class CrateGeneratorTrait implements NotifyTick {
                 success = true;
                 break;
             case PowerupType.Veteran:
-                success = this.grantVeteranPowerup(unit, powerup, tile, gameState, player);
+                success = this.grantVeteranPowerup(unit, powerup, tile, gameState);
                 break;
             case PowerupType.Armor:
-                success = this.grantArmorPowerup(unit, powerup, tile, gameState, player);
+                success = this.grantArmorPowerup(unit, powerup, tile, gameState);
                 break;
             case PowerupType.Firepower:
-                success = this.grantFirepowerPowerup(unit, powerup, tile, gameState, player);
+                success = this.grantFirepowerPowerup(unit, powerup, tile, gameState);
                 break;
             case PowerupType.Speed:
-                success = this.grantSpeedPowerup(unit, powerup, tile, gameState, player);
+                success = this.grantSpeedPowerup(unit, powerup, tile, gameState);
                 break;
             case PowerupType.Cloak:
-                success = this.grantCloakPowerup(unit, tile, gameState, player);
+                success = this.grantCloakPowerup(unit, tile, gameState);
                 break;
             case PowerupType.ICBM:
                 success = this.grantICBMPowerup(player, gameState);
@@ -410,58 +406,58 @@ export class CrateGeneratorTrait implements NotifyTick {
         }
         return true;
     }
-    private grantVeteranPowerup(unit: any, powerup: any, tile: any, gameState: any, player: any): boolean {
+    private grantVeteranPowerup(unit: any, powerup: any, tile: any, gameState: any): boolean {
         if (unit.veteranTrait && !unit.veteranTrait.isMaxLevel()) {
             const promotionLevel = powerup.data;
-            for (const targetUnit of this.getUnitsInCrateRadius(gameState, tile, player)) {
-                targetUnit.veteranTrait?.promote(promotionLevel, gameState);
+            for (const target of this.getTechnosInCrateRadius(gameState, tile)) {
+                target.veteranTrait?.promote(promotionLevel, gameState);
             }
             return true;
         }
         return false;
     }
-    private grantArmorPowerup(unit: any, powerup: any, tile: any, gameState: any, player: any): boolean {
+    private grantArmorPowerup(unit: any, powerup: any, tile: any, gameState: any): boolean {
         if (unit.crateBonuses.armor === 1) {
             const armorBonus = powerup.data;
-            for (const targetUnit of this.getUnitsInCrateRadius(gameState, tile, player)) {
-                if (targetUnit.crateBonuses.armor === 1) {
-                    targetUnit.crateBonuses.armor = armorBonus;
+            for (const target of this.getTechnosInCrateRadius(gameState, tile)) {
+                if (target.crateBonuses.armor === 1) {
+                    target.crateBonuses.armor = armorBonus;
                 }
             }
             return true;
         }
         return false;
     }
-    private grantFirepowerPowerup(unit: any, powerup: any, tile: any, gameState: any, player: any): boolean {
-        if (unit.crateBonuses.firepower === 1) {
+    private grantFirepowerPowerup(unit: any, powerup: any, tile: any, gameState: any): boolean {
+        if (unit.crateBonuses.firepower === 1 && (gameState.isCampaign || unit.armedTrait?.getWeapons().length)) {
             const firepowerBonus = powerup.data;
-            for (const targetUnit of this.getUnitsInCrateRadius(gameState, tile, player)) {
-                if (targetUnit.crateBonuses.firepower === 1) {
-                    targetUnit.crateBonuses.firepower = firepowerBonus;
+            for (const target of this.getTechnosInCrateRadius(gameState, tile)) {
+                if (target.crateBonuses.firepower === 1) {
+                    target.crateBonuses.firepower = firepowerBonus;
                 }
             }
             return true;
         }
         return false;
     }
-    private grantSpeedPowerup(unit: any, powerup: any, tile: any, gameState: any, player: any): boolean {
-        if (unit.crateBonuses.speed === 1) {
+    private grantSpeedPowerup(unit: any, powerup: any, tile: any, gameState: any): boolean {
+        if (unit.crateBonuses.speed === 1 && (gameState.isCampaign || !unit.isAircraft())) {
             const speedBonus = powerup.data;
-            for (const targetUnit of this.getUnitsInCrateRadius(gameState, tile, player)) {
-                if (targetUnit.crateBonuses.speed === 1) {
-                    targetUnit.crateBonuses.speed = speedBonus;
+            for (const target of this.getTechnosInCrateRadius(gameState, tile)) {
+                if (target.isUnit() && !target.isAircraft() && target.crateBonuses.speed === 1) {
+                    target.crateBonuses.speed = speedBonus;
                 }
             }
             return true;
         }
         return false;
     }
-    private grantCloakPowerup(unit: any, tile: any, gameState: any, player: any): boolean {
+    private grantCloakPowerup(unit: any, tile: any, gameState: any): boolean {
         if (!unit.cloakableTrait) {
-            for (const targetUnit of this.getUnitsInCrateRadius(gameState, tile, player)) {
-                if (!targetUnit.cloakableTrait) {
-                    targetUnit.cloakableTrait = new CloakableTrait(targetUnit, gameState.rules.general.cloakDelay, gameState.rules.general.cloakingStages);
-                    gameState.addObjectTrait(targetUnit, targetUnit.cloakableTrait);
+            for (const target of this.getTechnosInCrateRadius(gameState, tile)) {
+                if (!target.cloakableTrait) {
+                    target.cloakableTrait = new CloakableTrait(target, gameState.rules.general.cloakDelay, gameState.rules.general.cloakingStages);
+                    gameState.addObjectTrait(target, target.cloakableTrait);
                 }
             }
             return true;
@@ -513,14 +509,27 @@ export class CrateGeneratorTrait implements NotifyTick {
         }
         return success;
     }
-    private getUnitsInCrateRadius(gameState: any, tile: any, player: any): any[] {
+    private getTechnosInCrateRadius(gameState: any, tile: any): any[] {
         const radius = gameState.rules.crateRules.crateRadius;
-        const rangeHelper = new RangeHelper(gameState.map.tileOccupation);
-        return gameState.map.technosByTile
-            .queryRange(new Box2().setFromCenterAndSize(new Vector2(tile.rx, tile.ry), new Vector2(radius, radius)))
-            .filter((unit: any) => unit.owner === player &&
-            unit.isUnit() &&
-            rangeHelper.tileDistance(unit, tile) <= radius);
+        const scale = Coords.LEPTONS_PER_TILE;
+        const center = Coords.tile3dToWorld(tile.rx + 0.5, tile.ry + 0.5, tile.z);
+        // The tree indexes the foundation corner. Include the largest footprint on either axis.
+        let margin = 1;
+        for (const name of gameState.rules.buildingRules.keys()) {
+            const foundation = gameState.art.getObject(name, ObjectType.Building).foundation;
+            margin = Math.max(margin, foundation.width, foundation.height);
+        }
+        const size = 2 * (radius + margin);
+        const box = new Box2().setFromCenterAndSize(new Vector2(tile.rx, tile.ry), new Vector2(size, size));
+        return gameState.map.technosByTile.queryRange(box).filter((obj: any) => {
+            if (!obj.isSpawned || obj.zone === ZoneType.Air) return false;
+            let pos = obj.position.worldPosition;
+            if (obj.isBuilding()) {
+                const offset = obj.getFoundationCenterOffset();
+                pos = { x: obj.tile.rx * scale + offset.x, y: pos.y, z: obj.tile.ry * scale + offset.y };
+            }
+            return Math.round(center.distanceTo(pos)) < radius * scale;
+        }).sort((a: any, b: any) => a.id - b.id);
     }
     /**
      * SPEC-NET-HASHCOV-6, in debugGetState key order. ticksLeft is 900 x CrateRegen x

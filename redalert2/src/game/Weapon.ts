@@ -715,7 +715,7 @@ export class Weapon {
             return 1;
         }
         const bonusSource = this.effectSource ?? this.gameObject;
-        const crateFirepower = bonusSource.isUnit() ? bonusSource.crateBonuses.firepower : 1;
+        const crateFirepower = bonusSource.crateBonuses?.firepower ?? 1;
         return X87Chop.mul(this.gameObject.owner.firepowerMultiplier, crateFirepower);
     }
     /**

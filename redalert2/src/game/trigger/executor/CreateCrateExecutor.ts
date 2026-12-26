@@ -4,12 +4,14 @@ export class CreateCrateExecutor extends TriggerExecutor {
     execute(game: any): void {
         const typeId = Number(this.action.params[1]);
         const waypointId = this.action.params[6];
-        const tile = game.map.getTileAtWaypoint(waypointId);
-        if (!tile) {
+        const origin = game.map.getTileAtWaypoint(waypointId);
+        if (!origin) {
             console.warn(`No valid location found for waypoint ${waypointId}. ` +
                 `Skipping action ${this.getDebugName()}.`);
             return;
         }
+        const tile = game.crateGeneratorTrait.findCrateTile(game, origin);
+        if (!tile) return;
         if (cratePowerups[typeId] !== undefined) {
             const type = cratePowerupType(cratePowerups[typeId]);
             const powerup = game.rules.powerups.powerups.find((p: any) => p.type === type);

@@ -22,17 +22,27 @@ interface UnitHashFields {
  */
 export function pushUnitHashFields(out: number[], unit: UnitHashFields): void {
     out.push(unit.onBridge ? 1 : 0, unit.zone);
-    pushHashDouble(out, unit.crateBonuses.firepower);
-    pushHashDouble(out, unit.crateBonuses.armor);
-    pushHashDouble(out, unit.crateBonuses.speed);
+    addCrateBonuses(out, unit.crateBonuses);
+}
+
+export function addCrateBonuses(out: number[], bonuses: CrateBonuses): void {
+    pushHashDouble(out, bonuses.firepower);
+    pushHashDouble(out, bonuses.armor);
+    pushHashDouble(out, bonuses.speed);
 }
 
 export function unitHashFieldsState(unit: UnitHashFields): Record<string, unknown> {
     return {
         onBridge: unit.onBridge,
         zone: unit.zone,
-        crateFirepower: unit.crateBonuses.firepower,
-        crateArmor: unit.crateBonuses.armor,
-        crateSpeed: unit.crateBonuses.speed,
+        ...crateBonusState(unit.crateBonuses),
+    };
+}
+
+export function crateBonusState(bonuses: CrateBonuses): Record<string, number> {
+    return {
+        crateFirepower: bonuses.firepower,
+        crateArmor: bonuses.armor,
+        crateSpeed: bonuses.speed,
     };
 }

@@ -183,7 +183,7 @@ describe('crate consumers read the number', () => {
         const game = {
             map: { getTileAtWaypoint: () => ({ rx: 1, ry: 1 }) },
             rules: { powerups: new PowerupsRules().readIni(new Map([['Money', '20,MONEY,yes,2000']])) },
-            crateGeneratorTrait: { spawnCrateAt: (_tile: any, p: any) => { spawned = p; } },
+            crateGeneratorTrait: { findCrateTile: (_game: unknown, tile: unknown) => tile, spawnCrateAt: (_tile: any, p: any) => { spawned = p; } },
         };
         new CreateCrateExecutor({ params: [0, '0', 0, 0, 0, 0, '1'] }, { name: 'T' }).execute(game);
         expect(spawned.type).toBe(PowerupType.Money);

@@ -1,2 +1,2 @@
-// 16: Vehicle.crushFlag persists across vehicle crushes until a wall is crushed.
-export const STATE_VERSION = 16;
+// 17: Building carries crateBonuses.
+export const STATE_VERSION = 17;
