@@ -9,7 +9,7 @@ import { TaskStatus } from "@/game/gameobject/task/system/TaskStatus";
 import { queueScatter } from "@/game/gameobject/unit/scatterContent";
 import { DeployOrder, ToggleDeployment } from "@/game/order/DeployOrder";
 import { Mission } from "@/game/type/Mission";
-import { hasRadioContact, type Team, type TeamMember } from "./Team";
+import { canScatterForPlacement, hasRadioContact, type Team, type TeamMember } from "./Team";
 import type { ScriptLine } from "./TeamTypes";
 
 function wantsAircraft(team: Team): boolean {
@@ -95,8 +95,7 @@ function clearFoundation(team: Team, member: TeamMember): void {
         if (!blocker) continue;
         if ((blocker.type !== ObjectType.Vehicle && blocker.type !== ObjectType.Infantry)
             || !game.isAlliedWithObject(blocker, member)) return;
-        const destination = team.memberView(blocker).navCom;
-        if (!destination || destination === ground) queueScatter(game, blocker);
+        if (canScatterForPlacement(blocker, ground)) queueScatter(game, blocker);
     }
 }
 

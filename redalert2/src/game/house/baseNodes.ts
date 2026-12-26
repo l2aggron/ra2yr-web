@@ -4,6 +4,7 @@ import type { Game } from '../Game';
 import type { Player } from '../Player';
 import type { BaseNode } from '../MapHouses';
 import type { Tile } from '../map/Tile';
+import { canScatterForPlacement } from '../team/Team';
 import { queueScatter } from '../gameobject/unit/scatterContent';
 import type { HouseFactory } from './HouseFactory';
 
@@ -38,7 +39,7 @@ function foundation(game: Game, house: Player, name: string, origin: Tile) {
                 if (!obj.isTechno()) continue;
                 if (obj.owner !== house && !game.alliances.isAlliedWith(obj.owner, house)) return 'refused';
                 blocked = true;
-                if (obj.tile === tile) queueScatter(game, obj);
+                if (obj.tile === tile && canScatterForPlacement(obj, tile)) queueScatter(game, obj);
             }
         }
     }

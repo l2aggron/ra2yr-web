@@ -2,6 +2,9 @@ import { expect, spyOn, test } from 'bun:test';
 import { createCampaignGameOpts } from '@/game/gameopts/CampaignGameOpts';
 import { createHeadlessGame, loadHeadlessEngine, loadMapFile, locateGameRes } from '@/test/support/headlessGame';
 import { ObjectType } from '@/engine/type/ObjectType';
+import { HouseFactory } from '@/game/house/HouseFactory';
+import type { TechnoRules } from '@/game/rules/TechnoRules';
+import { placeNode } from '@/game/house/baseNodes';
 import { encode, restore } from '@/game/snapshot';
 
 async function fresh(name: string) {
@@ -46,8 +49,13 @@ test('3.4c AC-19..21 all01umd sells the old device and waits for the new one to 
         expect(fired.has('0BD6117C')).toBe(false);
         expect(fired.has('089EC79C')).toBe(false);
         expect(house.buildings.has(device)).toBe(true);
+        expect(fired.has('045CEF3C')).toBe(true); // Kill_ConYard
+        expect([...house.buildings].some(b => b.name === 'YACNST')).toBe(false);
         game.destroyObject(device);
-        for (let i = 0; i < 300 && !fired.has('089EC79C'); i++) advance();
+        for (let i = 0; i < 300; i++) {
+            advance();
+            expect([...house.buildings].some(b => b.name === 'YAPPPT')).toBe(false);
+        }
         expect(fired.has('0BD6117C')).toBe(true);
         expect(fired.has('089EC79C')).toBe(true);
     } finally {
@@ -66,12 +74,23 @@ test('3.4c AC-17 campaign snapshot keeps a node, open choice and paid stages', a
     const hp = game.houseProduction;
     expect(hp.choice(house, ObjectType.Building)?.name).toBe('YAPPPT');
     expect(hp.item(yard)?.stage).toBeGreaterThan(0);
-    hp.nodes.get(house)[0].rx = 0;
+    // Add a wall node on the occupied yard cell so placement must refuse it.
+    const nodes = hp.nodes.get(house)!;
+    const wall = { name: 'GAWALL', rx: yard.tile.rx, ry: yard.tile.ry };
+    nodes.push(wall);
+    const rules = game.rules.getObject(wall.name, ObjectType.Building);
+    expect(placeNode(game, house, new HouseFactory(rules as TechnoRules, 0, 54, 0), nodes, wall, undefined)).toBe('refused');
+    expect(nodes.map(n => n.name)).toEqual(['YAPPPT']);
+    nodes[0].rx = 0;
     const before = hp.debugState();
     const snapshot = encode(game);
     game.dispose();
     const loaded = await fresh(name);
+    const restoredHouse = loaded.getPlayerByName('Confederation');
+    loaded.houseProduction.nodes.get(restoredHouse)!.push(wall);
     restore(loaded, snapshot);
+    const restoredNodes = loaded.houseProduction.nodes.get(loaded.getPlayerByName('Confederation'))!;
+    expect(restoredNodes.map(n => n.name)).toEqual(['YAPPPT']);
     expect(loaded.houseProduction.debugState()).toEqual(before);
     loaded.dispose();
 }, 120000);

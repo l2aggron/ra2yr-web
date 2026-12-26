@@ -609,6 +609,12 @@ function navCom(obj: TeamMember): TeamTile | undefined {
     return task ? (task as unknown as { targetTile: TeamTile }).targetTile : undefined;
 }
 
+// Deployment and yard placement both leave movers heading elsewhere alone (c:80017-80025).
+export function canScatterForPlacement(obj: TeamMember, cell: TeamTile): boolean {
+    const destination = navCom(obj);
+    return !destination || destination === cell;
+}
+
 /**
  * GetCurrentMission (vtable +0x184) == 16 || +0xB4 == 16 (c:619569, c:619575-619576): the member's
  * mission (`missionOf`) is Unload, or its QueuedMission (`queuedMissionOf`, SPEC-TEAM-93) is Unload.

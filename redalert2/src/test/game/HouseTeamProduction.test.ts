@@ -22,6 +22,7 @@ import { NO_TEAM_ID } from '@/game/gameopts/constants';
 
 import { IniFile } from '@/data/IniFile';
 import { readMapHouse } from '@/game/MapHouses';
+import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
 import { ScatterTask } from '@/game/gameobject/task/ScatterTask';
 
 function fixture(kind = O.Infantry) {
@@ -516,7 +517,9 @@ function baseFixture() {
     function object(kind: string, owner = house, name = 'A', tile = site) {
         return { owner, name, tile, isBuilding: () => kind === 'building', isOverlay: () => kind === 'overlay',
             isTerrain: () => kind === 'tree', isSmudge: () => false, isTechno: () => kind === 'unit',
-            unitOrderTrait: { getTasks: () => tasks, addTask: (task: any) => tasks.push(task) } };
+            moveTrait: { isMoving: () => false, unreservePathNodes() {} },
+            unitOrderTrait: { getTasks: () => tasks, addTask: (task: any) => tasks.push(task),
+                addTaskToFront: (task: any) => tasks.unshift(task) } };
     }
     types[0].techLevel = -1;
     const nodes = types.slice(0, 2).map((t, i) => ({ name: t.name, rx: 10 + 5 * i, ry: 20 }));
@@ -582,6 +585,46 @@ test('3.4c AC-8,15 exact placement and two losses', () => {
     expect(f.placements).toHaveLength(3);
 });
 
+test('3.4c AC-9..10 a passing allied tank keeps its move while the yard retries', () => {
+    const f = baseFixture();
+    const move = new MoveTask(f.game, f.centre, false);
+    f.tasks.push(move);
+    f.site.objects.push(f.object('unit', { friend: true }, 'TNK'));
+    f.build();
+    expect(f.tasks).toHaveLength(1);
+    expect(f.tasks[0]).toBe(move);
+    expect(f.hp.item(f.b)?.retryAt).toBe(155);
+    f.site.objects.length = 0;
+    f.tick(155);
+    expect(f.placements).toHaveLength(1);
+});
+
+test('3.4c AC-10 scatter an ally whose destination is its own cell', () => {
+    const f = baseFixture();
+    f.tasks.push(new MoveTask(f.game, f.site, false));
+    f.site.objects.push(f.object('unit', { friend: true }));
+    f.build();
+    expect(f.tasks[0]).toBeInstanceOf(ScatterTask);
+});
+
+test('3.4c AC-9..10 scatter the house unit and retry', () => {
+    const f = baseFixture();
+    f.site.objects.push(f.object('unit', f.house));
+    f.build();
+    expect(f.tasks[0]).toBeInstanceOf(ScatterTask);
+    expect(f.hp.item(f.b)?.retryAt).toBe(155);
+});
+
+test('3.4c AC-11 a later tree overrides an allied mover on the first cell', () => {
+    const f = baseFixture();
+    f.site.objects.push(f.object('unit', { friend: true }));
+    f.other.objects.push(f.object('tree', {}, 'TREE', f.other));
+    f.build();
+    expect(f.house.credits).toBe(500);
+    expect(f.hp.item(f.b)).toBeUndefined();
+    expect([f.nodes[0].rx, f.nodes[0].ry]).toEqual([0, 0]);
+});
+
 test('3.4c AC-9..10 scatter allies and retry beyond the failure limit', () => {
     const f = baseFixture();
     f.other.objects.push(f.object('unit', { friend: true }, 'U', f.other));
@@ -604,12 +647,13 @@ for (const kind of ['overlay', 'tree', 'building', 'unit', 'unlimbo']) {
     test('3.4c AC-11..12,14 refund, clear matching cells and retry at centre after ' + kind, () => {
         const f = baseFixture();
         f.nodes[1].rx = 10;
+        f.nodes.push({ name: 'A', rx: 25, ry: 20 });
         if (kind === 'unlimbo') f.worker.canPlaceAt = () => false;
         else f.other.objects.push(f.object(kind, {}));
         f.build();
         expect(f.house.credits).toBe(500);
         expect(f.hp.item(f.b)).toBeUndefined();
-        expect(f.nodes.map(n => [n.rx, n.ry])).toEqual([[0, 0], [0, 0]]);
+        expect(f.nodes.map(n => [n.rx, n.ry])).toEqual([[0, 0], [0, 0], [25, 20]]);
         f.worker.canPlaceAt = () => true;
         f.build(112);
         expect(f.placements).toEqual([['A', 30, 40, true, 101]]);
