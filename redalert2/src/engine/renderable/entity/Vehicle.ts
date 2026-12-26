@@ -835,7 +835,7 @@ export class Vehicle {
                     this.vxlBuilderFactory.create(r, s, this.paletteRemaps, this.palette));
                 this.vxlBuilders.push(i);
                 s = this.mainVxl = i.build();
-                if (!this.objectRules.naval && r.sections) {
+                if (r.sections) {
                     this.airborneShadow = new AirborneShadow(this.gameObject, false, i, r.sections, this.vxlBuilders);
                 }
                 n.add(s),

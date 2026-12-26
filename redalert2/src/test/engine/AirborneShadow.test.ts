@@ -166,6 +166,22 @@ for (const batch of [false, true]) {
             expect(casters[0].geometry).toBe(deployed ? alternate[0].geometry : sections[2].geometry);
         }
     });
+    test("AC-1 AC-4 AC-5 a ship keeps its shadow on water, has none under it, and drops one when lifted, batch=" + batch, () => {
+        const s = stage(batch, false, false);
+        const ship = Object.assign(Object.create(Vehicle.prototype), {
+            gameObject: s.unit, objectRules: { naval: true }, objectArt: { imageName: "DEST", isVoxel: true, noHva: true },
+            voxels: new Map([["dest.vxl", { sections }]]),
+            vxlBuilders: [], vxlBuilderFactory: s.factory, paletteRemaps: [s.palette], palette: s.palette,
+        });
+        const root = ship.createMainObject();
+        for (const [zone, submerged, count] of [[ZoneType.Water, false, 3], [ZoneType.Water, true, 0], [ZoneType.Air, false, 1], [ZoneType.Water, false, 3]] as const) {
+            s.unit.zone = zone;
+            ship.airborneShadow?.update(root, root.position, 0, undefined, submerged);
+            let casters = 0;
+            root.traverseVisible((o: THREE.Mesh) => { if (o.castShadow) casters++; });
+            expect(casters).toBe(count);
+        }
+    });
     test("AC-1 Aircraft updates the caster after changing altitude and terrain, batch=" + batch, () => {
         const s = stage(batch, true, false);
         const unit = Object.assign(s.unit, { owner: {}, warpedOutTrait: { isActive: () => false }, yaw: 0, pitch: 0, roll: 0 });

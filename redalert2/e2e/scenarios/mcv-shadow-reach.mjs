@@ -1414,7 +1414,7 @@ export async function run({ page, config, expect, table, section, log }) {
     section('AC-8: the reach clears every caster on the roster');
     // The guard is a COMPARISON against the roster this scenario enumerated from
     // `game.rules.vehicleRules` / `aircraftRules`, not an absolute floor. The
-    // four tallest casters -- CARRIER, SCHD, VLAD, DRED -- are naval and are
+    // tallest casters -- CARRIER, VLAD, DRED -- are naval and are
     // staged on the land patch `findFlatAnchor` picked; if a rules or map change
     // ever stops them spawning, an absolute floor like "at least 40 measured"
     // would still pass while the only live guard on the ceiling had vanished
@@ -1459,8 +1459,8 @@ export async function run({ page, config, expect, table, section, log }) {
     // What IS true of aircraft: they fly so far above the ground that no
     // threshold below the deck could ever carry them into a ground receiver.
     expect(flightLevelTileH > SHADOW_REACH_TILE_HEIGHTS,
-        'AC-8: an airborne aircraft is further above the ground than the reach, so the shadow map'
-        + ' never carries it onto a ground receiver whatever the threshold is',
+        'AC-8: an airborne aircraft is further above the ground than the reach, so its'
+        + ' body never casts onto a ground receiver whatever the threshold is',
         { flightLevelRaw: heights.flightLevelRaw, flightLevelTileH: Number(flightLevelTileH.toFixed(2)),
             reach: SHADOW_REACH_TILE_HEIGHTS, deck: 4, overrides: heights.flightLevelOverrides });
     for (const [name, level] of Object.entries(heights.flightLevelOverrides)) {
