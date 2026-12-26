@@ -23,25 +23,20 @@ export function absorberPipFrames(count: number, maxSlots: number): number[] {
     return Array.from({ length: maxSlots }, (_, i) => (i < count ? 7 : PERSON_EMPTY_PIP));
 }
 
-/** Redraw key of a garrison: changes when any slot's frame changes. */
-export function garrisonPipsKey(
-    occupants: ReadonlyArray<{ rules: { occupyPip: number } }>,
-    maxSlots: number,
-): string | number {
-    // Empty garrison: the count alone decides, no string per frame.
-    return occupants.length ? garrisonPipFrames(occupants, maxSlots).join() : 0;
-}
-
 export interface Pip {
     frame: number;
     slot: number;
+}
+
+export function samePips(a: Pip[], b: Pip[]): boolean {
+    return a.length === b.length && a.every((pip, i) => pip.frame === b[i].frame && pip.slot === b[i].slot);
 }
 
 export interface PipSource {
     isBuilding(): boolean;
     isInfantry(): boolean;
     rules: Pick<TechnoRules, "pipScale" | "pipWrap" | "pipsDrawForAll" | "passengers" | "gunner"
-        | "storage" | "spawnsNumber" | "maxNumberOccupants">;
+        | "storage" | "spawnsNumber" | "maxNumberOccupants" | "canBeOccupied">;
     ammo?: number;
     airSpawnTrait?: { availableSpawns: number };
     transportTrait?: { units: ReadonlyArray<{ isVehicle(): boolean; rules: Pick<TechnoRules, "size" | "pip"> }> };
@@ -57,7 +52,8 @@ export const AMMO_IMAGE = 12;
 export function selectionPips(object: PipSource, opaque: boolean): Pip[] {
     const { rules, garrisonTrait, absorbTrait, mindControllerTrait, harvesterTrait } = object;
     const row: Pip[] = [];
-    if (opaque && !(object.isBuilding() && rules.pipsDrawForAll)) return row;
+    // Retail 0x6F6782-0x6F6804 (asm:1309728-1309796).
+    if (opaque && !(object.isBuilding() && (rules.pipsDrawForAll || rules.canBeOccupied))) return row;
     for (let slot = 0; slot < rules.spawnsNumber; slot++) {
         row.push({ slot, frame: slot < (object.airSpawnTrait?.availableSpawns ?? 0) ? 1 : 0 });
     }
@@ -72,7 +68,7 @@ export function selectionPips(object: PipSource, opaque: boolean): Pip[] {
     } else if (rules.passengers > 0) {
         let seat = 0;
         const add = (frame: number) => {
-            row.push({ frame, slot: rules.gunner && seat > 0 ? seat + 1 : seat });
+            row.push({ frame, slot: rules.gunner && seat > 0 ? seat + 2 : seat });
             seat++;
         };
         for (const unit of object.transportTrait?.units ?? []) {

@@ -1,6 +1,6 @@
 import { unbox, BoxedVar } from "@/util/BoxedVar";
 import type { Player } from "@/game/Player";
-import { AMMO_IMAGE, selectionPips, type Pip, type PipSource } from "@/engine/renderable/entity/occupantPips";
+import { AMMO_IMAGE, samePips, selectionPips, type Pip, type PipSource } from "@/engine/renderable/entity/occupantPips";
 import { PERSON_EMPTY_PIP } from "@/game/type/PipIndex";
 import { buildingSelectionBoxSegments } from '@/engine/renderable/entity/buildingSelectionBox';
 import { TextureAtlas } from '../../gfx/TextureAtlas';
@@ -505,9 +505,9 @@ export class PipOverlay {
         return lines;
     }
     /**
-     * Occupancy pips. A garrison counts its occupants against
-     * MaxNumberOccupants; an absorber (the Bio Reactor, [YAPOWR]
-     * PipScale=Passengers) counts its passengers against Passengers.
+     * One mesh for every pip of `selectionPips`.
+     * ceiling: retail takes the ammo pip of a building from pips2.shp too (asm:1341044-1341051).
+     * No stock building has PipScale=Ammo.
      */
     private createPipsSprite(row: Pip[]): THREE.Mesh {
         const object = this.gameObject;
@@ -943,9 +943,7 @@ export class PipOverlay {
     }
     private computePipsDataKey(gameObject: GameObject): Pip[] {
         const row = selectionPips(gameObject, this.objectIsOpaqueToViewer());
-        const last = this.lastPipsDataKey;
-        return row.length === last.length && row.every((pip, i) =>
-            pip.frame === last[i].frame && pip.slot === last[i].slot) ? last : row;
+        return samePips(row, this.lastPipsDataKey) ? this.lastPipsDataKey : row;
     }
     private updateHealthBarSprite(selectionLevel: SelectionLevel): void {
         if (this.healthBar) {

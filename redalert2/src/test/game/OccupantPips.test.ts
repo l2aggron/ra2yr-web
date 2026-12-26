@@ -4,7 +4,7 @@ import '@/game/gameobject/trait/HarvesterTrait';
 import { IniFile } from '@/data/IniFile';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { TechnoRules } from '@/game/rules/TechnoRules';
-import { absorberPipFrames, garrisonPipFrames, garrisonPipsKey } from '@/engine/renderable/entity/occupantPips';
+import { absorberPipFrames, garrisonPipFrames, samePips, selectionPips } from '@/engine/renderable/entity/occupantPips';
 
 // AC-1..AC-8 of yr-occupy-pips. Retail: InfantryTypeClass::LoadFromINI 0x5240F5,
 // pip table 0x81B958, TechnoClass::DrawPips 0x709A90.
@@ -58,11 +58,14 @@ describe('garrisonPipFrames', () => {
         expect(garrisonPipFrames([man('GGI'), man('E1')], 2)).toEqual([9, 11]);
     });
     test('AC-7 swapping an occupant at the same count changes the key', () => {
-        const a = garrisonPipFrames([man('E1'), man('E1')], 5).join();
-        const b = garrisonPipFrames([man('E1'), man('E2')], 5).join();
-        expect(a).not.toBe(b);
-        expect(garrisonPipsKey([man('E1'), man('E1')], 5)).not.toBe(garrisonPipsKey([man('E1'), man('E2')], 5));
-        expect(garrisonPipsKey([], 5)).not.toBe(garrisonPipsKey([man('E1')], 5));
+        // The comparison that PipOverlay.computePipsDataKey runs.
+        const row = (...units: ReturnType<typeof man>[]) => selectionPips({
+            isBuilding: () => true, isInfantry: () => false, garrisonTrait: { units },
+            rules: { spawnsNumber: 0, maxNumberOccupants: 5 },
+        } as any, false);
+        expect(samePips(row(man('E1'), man('E1')), row(man('E1'), man('E1')))).toBe(true);
+        expect(samePips(row(man('E1'), man('E1')), row(man('E1'), man('E2')))).toBe(false);
+        expect(samePips(row(), row(man('E1')))).toBe(false);
     });
     test('AC-8 the absorber shows 7 for occupied and 6 for empty slots', () => {
         expect(absorberPipFrames(2, 5)).toEqual([7, 7, 6, 6, 6]);

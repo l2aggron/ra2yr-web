@@ -85,6 +85,14 @@ test('AC-4 only a building can opt into public pips', () => {
     expect(frames(tower, true)).toEqual([]);
     expect(frames(tank, true)).toEqual([]);
 });
+test('AC-4 a building that can be garrisoned shows its occupants to everyone', () => {
+    const house = { ...actor('YAPSYT', ObjectType.Building), garrisonTrait: { units: [{ rules: { occupyPip: 11 } }] } };
+    house.rules.pipsDrawForAll = false;
+    house.rules.maxNumberOccupants = 2;
+    expect(frames(house, true)).toEqual([]);
+    house.rules.canBeOccupied = true;
+    expect(frames(house, true)).toEqual([11, 6]);
+});
 test('AC-5 gems then ore round independently at 9%, 10% and 90%', () => {
     const object = actor('HARV');
     object.rules.storage = 100;
@@ -106,11 +114,11 @@ test('AC-6 spawns precede passengers at the same origin, passengers override sca
     expect(row.map(p => p.frame)).toEqual([1, 0, 5, 3, 3, 1, 3, 4]);
     expect(row.map(p => p.slot)).toEqual([0, 1, 0, 1, 2, 3, 4, 5]);
 });
-test('AC-7 gunner stands one seat apart', () => {
+test('AC-7 two empty seats follow the gunner', () => {
     const object = actor('FV');
     object.rules.passengers = 3;
     expect(pips.selectionPips({ ...object, transportTrait: { units: [passenger(false, 1)] } }, false)
-        .map(p => p.slot)).toEqual([0, 2, 3]);
+        .map(p => p.slot)).toEqual([0, 3, 4]);
 });
 test('AC-8 ammo follows the scale even on a vehicle', () => {
     expect(frames({ ...actor('ORCA'), ammo: 2 })).toEqual([12, 12]);
