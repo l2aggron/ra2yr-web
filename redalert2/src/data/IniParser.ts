@@ -28,8 +28,13 @@ export class IniParser {
                     currentSectionObj = sections[currentSectionName];
                 }
                 else if (match[2] !== undefined) {
+                    // Retail INIClass::LoadFile (asm:521640-521704) skips a line with no `=` or with
+                    // nothing left after it, so the key stays absent or keeps its earlier value.
+                    if (!(match[3] ?? "").replace(/[;#].*$/, "").trim()) {
+                        continue;
+                    }
                     let key = this.stripQuotesAndComments(match[2]);
-                    let value = match[3] !== undefined ? this.stripQuotesAndComments(match[3]) : "";
+                    let value = this.stripQuotesAndComments(match[3]);
                     const arrayKeyMatch = key.match(this.arrayKeyRegex);
                     if (arrayKeyMatch) {
                         key = arrayKeyMatch[1];
