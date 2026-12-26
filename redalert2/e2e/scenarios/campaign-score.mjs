@@ -45,6 +45,12 @@ export async function run({ page, config, expect, log }) {
         const framed = await frameCast(page, ['scene'], tiles);
         expect(reveal.clear && framed.visible, 'HomeCell visible and clear');
     }
+    // The opening of ALL01 locks the player's input, and a locked HUD takes no click and no key.
+    const unlocked = await page.waitForFunction(() => {
+        const { game, gameScreen } = window.__ra2debug;
+        return game.currentTick > 150 && !gameScreen.playerUi.worldInteraction.inputLocked && game.currentTick;
+    }, null, { timeout });
+    log(`input free at tick ${await unlocked.jsonValue()}`);
     await markAction(page, { caption: 'Mission score AC-5 | Pause in the briefing for three seconds' });
     await page.evaluate(() => window.__ra2debug.gameScreen.pointer.unlock());
     await page.waitForFunction(() => !document.pointerLockElement, null, { timeout });
