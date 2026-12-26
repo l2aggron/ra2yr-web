@@ -133,6 +133,12 @@ export async function run({ page, config, log, expect, missionErrors }) {
             await caption(page, label(10, id, 'Final attack on ' + name));
             // Scouting in the walk already required natural visibility before the order.
             // ceiling: revealCast also clears the surrounding tiles for the recording.
+            // The shroud applies a reveal on a turn, and the turns are held here: apply it by hand, then check.
+            await revealCast(page);
+            await page.evaluate(() => {
+                const { game, localPlayer } = window.__ra2debug;
+                game.mapShroudTrait.getPlayerShroud(localPlayer).update();
+            });
             clear = (await revealCast(page)).clear;
             // A scripted camera glide writes the pan on every render, even while the turns are held.
             // An instant pan event replaces it, as a later trigger would.
