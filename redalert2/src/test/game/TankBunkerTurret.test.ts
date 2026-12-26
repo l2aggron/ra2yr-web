@@ -37,7 +37,7 @@ async function skirmishGame(mapFile: MapFile) {
 const res = locateGameRes();
 const world = test.skipIf(!res.dir);
 
-async function fight(name = 'HTNK', elite = false, dx = 4, dy = 0) {
+async function fight(name = 'HTNK', elite = false, dx = 4, dy = 0, mode?: number) {
     const map = loadMapFile(await loadHeadlessEngine(res.dir!), MAP_NAME);
     const game = await skirmishGame(map);
     game.start();
@@ -53,11 +53,16 @@ async function fight(name = 'HTNK', elite = false, dx = 4, dy = 0) {
     }
     const bunker = spawn(ObjectType.Building, 'NATBNK', human, 0, 0);
     const tank = spawn(ObjectType.Vehicle, name, human, -2, 0);
-    tank.turretTrait.facing = tank.turretTrait.desiredFacing = tank.direction = 225;
+    tank.direction = 225;
+    if (tank.turretTrait) tank.turretTrait.facing = tank.turretTrait.desiredFacing = 225;
     if (elite) tank.veteranTrait.promote(2, game);
+    if (name === "FV" && mode !== undefined) tank.armedTrait.selectSpecialWeapon(mode);
     game.limboObject(tank, { keepRendered: true, inTankBunker: true });
     bunker.tankBunkerTrait.store(tank, game);
-    const target = spawn(ObjectType.Building, 'GAPOWR', ai, dx, dy);
+    const target = mode === undefined ? spawn(ObjectType.Building, 'GAPOWR', ai, dx, dy)
+        : [8, 10, 15].includes(mode) ? spawn(ObjectType.Infantry, 'CIVA', ai, dx, dy)
+        : spawn(ObjectType.Vehicle, 'MTNK', mode === 1 ? human : ai, dx, dy);
+    if (mode === 1) target.healthTrait.health = 40;
     const delta = game.createTarget(target, target.tile).getWorldCoords().clone().sub(bunker.position.worldPosition);
     const bearing = FacingUtil.fromMapCoords(new Vector2(delta.x, delta.z));
     const task = bunker.attackTrait.createAttackTask(game, target, target.tile, bunker.primaryWeapon, {});
@@ -66,7 +71,7 @@ async function fight(name = 'HTNK', elite = false, dx = 4, dy = 0) {
     const observe = (gun: any) => {
         const fire = gun.fire.bind(gun);
         gun.fire = (...args: any[]) => {
-            shots.push({ facing: tank.turretTrait.facing, own: tank.primaryWeapon.getFlhOffset(), name: gun.name });
+            shots.push({ facing: tank.turretTrait?.facing, own: tank.primaryWeapon.getFlhOffset(), name: gun.name });
             return fire(...args);
         };
     };
@@ -191,3 +196,83 @@ world('AC-1 restored mid-turn fight follows the same ticks through the next shot
     }
     expect(bunker.lastFireTick).toBeGreaterThan(snapshot.tick);
 });
+
+world('AC-8 preserves aim and the last shot through release', async () => {
+    const { game, tank, bunker, target, shoot } = await fight();
+    shoot();
+    game.unspawnObject(target);
+    for (let i = 0; i < 5; i++) game.update();
+    const fired = bunker.lastFireTick;
+    const turret = tank.turretTrait;
+    const { facing, desiredFacing } = turret;
+    bunker.tankBunkerTrait.release(game);
+    expect(tank.lastFireTick).toBe(fired);
+    expect(turret.desiredFacing).toBe(desiredFacing);
+    while (game.currentTick < fired + 40) {
+        game.update();
+        expect(turret.facing).toBe(facing);
+    }
+    for (let i = 0; i < 100 && turret.facing === facing; i++) game.update();
+    expect(turret.facing).not.toBe(facing);
+    expect(turret.facing).toBe(FacingUtil.tick(facing, turret.desiredFacing, tank.rules.rot).facing);
+});
+
+world('AC-6 keeps a burst across promotion', async () => {
+    const { game, tank, bunker, shoot } = await fight('FV');
+    shoot();
+    const old = bunker.primaryWeapon.debugGetState();
+    expect(old.burstsLeft).toBeGreaterThan(0);
+    tank.veteranTrait.promote(2, game);
+    game.update();
+    expect(bunker.primaryWeapon.debugGetState().burstsLeft).toBe(old.burstsLeft);
+});
+
+world('AC-6 refreshes FLH alone', async () => {
+    const { game, bunker, tank } = await fight();
+    tank.primaryWeapon.flh.forward++;
+    game.update();
+    expect(bunker.primaryWeapon.flh).toEqual(tank.primaryWeapon.flh);
+});
+
+world('YTNK fires from the bunker', async () => {
+    (await fight('YTNK')).shoot();
+});
+
+for (let mode = 0; mode < 17; mode++) {
+    world('FV mode ' + mode, async () => {
+        const { game, bunker, tank, target, shots } = await fight('FV', false, 2, 0, mode);
+        const hp = target.healthTrait.getHitPoints();
+        const gun = tank.primaryWeapon;
+        expect(gun.name).toBe(tank.rules.getWeaponAtIndex(mode));
+        for (let i = 0; i < 200; i++) game.update();
+        if (gun.rules.suicide) {
+            expect(tank.isDestroyed).toBe(true);
+            expect(bunker.isDestroyed).toBe(false);
+            expect(bunker.tankBunkerTrait.isOccupied()).toBe(false);
+            expect(bunker.primaryWeapon).toBeUndefined();
+        }
+        if (gun.warhead.rules.mindControl) expect(target.owner === tank.owner).toBe(true);
+        else if (gun.warhead.rules.temporal) expect(target.isDestroyed).toBe(true);
+        else if (mode === 1) expect(target.healthTrait.getHitPoints()).toBeGreaterThan(hp);
+        else expect(target.isDestroyed || target.healthTrait.getHitPoints() < hp, gun.name + ' shots ' + shots.length).toBe(true);
+    });
+}
+
+for (const death of [false, true]) {
+    for (const capture of [false, true]) {
+        world('bunker link cleanup capture=' + capture + ' death=' + death, async () => {
+            // Force-store MIND to exercise an actual Controller warhead. Stock
+            // CRMindControl uses PsiPulse and the entry gate rejects MIND.
+            const { game, tank, target, bunker } = capture
+                ? await fight('MIND', false, 2, 0, 0)
+                : await fight('FV', false, 2, 0, 10);
+            const linked = () => capture ? target.owner === tank.owner : target.warpedOutTrait.isActive();
+            for (let i = 0; i < 60 && !linked(); i++) game.update();
+            expect(linked()).toBe(true);
+            if (death) game.destroyObject(tank);
+            else bunker.tankBunkerTrait.release(game);
+            expect(linked()).toBe(false);
+            expect(bunker.tankBunkerTrait.isOccupied()).toBe(false);
+        });
+    }
+}
