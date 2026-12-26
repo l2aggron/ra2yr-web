@@ -78,8 +78,9 @@ export function reinforce(game: Game, type: TeamType, waypoint?: number): boolea
     }
     if (building) {
         let placed = false;
+        const exits = new Map<string, number[]>();
         for (const man of cargo.reverse()) {
-            if (kickOut(game, building, man, origin)) {
+            if (kickOut(game, building, man, origin, exits)) {
                 placed = true;
             } else {
                 team.liberateMember(man, true);

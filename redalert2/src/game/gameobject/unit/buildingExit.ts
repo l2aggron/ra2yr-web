@@ -2,7 +2,7 @@ import { ObjectType } from "@/engine/type/ObjectType";
 import type { Game } from "@/game/Game";
 import type { Building } from "@/game/gameobject/Building";
 import { ExitFactoryTask } from "@/game/gameobject/task/move/ExitFactoryTask";
-import { FactoryTrait } from "@/game/gameobject/trait/FactoryTrait";
+import { FactoryTrait, freeInfantrySubCell } from "@/game/gameobject/trait/FactoryTrait";
 import type { Tile } from "@/game/map/Tile";
 import { Vector2 } from "@/game/math/Vector2";
 import { FactoryType } from "@/game/rules/TechnoRules";
@@ -54,11 +54,16 @@ export function findExitBuilding(game: Game, origin: Tile): Building | undefined
         const tile = map.tiles.getByMapCoords(origin.rx + dx, origin.ry + dy);
         if (!tile) continue;
         const b = map.getGroundObjectsOnTile(tile).find((o: any) => o.type === ObjectType.Building);
-        if (!b || b.healthTrait.getHitPoints() <= 0) continue;
+        if (!b || b.rules.wall || b.healthTrait.getHitPoints() <= 0) continue;
         if (offsets(b).some(([x, y]) => {
             const t = map.tiles.getByMapCoords(b.tile.rx + x, b.tile.ry + y);
-            return t && map.isWithinBounds(t) && !map.getGroundObjectsOnTile(t).length &&
-                map.terrain.getPassableSpeed(t, SpeedType.Foot, false, false) > 0;
+            if (!t) return false;
+            // 0x568300 checks the full diamond. MapBounds stores twice the INI dimensions.
+            const size = map.mapBounds.getFullSize();
+            const width = size.width / 2, sum = t.rx + t.ry;
+            return sum > width && sum <= width + size.height && Math.abs(t.rx - t.ry) < width &&
+                !map.getGroundObjectsOnTile(t).length &&
+                map.terrain.getPassableSpeed(t, SpeedType.Foot, false, false, [], false, false, true) > 0;
         })) last = b;
     }
     return last;
@@ -98,41 +103,67 @@ class GuardExitTask extends ExitFactoryTask {
     getMission(): Mission { return Mission.AreaGuard; }
 }
 
+function exitSubCell(game: Game, exit: Tile, man: any, reserved: number[]): number | undefined {
+    const map = game.map;
+    if (!map.terrain.getPassableSpeed(exit, man.rules.speedType, true, false)) return;
+    const obstacles = map.terrain.findObstacles({ tile: exit, onBridge: undefined }, man);
+    if (obstacles.some(({ obj }) => !obj.isInfantry() && !obj.isTerrain())) return;
+    const occupied = reserved.slice();
+    for (const obj of map.getGroundObjectsOnTile(exit)) {
+        if (obj.type === ObjectType.Infantry && !obj.onBridge) {
+            occupied.push(obj.position.subCell);
+            if (obj.moveTrait.isMoving()) occupied.push(obj.position.desiredSubCell);
+        } else if (obj.type === ObjectType.Terrain) {
+            occupied.push(...obj.rules.getOccupiedSubCells(map.getTheaterType()));
+        }
+    }
+    return freeInfantrySubCell(occupied);
+}
+
 // KickOut 0x443C60. ceiling: no pre-existing radio contact blocks the exit.
 // The reinforcement releases its own contact before the next man.
-export function kickOut(game: Game, b: Building, man: any, origin: Tile): boolean {
+export function kickOut(game: Game, b: Building, man: any, origin: Tile, exits: Map<string, number[]>): boolean {
     const r = b.rules;
     if (r.refinery || r.weeder) return false;
-    // ceiling: WeaponsFactory skips both infantry branches. Approximate its
-    // separate placement (c:59468-59541) with the exit walk, without a post.
+    // ceiling: c:59468-59541 is not ported. Place men outside a land war
+    // factory so they never enter the vehicle ramp. Naval exits keep the walk.
+    const direct = r.weaponsFactory && !r.naval;
     const barracks = !r.weaponsFactory && (r.factory === FactoryType.InfantryType ||
         r.hospital || r.armory || r.cloning);
     const { map } = game;
     const { rx, ry } = b.tile;
     for (const [x, y] of candidates(b, barracks ? undefined : origin)) {
         const exit = map.tiles.getByMapCoords(rx + x, ry + y);
-        if (!exit || !map.isWithinBounds(exit) ||
-            !map.terrain.getPassableSpeed(exit, man.rules.speedType, false, false) ||
-            map.terrain.findObstacles({ tile: exit, onBridge: undefined }, man).length) continue;
+        if (!exit || !map.isWithinBounds(exit)) continue;
+        const key = `${exit.rx},${exit.ry}`;
+        const reserved = exits.get(key) ?? [];
+        const subCell = exitSubCell(game, exit, man, reserved);
+        if (subCell === undefined) continue;
+        // ceiling: retail checks the cell bits (c:239330-239346). Also count
+        // walkers from this call until they appear in tile occupation.
+        reserved.push(subCell);
+        exits.set(key, reserved);
         const { width, height } = b.getFoundation();
-        const start = map.tiles.getByMapCoords(rx + Math.max(0, Math.min(width - 1, x)),
+        const start = direct ? exit : map.tiles.getByMapCoords(rx + Math.max(0, Math.min(width - 1, x)),
             ry + Math.max(0, Math.min(height - 1, y)));
         if (!start) return false;
         const guard = !r.weaponsFactory && (r.hospital || !isHumanControlled(b.owner, game.isCampaign));
         if (barracks && r.factory === FactoryType.InfantryType && !r.cloning) {
-            FactoryTrait.cloneAtVats(b, { rules: man.rules }, game, guard && !!game.houseProduction, true);
+            FactoryTrait.cloneAtVats(b, { rules: man.rules }, game, guard && !!game.houseProduction);
         }
-        man.position.subCell = 0;
+        man.position.subCell = subCell;
         man.direction = FacingUtil.fromMapCoords(new Vector2(x + 0.5 - width / 2, y + 0.5 - height / 2));
         man.zone = getZoneType(start.landType);
         man.inPlayfield = map.isWithinBounds(start);
         // ceiling: spawnObject cannot report a failed Unlimbo or apply ExitCoord.
         game.spawnObject(man, start);
+        if (direct) return true;
         if (guard) {
             man.guardMode = true;
             game.houseProduction?.assignPost(man, exit, b.owner, !!r.factory);
         }
-        // ceiling: the two infantry type exceptions at c:59243-59245 are unresolved.
+        // ceiling: the barracks walk ignores the movement target (+0x5A4)
+        // and the two type flags that gate Move at c:59243-59245.
         const Walk = guard ? GuardExitTask : ExitFactoryTask;
         man.unitOrderTrait.addTask(new Walk(game, b, exit, man.guardArea));
         return true;

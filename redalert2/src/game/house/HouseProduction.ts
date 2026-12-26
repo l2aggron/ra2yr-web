@@ -101,7 +101,7 @@ export class HouseProduction {
 
     // ceiling: only campaign HouseProduction releases. The skirmish bot gives its own orders.
     release(unit: any, building: Building, exit: Tile): void {
-        if (unit.isInfantry()) this.assignPost(unit, exit, building.owner);
+        if (unit.isInfantry()) this.assignPost(unit, exit, building.owner, !!building.rules.factory);
         // ceiling: Jumpjet ProcessFactoryExit and ProcessLanding (asm 1362376..1362515,
         // 587884..588023) do not establish a PerCellProcess call on leaving the cell.
         // ConsideredAircraft use a plain MoveTask, which never clears a pending exit.

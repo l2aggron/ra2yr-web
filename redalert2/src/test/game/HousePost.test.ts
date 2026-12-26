@@ -39,7 +39,7 @@ function fixture(vehicle = false) {
     factory.computeExitCoords = () => tile(10);
     factory.computeWarFactoryDefaultRallyCoords = () => tile(12);
     factory.usesDoorMission = () => false;
-    const building = { owner: house, tile: tile(10), rules: { weaponsFactory: vehicle },
+    const building = { owner: house, tile: tile(10), rules: { weaponsFactory: vehicle, factory: factory.type },
         factoryTrait: factory, warpedOutTrait: { isActive: () => false },
         rallyTrait: { getRallyPoint: () => rally.tile, findRallyPointforUnit: () => tile(11),
             findRallyNodeForUnit: () => rally } };

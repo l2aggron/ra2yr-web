@@ -27,6 +27,10 @@ import { TaskGroup } from "@/game/gameobject/task/system/TaskGroup";
 import { Task } from "@/game/gameobject/task/system/Task";
 import { Mission } from "@/game/type/Mission";
 import { fnv32a } from '@/util/math';
+export function freeInfantrySubCell(occupied: number[]): number | undefined {
+    return Infantry.SUB_CELLS.find(sc => !occupied.includes(sc));
+}
+
 export enum FactoryStatus {
     Idle = 0,
     Delivering = 1
@@ -257,14 +261,11 @@ export class FactoryTrait {
         return "placed";
     }
 
-    static cloneAtVats(building: any, item: any, world: any, houseRelease: boolean, reinforcement = false): void {
+    static cloneAtVats(building: any, item: any, world: any, houseRelease: boolean): void {
         const cloningVats = [...building.owner.buildings].filter((b: any) => b.factoryTrait && b.rules.cloning);
         for (const vat of cloningVats) {
-            // Reinforcements release the link between men. Keep the current
-            // delivery in the vat's single slot while later clones walk out.
-            const idle = vat.factoryTrait.status === FactoryStatus.Idle;
-            if (idle || reinforcement) {
-                vat.factoryTrait.produceGroundUnitAt(vat, item, world, houseRelease, idle);
+            if (vat.factoryTrait.status === FactoryStatus.Idle) {
+                vat.factoryTrait.produceGroundUnitAt(vat, item, world, houseRelease);
             }
         }
     }
@@ -394,7 +395,7 @@ export class FactoryTrait {
         return !world.map.tileOccupation.isTileOccupiedBy(unit.tile, building) ||
             (unit.rules.consideredAircraft && unit.position.tileElevation >= building.art.height);
     }
-    produceGroundUnitAt(building: any, item: any, world: any, houseRelease = false, trackDelivery = true): void {
+    produceGroundUnitAt(building: any, item: any, world: any, houseRelease = false): void {
         const unit = world.createUnitForPlayer(item.rules, building.owner, item.creditsEach);
         if (item.rules.trainable && building.owner.canProduceVeteran(unit.rules)) {
             unit.veteranTrait?.setVeteranLevel(VeteranLevel.Veteran);
@@ -426,7 +427,7 @@ export class FactoryTrait {
                 .getObjectsOnTileByLayer(rallyNode?.tile ?? rallyPoint, unit.rules.consideredAircraft ? LayerType.Air : LayerType.Ground)
                 .filter((obj: any) => obj.isInfantry() && obj.moveTrait.moveState !== MoveState.Moving)
                 .map((obj: any) => obj.position.subCell);
-            unit.position.subCell = Infantry.SUB_CELLS.find(sc => !occupiedSubCells.includes(sc)) ?? Infantry.SUB_CELLS[0];
+            unit.position.subCell = freeInfantrySubCell(occupiedSubCells) ?? Infantry.SUB_CELLS[0];
         }
         unit.direction = 270;
         world.spawnObject(unit, spawnTile);
@@ -454,8 +455,6 @@ export class FactoryTrait {
         else {
             this.addExitMove(unit, building, world, rallyPoint, rallyNode);
         }
-        // ceiling: only the tracked clone gets a retry if its exit stalls.
-        if (!trackDelivery) return;
         this.status = FactoryStatus.Delivering;
         this.deliveringUnit = unit;
         this.deliveryRally = { rallyPoint, rallyNode };

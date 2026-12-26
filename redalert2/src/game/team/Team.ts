@@ -1933,6 +1933,10 @@ export class Team {
         if (this.stepCompleted) {
             firstCall = true;
             this.stepCompleted = false;
+            for (const member of this.members) {
+                if (member.guardArea?.housePost) member.guardArea = undefined;
+            }
+
             this.cursor = (this.cursor + 1) | 0;
             if (!((this.cursor >>> 0) < lines.length)) {
                 this.destroy();
@@ -1949,11 +1953,6 @@ export class Team {
             this.restartLine = false;
             this.assignMissionTarget(undefined);
             this.focus = undefined;
-        }
-        if (firstCall) {
-            for (const member of this.members) {
-                if (member.guardArea?.housePost) member.guardArea = undefined;
-            }
         }
         const line = this.cursor === -1 ? undefined : lines[this.cursor];
         const action = line?.action ?? -1;
