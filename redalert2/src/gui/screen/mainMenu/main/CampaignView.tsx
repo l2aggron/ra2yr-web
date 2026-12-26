@@ -23,7 +23,7 @@ export interface CampaignProps {
 
 export function CampaignView({ strings, difficulty, getLabel, onDifficulty, onHover, onSelect }: CampaignProps) {
     const label = menuText(strings, 'GUI:Difficulty', 'Difficulty');
-    return <div style={{ position: 'relative', color: 'white', textAlign: 'center' }}>
+    return <div style={{ position: 'relative', color: 'yellow', textAlign: 'center' }}>
         {emblems.map(({ id, side, x, y, caption }) => {
             const name = menuText(strings, 'STT:' + side + 'CampaignIcon', side + ' Campaign');
             return <React.Fragment key={id}>
@@ -39,14 +39,15 @@ export function CampaignView({ strings, difficulty, getLabel, onDifficulty, onHo
         <style>{`
             #ra2web-root .campaign-slider input[type=range] { width: 100%; margin: 0; pointer-events: auto; }
             #ra2web-root .campaign-slider input[type=text] { position: absolute; top: ${py(27)}px; left: ${px(66)}px;
-                width: ${px(75)}px; background: transparent; border: none; color: inherit; text-align: center; }
+                width: ${px(75)}px; height: 16px; margin: 0; padding: 0; line-height: 16px;
+                background: transparent; border: none; color: inherit; text-align: center; }
         `}</style>
         <div className="campaign-slider" style={{ position: 'absolute', left: px(137), top: py(140), width: px(140) }}>
             <Slider min={0} max={2} step={1} value={difficulty} getLabel={getLabel} aria-label={label}
                 data-r-tooltip={menuText(strings, 'STT:CampaignSliderDifficulty', 'Choose campaign difficulty')}
                 style={{ width: px(140), height: py(14) }}
                 onChange={e => onDifficulty(e.target.valueAsNumber as CampaignDifficulty)} />
-            <div style={{ position: 'absolute', top: py(27), width: px(75) }}>{label}</div>
+            <div style={{ position: 'absolute', top: py(27), width: px(75), lineHeight: '16px' }}>{label}</div>
         </div>
     </div>;
 }
