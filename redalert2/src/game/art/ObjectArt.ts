@@ -283,7 +283,9 @@ export class ObjectArt {
     private readPaletteAndLightingTypes(): void {
         this.paletteType = PaletteType.Default;
         this.lightingType = LightingType.Default;
-        if (this.rules instanceof OverlayRules && (this.rules as any).noUseTileLandType) {
+        // ceiling: in stock rules only bridge overlays carry the key, whatever its value, so its presence picks
+        // the terrain palette. The retail rule for the overlay palette is not read.
+        if (this.rules instanceof OverlayRules && (this.rules as any).setsNoUseTileLandType) {
             this.paletteType = PaletteType.Iso;
             this.lightingType = LightingType.Full;
         }

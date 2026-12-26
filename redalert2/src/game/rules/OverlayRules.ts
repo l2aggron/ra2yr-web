@@ -13,6 +13,8 @@ export class OverlayRules extends ObjectRules {
     public isVeins!: boolean;
     public land!: LandType;
     public noUseTileLandType!: boolean;
+    /** The section names the key, whatever its value: the renderer tells bridge overlays by it. */
+    public setsNoUseTileLandType!: boolean;
     public strength!: number;
     public tiberium!: boolean;
     public wall!: boolean;
@@ -36,7 +38,8 @@ export class OverlayRules extends ObjectRules {
         this.isVeinholeMonster = this.ini.getBool("IsVeinholeMonster");
         this.isVeins = this.ini.getBool("IsVeins");
         this.land = this.ini.getEnum("Land", LandType, LandType.Clear);
-        this.noUseTileLandType = !!this.ini.getString("NoUseTileLandType");
+        this.setsNoUseTileLandType = this.ini.has("NoUseTileLandType");
+        this.noUseTileLandType = this.ini.getBool("NoUseTileLandType", true);
         this.strength = this.ini.getNumber("Strength");
         this.tiberium = this.ini.getBool("Tiberium");
         const isWall = this.ini.getBool("Wall");

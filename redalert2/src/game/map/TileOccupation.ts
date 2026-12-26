@@ -101,16 +101,11 @@ export class TileOccupation {
             // NoUseTileLandType=true): the cell itself is road, one layer, as in
             // retail. A high bridge keeps the land under it (NoUseTileLandType=no)
             // and adds its deck as a second layer, see computeOnBridgeLandType.
-            // ceiling: keyed on isHighBridge(), not on the NoUseTileLandType key
-            // itself. OverlayRules reads that key with `!!getString`, so "false"
-            // parses as true, and ObjectArt picks the overlay palette from it:
-            // fixing the parse recolours the 10 overlays that set it false. The
-            // upgrade is `getBool("NoUseTileLandType", true)` there, with a render
-            // check, then `obj.rules.noUseTileLandType` here.
+            // ceiling: retail also lets an overlay whose Land is Clear replace the
+            // tile's land; Clear and Rough have equal speeds in stock rules.
             if (obj.isOverlay() &&
-                obj.rules.land !== LandType.Clear &&
-                !obj.isHighBridge() &&
-                !obj.isBridgePlaceholder()) {
+                obj.rules.noUseTileLandType !== false &&
+                obj.rules.land !== LandType.Clear) {
                 return obj.rules.land;
             }
         }
