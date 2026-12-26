@@ -277,9 +277,8 @@ export class Projectile {
         this.renderableManager = renderableManager;
         this.plugins.forEach((plugin) => plugin.onCreate(renderableManager));
         const { fromObject } = this.gameObject;
-        const firer = !fromObject ? undefined : !fromObject.isBuilding() ? 'unit'
-            : fromObject.name === this.rules.general.prism.type ? 'prism' : 'building';
-        const isPrismSecondary = firer === 'prism' && this.gameObject.fromWeapon.type === WeaponType.Secondary;
+        const isPrismTower = fromObject?.name === this.rules.general.prism.type;
+        const isPrismSecondary = isPrismTower && this.gameObject.fromWeapon.type === WeaponType.Secondary;
         let fireOffset: number[];
         if (this.gameObject.fromObject) {
             if (this.gameObject.fromWeapon.type === WeaponType.Primary ||
@@ -354,7 +353,7 @@ export class Projectile {
                 this.gameSpeed.value;
             const damage = this.gameObject.baseDamageMultiplier;
             const rows = laserBeamRows(weaponRules.isHouseColor, beamColor, {
-                firer,
+                firer: !fromObject ? undefined : isPrismTower ? 'prism' : fromObject.isBuilding() ? 'building' : 'unit',
                 supportBeam: isPrismSecondary,
                 damage,
                 firepower: this.gameObject.fromPlayer.firepowerMultiplier,
