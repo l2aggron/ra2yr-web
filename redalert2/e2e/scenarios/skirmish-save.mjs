@@ -8,19 +8,19 @@ export const description = 'Skirmish save | speed 6 | AC-73 AC-74 AC-75';
 export async function run({ page, config, expect, log }) {
     const timeout = config.bootTimeoutMs;
     await toSkirmish(page, { speed: 6, map: 'xeb5.map', frame: false });
-    // Warm both paths on the same map. Use the headless match seed and seats.
+    // Warm both paths on the same map. Two Easy allies against one Easy bot: alone or against two, the idle player dies before tick 9700.
     const freshMs = await page.evaluate(async () => {
         const { game, gameScreen: { controller } } = window.__ra2debug;
         const gameOpts = structuredClone(game.gameOpts);
         const countries = game.rules.getMultiplayerCountries().map(country => country.name);
         const seat = (country, index) => ({ countryId: countries.indexOf(country),
-            colorId: index, startPos: index, teamId: -2 });
+            colorId: index, startPos: index, teamId: index < 3 ? 0 : 1 });
         const playerName = gameOpts.humanPlayers[0].name;
         Object.assign(gameOpts, {
             gameMode: 1, credits: 10000, unitCount: 0, superWeapons: false, cratesAppear: false,
             humanPlayers: [{ ...seat('Americans', 0), name: playerName }],
             aiPlayers: ['Russians', 'YuriCountry', 'Americans'].map((country, i) =>
-                ({ ...seat(country, i + 1), difficulty: 0 })),
+                ({ ...seat(country, i + 1), difficulty: 2 })),
         });
         const start = performance.now();
         await controller.goToScreenBlocking(controller.getCurrentScreenType(), {
@@ -40,6 +40,7 @@ export async function run({ page, config, expect, log }) {
             for (let i = game.currentTick; i < 8999; i++) turns.doGameTurn(0);
             turns.setMoviePlaying('skirmish-save', true);
             window.__e2eCast = { mcv: localPlayer.getOwnedObjects()[0] };
+            if (!window.__e2eCast.mcv) throw Error('The human player is dead at tick ' + game.currentTick);
             return game.speed.value;
         });
         expect(speed === 4, 'Speed 6 runs at 60 ticks/s');
