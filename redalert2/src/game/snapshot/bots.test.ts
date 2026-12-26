@@ -124,6 +124,40 @@ test('AC-67 tied scouting targets retain heap order', () => {
     expect(drain(b)).toEqual(drain(a));
 });
 
+test('bot table paths expose only frozen data', () => {
+    const paths = hooks.references(fixture());
+    expect(paths.has(BUILDING_NAME_TO_RULES)).toBeFalse();
+
+    for (const [value, path] of paths) {
+        if (path.startsWith('botTables/')) expect(Object.isFrozen(value), path).toBeTrue();
+    }
+});
+
+test('fresh debug selection survives restore', () => {
+    const a = fixture(), b = fixture();
+    b.botManager.botDebugIndex = { value: 1 };
+    const adapter = b.botManager.bots.get('cpu');
+    adapter.setDebugMode(true);
+    restore(b, encode(a));
+    expect(adapter.debugMode).toBeTrue();
+    expect(b.bot.debugMode).toBeTrue();
+});
+
+for (const [index, bad] of [[0, 'tick'], [1, null], [2, false]] as const) {
+    test('reject invalid distance triple slot ' + index + ' before overlay', () => {
+        const a = fixture(), b = fixture();
+        for (const game of [a, b]) {
+            game.bot.matchAwareness = { buildSpaceCache: new BuildSpaceCache({ width: 2, height: 2 }, game, {} as any) };
+        }
+        b.currentTick = 0;
+        const file = encode(a);
+        const row = file.objects.find(row => row.anchor?.endsWith('.distance'))!;
+        (row.distances as unknown[])[index] = bad;
+        expect(() => restore(b, file)).toThrow('Invalid build space grid');
+        expect(b.currentTick).toBe(0);
+    });
+}
+
 test('built-in bindings preserve shared references, map callbacks and compact cells', () => {
     const a = fixture(), b = fixture();
     for (const game of [a, b]) {
@@ -166,6 +200,9 @@ test('bounds subscription keeps the fresh spawn identity and can save again afte
         return { game, resize, start, awareness };
     }
     const a = started(), b = started();
+    const before = a.awareness.getSectorCache();
+    a.resize();
+    expect(a.awareness.getSectorCache()).not.toBe(before);
     restore(b.game, encode(a.game));
     expect(b.game.map.cachedStartingLocations[0]).toBe(b.start);
     const old = b.awareness.getSectorCache();

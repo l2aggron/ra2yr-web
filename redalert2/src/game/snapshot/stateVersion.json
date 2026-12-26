@@ -546,6 +546,22 @@
     "WeaponTargeting": "36ff3ccd79ca09f2b3cd9f72",
     "WingedLocomotor": "088e4fbe60fe1d5ce30f4622",
     "World": "46825cfd4f29eb540adea5be",
-    "ZoneEntryCondition": "3f72c429b8aa3f5fd458398f"
+    "ZoneEntryCondition": "3f72c429b8aa3f5fd458398f",
+    "botEnums/ApiEventType": "8ff07e255f4d537da3215f77",
+    "botEnums/AttackFailReason": "4802a27d1db78246c13e158c",
+    "botEnums/AttackMissionState": "bb8e9fe44261d719ebb13252",
+    "botEnums/BotState": "b9983656569aecc9f2727661",
+    "botEnums/Countries": "ac499290fd8d81030fcac396",
+    "botEnums/EngineerMissionState": "647ddfd8753a1f4214178ed3",
+    "botEnums/SquadState": "f9a7613cadeb3db89e251b80",
+    "botTables/BOT_DOCTRINES": "cfb0eb1faf0a451f4c02ff65",
+    "botTables/BOT_PERSONALITIES": "9354f19579e2f3e74e230797",
+    "botTables/BRUTAL_BOT_PROFILE": "23bf1772eb5c9a98e6d62ccb",
+    "botTables/BUILDING_NAME_TO_RULES": "5ab79e5e90b408df41563f00",
+    "botTables/COLLECTOR_RULES": "a7e6586d32b8d9a131b1d11b",
+    "botTables/COUNTRY_FLAVOR": "fb6b34cc4515388bbc4321a1",
+    "botTables/EASY_BOT_PROFILE": "af7831433e44aca1e9f6e2f3",
+    "botTables/NORMAL_BOT_PROFILE": "e78f0f547646de3d7d774ca9",
+    "botTables/OPENING_BOOKS": "12d0e08c5a00f2a2463c0812"
   }
 }

@@ -71,11 +71,11 @@ export function bindings(game: any) {
     let index = 0;
     for (const adapter of game.botManager?.bots?.values() ?? []) {
         const path = 'bots.' + index++;
-        anchor(path, adapter);
+        anchor(path, adapter, 'debugMode');
         const bot = adapter.innerBot ?? adapter;
         // The debug list can still point at obsolete grids after a bounds
         // change. The fresh list already references the anchored grids.
-        anchor(path + '.inner', bot, '_debugGridCaches');
+        anchor(path + '.inner', bot, '_debugGridCaches', 'debugMode');
         for (const key of ['actionsApi', 'productionApi', 'logger']) anchor(path + '.' + key, bot[key]);
         const awareness = bot.matchAwareness;
         // The bounds listener closes over awareness. Grid callbacks use the
@@ -118,6 +118,9 @@ export function bindings(game: any) {
 // Add content IDs before supporting snapshots across data revisions.
 // Paths use distinct segments for property names and collection positions.
 // Traverse only data properties so saving cannot run a getter or populate a cache.
+export const botTables = { BOT_DOCTRINES, OPENING_BOOKS, COUNTRY_FLAVOR, BOT_PERSONALITIES,
+    EASY_BOT_PROFILE, NORMAL_BOT_PROFILE, BRUTAL_BOT_PROFILE, BUILDING_NAME_TO_RULES, COLLECTOR_RULES };
+
 export function references(game: any) {
     const paths = new Map<object, string>();
     function add(value: any, path: string) {
@@ -131,9 +134,7 @@ export function references(game: any) {
     add(game.map?.tiles?.tileSets, 'tileSets');
     if (game.botManager?.bots?.size) {
         // ROLLED_THIS_MATCH is startup-only. rulesCache repopulates per RulesApi.
-        const tables = { BOT_DOCTRINES, OPENING_BOOKS, COUNTRY_FLAVOR, BOT_PERSONALITIES,
-            EASY_BOT_PROFILE, NORMAL_BOT_PROFILE, BRUTAL_BOT_PROFILE, BUILDING_NAME_TO_RULES, COLLECTOR_RULES };
-        for (const [key, table] of Object.entries(tables)) add(table, 'botTables/' + key);
+        for (const [key, table] of Object.entries(botTables)) add(table, 'botTables/' + key);
         let index = 0;
         for (const adapter of game.botManager.bots.values()) {
             if (adapter instanceof DummyBot) continue;
@@ -155,6 +156,8 @@ export function references(game: any) {
             add(Object.getOwnPropertyDescriptor(value, key)?.value, path + '/.' + key.replace(/~/g, '~0').replace(/\//g, '~1'));
         }
     }
+    // Object.freeze cannot protect Map.set. Only its frozen values have paths.
+    paths.delete(BUILDING_NAME_TO_RULES);
     return paths;
 }
 

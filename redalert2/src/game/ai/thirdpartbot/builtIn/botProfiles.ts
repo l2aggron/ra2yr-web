@@ -1,3 +1,4 @@
+import { freezeTable } from './freezeTable';
 /**
  * Difficulty profiles for the built-in (Supalosa-derived) bot.
  *
@@ -255,3 +256,5 @@ export function resolveBotConfig(profile: BotProfile, personality: BotPersonalit
         aggressionThreatFactor: personality.aggressionThreatFactor,
     };
 }
+
+freezeTable([EASY_BOT_PROFILE, NORMAL_BOT_PROFILE, BRUTAL_BOT_PROFILE, BOT_PERSONALITIES]);

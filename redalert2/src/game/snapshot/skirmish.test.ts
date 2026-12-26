@@ -25,10 +25,15 @@ import {
     locateGameRes,
     type HeadlessEngine,
 } from '@/test/support/headlessGame';
+import { mkdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { CrateGeneratorTrait } from '../trait/CrateGeneratorTrait';
 import { EventType } from '../event/EventType';
 
 // One save per process. Set SKIRMISH_TICK=300, 1500, 4500 or 9000,
 // SKIRMISH_CASE=dummy, effects or replay, or SKIRMISH_SIZE=1.
+// Run SKIRMISH_PHASE=write then read in separate processes at the same SKIRMISH_TICK.
+const phase = process.env.SKIRMISH_PHASE;
 const dummy = process.env.SKIRMISH_CASE === 'dummy';
 const effects = process.env.SKIRMISH_CASE === 'effects';
 const tick = Number(process.env.SKIRMISH_TICK ?? 300);
@@ -154,6 +159,40 @@ test.skipIf(!res.dir || process.env.SKIRMISH_CASE !== 'replay')('AC-71 replay fr
 
 test.skipIf(!res.dir || process.env.SKIRMISH_CASE === 'replay')(large ? 'AC-68/69 largest stock Battle map' : 'AC-61/62/63 skirmish at ' + (effects ? 9000 : tick), async () => {
     const engine = await loadHeadlessEngine(res.dir!);
+    if (phase) {
+        if (large || effects || !['write', 'read'].includes(phase)) throw Error('Invalid split run');
+        const dir = join(import.meta.dir, 'skirmish-snapshot-test-' + tick);
+        const snapshot = join(dir, 'snapshot.gz'), expected = join(dir, 'hashes.json');
+        const match = await start(engine);
+        try {
+            if (phase === 'write') {
+                for (let i = 0; i < tick; i++) match.turns.doGameTurn(0);
+                expect(match.game.currentTick).toBe(tick);
+                const data = await compress(encode(match.game));
+                const hashes = Array.from({ length: 1500 }, () => {
+                    match.turns.doGameTurn(0);
+                    return match.game.getHash();
+                });
+                mkdirSync(dir);
+                writeFileSync(snapshot, data);
+                writeFileSync(expected, JSON.stringify(hashes));
+            } else {
+                const hashes: number[] = JSON.parse(readFileSync(expected, 'utf8'));
+                restore(match.game, await decompress(readFileSync(snapshot)));
+                expect(match.game.currentTick).toBe(tick);
+                expect(hashes).toHaveLength(1500);
+                for (const hash of hashes) {
+                    match.turns.doGameTurn(0);
+                    expect(match.game.getHash(), 'tick ' + match.game.currentTick).toBe(hash);
+                }
+                console.log(JSON.stringify({ tick, hashes: hashes.length, final: match.game.getHash() }));
+                unlinkSync(snapshot);
+                unlinkSync(expected);
+                rmdirSync(dir);
+            }
+        } finally { match.dispose(); }
+        return;
+    }
     const replay = new Replay();
     const a = await start(engine, large ? replay : undefined);
     try {
@@ -164,8 +203,35 @@ test.skipIf(!res.dir || process.env.SKIRMISH_CASE === 'replay')(large ? 'AC-68/6
             if (event.type === EventType.SuperWeaponActivate) launches.push(a.game.currentTick);
             if (event.type === EventType.CratePickup) pickups.push(a.game.currentTick);
         });
-        for (let i = 0; i < save; i++) a.turns.doGameTurn(0);
+        for (let i = 0; i < save; i++) {
+            a.turns.doGameTurn(0);
+            if (effects && !pickups.length && i >= 1999 && i % 60 === 19) {
+                // Reissue through the normal queue when a mission redirects the scout.
+                const { game } = a;
+                const crates = game.traits.get(CrateGeneratorTrait).debugGetState().crates;
+                const candidates = [];
+                for (const { obj } of crates) {
+                    const tile = game.getObjectById(obj).tile;
+                    for (const bot of game.botManager.bots.values()) {
+                        for (const unit of game.getPlayerByName(bot.name).getOwnedObjects()) {
+                            if (unit.name === 'SLAV' || !unit.isInfantry() || !unit.tile) continue;
+                            const distance = (unit.tile.rx - tile.rx) ** 2 + (unit.tile.ry - tile.ry) ** 2;
+                            candidates.push({ distance, bot, unit, tile, obj });
+                        }
+                    }
+                }
+                candidates.sort((a, b) => a.distance - b.distance || a.unit.id - b.unit.id || a.obj - b.obj);
+                if (!candidates.length) continue;
+                const { bot, unit, tile } = candidates[0];
+                bot.actionsApi.orderUnits([unit.id], OrderType.Move, tile.rx, tile.ry);
+            }
+        }
         expect(a.game.currentTick).toBe(save);
+        if (effects) {
+            console.log(JSON.stringify({ save, launches, pickups }));
+            expect(pickups.length).toBeGreaterThan(0);
+            expect(launches.length).toBeGreaterThan(0);
+        }
         const before = performance.now();
         if (large) {
             const bytes = await saveFile(a.game, replay);
@@ -187,10 +253,6 @@ test.skipIf(!res.dir || process.env.SKIRMISH_CASE === 'replay')(large ? 'AC-68/6
                 b.turns.doGameTurn(0);
                 expect(a.game.currentTick).toBe(save + i);
                 expect(b.game.getHash()).toBe(a.game.getHash());
-            }
-            if (effects) {
-                console.log(JSON.stringify({ save, launches, pickups }));
-                expect(launches.length + pickups.length).toBeGreaterThan(0);
             }
             expect(JSON.stringify(encode(b.game)) === JSON.stringify(encode(a.game))).toBe(true);
         } finally {

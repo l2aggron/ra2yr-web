@@ -1,3 +1,4 @@
+import { freezeTable } from '../../freezeTable';
 import { GameApi } from "../../game-api";
 
 /**
@@ -232,3 +233,5 @@ export function isTriggerMasked(triggerIndex: number, maskRoll: number): boolean
     hash = (hash ^ (hash >>> 16)) >>> 0;
     return hash % 100 < 25;
 }
+
+freezeTable([BOT_DOCTRINES, COUNTRY_FLAVOR, OPENING_BOOKS]);

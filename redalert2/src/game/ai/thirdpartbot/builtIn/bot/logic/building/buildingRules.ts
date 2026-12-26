@@ -1,3 +1,4 @@
+import { freezeTable } from '../../../freezeTable';
 import {
     BuildingPlacementData,
     GameApi,
@@ -371,3 +372,6 @@ export function awaitsCollector(game: GameApi, playerData: PlayerData): boolean 
         return !!collector && collector.hasOwner(country) && collectors < rule.getMinNeeded();
     });
 }
+
+for (const rule of BUILDING_NAME_TO_RULES.values()) freezeTable(rule);
+freezeTable(COLLECTOR_RULES);

@@ -169,6 +169,18 @@ export function restore(game: Game, snapshot: Snapshot): void {
     if (snapshot.version !== VERSION) throw Error('Unsupported snapshot version');
     const { anchors, keep } = bindings(game);
     const fresh = reverse(anchors);
+    for (const { anchor, distances } of snapshot.objects) {
+        if (!anchor?.endsWith('.distance')) continue;
+        const grid = fresh.get(anchor);
+        if (!grid || !Array.isArray(distances) || distances.length !== 3 * grid.width * grid.height) {
+            throw Error('Invalid build space grid');
+        }
+        for (let i = 0; i < distances.length; i++) {
+            if (typeof distances[i] !== 'number' && !(i % 3 === 0 && distances[i] === null)) {
+                throw Error('Invalid build space grid');
+            }
+        }
+    }
     // Replay lazy rule lookups in their original insertion order before indexing paths.
     for (const name of snapshot.ruleSections) game.rules.getIni().getOrCreateSection(name);
     for (const name of snapshot.artSections) game.art.getIni().getOrCreateSection(name);
@@ -249,15 +261,12 @@ export function restore(game: Game, snapshot: Snapshot): void {
     snapshot.objects.forEach(({ fields, items, countAttached, distances, anchor }, i) => {
         const target = objects[i];
         if (anchor?.endsWith('.distance')) {
-            if (!Array.isArray(distances) || distances.length !== 3 * target.width * target.height) {
-                throw Error('Invalid build space grid');
-            }
             let offset = 0;
             for (const column of target.cells) {
                 for (const cell of column) {
-                    cell.lastUpdatedTick = distances[offset++];
-                    cell.value.rawValue = distances[offset++];
-                    cell.value.liveValue = distances[offset++];
+                    cell.lastUpdatedTick = distances![offset++];
+                    cell.value.rawValue = distances![offset++];
+                    cell.value.liveValue = distances![offset++];
                 }
             }
         }
@@ -278,6 +287,7 @@ export function restore(game: Game, snapshot: Snapshot): void {
             }
         }
         for (const key in fields) {
+            if (preserved?.has(key)) continue;
             Object.defineProperty(target, key, {
                 value: unpack(fields[key]), writable: true, enumerable: true, configurable: true,
             });

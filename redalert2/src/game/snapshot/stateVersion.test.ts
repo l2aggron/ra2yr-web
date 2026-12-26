@@ -1,3 +1,5 @@
+import '@/game/GameFactory';
+import { botTables } from './hooks';
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -153,12 +155,31 @@ function assignments(node: ts.Node, fields: Set<string>) {
     ts.forEachChild(node, child => assignments(child, fields));
 }
 
+function digest(parts: unknown) {
+    return createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 24);
+}
+
 function fingerprint() {
     const registry = source(resolve(import.meta.dir, 'classes.ts'));
     const index = source(resolve(import.meta.dir, 'index.ts'));
     const row = index.statements.find(s => ts.isVariableStatement(s) &&
         s.declarationList.declarations.some(d => d.name.getText() === 'VERSION'))!;
     const result = new Map<string, string>([['VERSION', tokens(row)]]);
+    // Paths into Maps and arrays use positions. Keep keys and ids in traversal order.
+    for (const [name, table] of Object.entries(botTables)) {
+        const data = table instanceof Map ? [...table] : table;
+        result.set('botTables/' + name, digest(data));
+    }
+    const logic = '../ai/thirdpartbot/builtIn/bot/logic/';
+    for (const path of ['../bot/DummyBot', '../api/EventsApi', logic + 'common/utils',
+        logic + 'mission/missions/squads/combatSquad', logic + 'mission/missions/engineerMission',
+        logic + 'mission/missions/attackMission']) {
+        for (const statement of source(resolve(import.meta.dir, path + '.ts')).statements) {
+            if (ts.isEnumDeclaration(statement)) {
+                result.set('botEnums/' + statement.name.text, digest(tokens(statement)));
+            }
+        }
+    }
     const privateClasses: Record<string, string> = {
         GuardExitTask: '../gameobject/unit/buildingExit', PlayerPair: '../Alliances', TypeArray: '../team/TeamData', FactoryDoorHoldTask: '../gameobject/trait/FactoryTrait',
     };
@@ -178,7 +199,7 @@ function fingerprint() {
             const sample = samples.get(id);
             const parts = sample ? Object.keys(sample).sort() : id === 'MersenneTwister' ? [...fields].sort() : path ?
                 shape(source(resolve(import.meta.dir, path + '.ts')), id) : shape(registry, node.elements[1].getText());
-            result.set(id, createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 24));
+            result.set(id, digest(parts));
         } else ts.forEachChild(node, visit);
     }
     for (const statement of registry.statements)
