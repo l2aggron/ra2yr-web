@@ -1,5 +1,5 @@
 {
-  "version": 11,
+  "version": 12,
   "fingerprint": {
     "AbsorbIntoBuildingTask": "11d7c68279431989549d4698",
     "AbsorbTrait": "81b0ba0b104b6f88720faa64",
@@ -247,7 +247,7 @@
     "Int8Array": "e39e2596d2181fb15b099016",
     "InvulnerableTrait": "d76836a47730006be924c78f",
     "IronCurtainEffect": "5e6ce2ffe76aaeeb7ce1fde7",
-    "JumpjetLocomotor": "67b5e4ce063cf341a772d09a",
+    "JumpjetLocomotor": "073c0182ebb1902b450a2583",
     "LeaveTransportEvent": "ecaba6964869feee63fda27a",
     "LightningStormCloudEvent": "ceaaa5cd1d8a380f50f265ab",
     "LightningStormEffect": "0b7d4e28922a27800c6fed01",

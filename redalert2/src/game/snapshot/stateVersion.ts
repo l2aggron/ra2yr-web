@@ -1,1 +1,1 @@
-export const STATE_VERSION = 11;
+export const STATE_VERSION = 12;
