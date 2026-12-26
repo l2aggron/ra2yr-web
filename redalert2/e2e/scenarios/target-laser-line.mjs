@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import {
     EventType, ObjectType, spawnCast, castAttack, markAction, revealCast, frameCast, caption,
 } from '../lib/game.mjs';
@@ -49,12 +51,74 @@ export async function run({ page, config, expect, table }) {
             });
         };
         debug.worldScene.onCameraUpdate.subscribe(sample);
-        window.__e2eCast.laserSeen = () => rows.some(row => row.age >= 15);
+        // The pixels of one frame of each dash phase, read before WebGL discards the buffer. A clip can
+        // miss 15 ticks on a busy machine (2026-12-26). The baseline is the same draw without the line.
+        const { scene, camera } = debug.worldScene;
+        const shots = new Map();
+        const beforeRender = scene.onBeforeRender;
+        scene.onBeforeRender = function (renderer, ...args) {
+            const laser = debug.targetLaserLines.lasers.get(attacker);
+            const phase = game.currentTick % 2;
+            if (!laser?.root.visible || !debug.targetLaserLines.get3DObject().visible || shots.has(phase)) {
+                return beforeRender.call(this, renderer, ...args);
+            }
+            const gl = renderer.getContext();
+            const [x, y, width, height] = gl.getParameter(gl.VIEWPORT);
+            const read = () => {
+                const bytes = new Uint8Array(width * height * 4);
+                gl.readPixels(x, y, width, height, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+                return bytes;
+            };
+            const own = scene.onBeforeRender;
+            let bare;
+            try {
+                scene.onBeforeRender = beforeRender;
+                laser.root.visible = false;
+                renderer.render(scene, camera);
+                bare = read();
+            } finally {
+                laser.root.visible = true;
+                scene.onBeforeRender = own;
+                renderer.clearDepth();
+            }
+            beforeRender.call(this, renderer, ...args);
+            const after = scene.onAfterRender;
+            scene.onAfterRender = function (...params) {
+                scene.onAfterRender = after;
+                after.apply(this, params);
+                shots.set(phase, { tick: game.currentTick, width, height, bare, lit: read() });
+            };
+        };
+        const picture = ({ tick, width, height, bare, lit }) => {
+            const dots = [];
+            let foreign = 0;
+            for (let i = 0; i < lit.length; i += 4) {
+                if (lit[i] === bare[i] && lit[i + 1] === bare[i + 1] && lit[i + 2] === bare[i + 2]) continue;
+                if (((lit[i] << 16) | (lit[i + 1] << 8) | lit[i + 2]) !== debug.theater.ovlPalette.getColorAsHex(8)) foreign++;
+                dots.push(i / 4);
+            }
+            const xs = dots.map(d => d % width), ys = dots.map(d => height - 1 - Math.floor(d / width));
+            const low = values => Math.max(0, values.reduce((a, b) => Math.min(a, b), Infinity) - 30);
+            const x0 = low(xs), y0 = low(ys);
+            const w = Math.min(width, xs.reduce((a, b) => Math.max(a, b), 0) + 30) - x0;
+            const h = Math.min(height, ys.reduce((a, b) => Math.max(a, b), 0) + 30) - y0;
+            const image = new ImageData(w, h);
+            for (let row = 0; row < h; row++) {
+                const from = ((height - 1 - y0 - row) * width + x0) * 4;
+                image.data.set(lit.subarray(from, from + w * 4), row * w * 4);
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = w; canvas.height = h;
+            canvas.getContext('2d').putImageData(image, 0, 0);
+            return { tick, dots, foreign, png: canvas.toDataURL('image/png').split(',')[1] };
+        };
+        window.__e2eCast.laserSeen = () => rows.some(row => row.age >= 15) && shots.size === 2;
         window.__e2eCast.finishLaser = () => {
             debug.worldScene.onCameraUpdate.unsubscribe(sample);
             off();
+            scene.onBeforeRender = beforeRender;
             option.value = previous;
-            return { rows, colour: debug.theater.ovlPalette.getColorAsHex(8) };
+            return { rows, colour: debug.theater.ovlPalette.getColorAsHex(8), frames: [...shots.values()].map(picture) };
         };
         // `freeze` stops both, and the yard is out of range until the tank has driven a little.
         attacker.moveTrait.setDisabled(false);
@@ -68,7 +132,7 @@ export async function run({ page, config, expect, table }) {
     } finally {
         result = await page.evaluate(() => window.__e2eCast.finishLaser());
     }
-    const { rows, colour } = result;
+    const { rows, colour, frames } = result;
     const up = rows.filter(row => row.visible);
     table('TargetLaser after each shot', rows.slice(0, 35), ['tick', 'shot', 'age', 'visible', 'colour', 'dashOffset']);
     expect(up.length > 0 && rows.some(row => row.age >= 15) &&
@@ -83,5 +147,17 @@ export async function run({ page, config, expect, table }) {
     expect(up.length > 0 && up.every(row => row.colour === colour &&
         row.caps.length === 2 && row.caps.every(cap => cap === colour)),
         'AC-9 Line and both caps match theater palette index 8', { colour, up });
+    fs.mkdirSync(config.outDir, { recursive: true });
+    for (const { tick, png } of frames) {
+        fs.writeFileSync(path.join(config.outDir, `target-laser-tick-${tick}.png`), Buffer.from(png, 'base64'));
+    }
+    const [one, two] = frames;
+    const shared = one.dots.filter(dot => two.dots.includes(dot)).length;
+    expect(frames.every(frame => frame.foreign === 0 && frame.dots.length > 20),
+        'AC-9 Every pixel that the line adds has the palette 8 colour',
+        frames.map(frame => ({ tick: frame.tick, pixels: frame.dots.length, foreign: frame.foreign })));
+    // The two 3x3 caps stay; the dots between them take the other pixels.
+    expect(shared <= 18, 'AC-8 The dots of the two phases share no pixel outside the caps',
+        { shared, pixels: frames.map(frame => frame.dots.length) });
     await caption(page, 'AC-1 AC-5 AC-8 AC-9: The dotted line disappears 15 ticks after the last shot.');
 }
