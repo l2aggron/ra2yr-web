@@ -171,7 +171,7 @@ function unit(name: string, tile: any, owner: any, extra: any = {}) {
 function building(tile: any, owner: any) {
     const hits: number[] = [];
     const b: any = {
-        name: 'GAPOWR', tile, owner, traits: noTraits,
+        name: 'GAPOWR', tile, owner, traits: noTraits, crateBonuses: { armor: 1 },
         isSpawned: true, isDisposed: false, isDestroyed: false, isCrashing: false,
         isUnit: () => false, isBuilding: () => true, isTechno: () => true, isVehicle: () => false,
         isInfantry: () => false, isAircraft: () => false, isOverlay: () => false, isTerrain: () => false,

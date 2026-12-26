@@ -55,6 +55,7 @@ function infantry(prone: boolean): any {
         isUnit: () => false,
         invulnerableTrait: { isActive: () => false },
         veteranTrait: { getVeteranArmorMultiplier: () => 1 },
+        crateBonuses: { armor: 1 },
         rules: { armor: ArmorType.None },
         stance: prone ? StanceType.Prone : StanceType.None,
         onBridge: false,
