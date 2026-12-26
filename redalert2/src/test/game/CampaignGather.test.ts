@@ -198,7 +198,7 @@ test('AC-13 replay excludes targetless gather and approach completions', () => {
 });
 
 // AC-13 runs on the helper laptop. Stop at the first completed gather or approach.
-test('all07smd or sov02umd campaign gather replay AC-13', async () => {
+test('all07smd or sov02smd campaign gather replay AC-13', async () => {
     const { createHeadlessGame, loadHeadlessEngine, loadMapFile, locateGameRes } = await import('@/test/support/headlessGame');
     const { createCampaignGameOpts } = await import('@/game/gameopts/CampaignGameOpts');
     const { GameStatus } = await import('@/game/Game');
@@ -224,7 +224,7 @@ test('all07smd or sov02umd campaign gather replay AC-13', async () => {
             game.dispose();
         }
     }
-    for (const name of ['all07smd.map', 'sov02umd.map']) {
+    for (const name of ['all07smd.map', 'sov02smd.map']) {
         const first = await replay(name);
         if (!first) continue;
         expect(await replay(name)).toEqual(first);
