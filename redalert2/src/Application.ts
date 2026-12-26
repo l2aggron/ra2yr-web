@@ -200,7 +200,7 @@ export class Application {
                 throw new Error(`Failed to fetch config.ini: ${response.status} ${response.statusText}`);
             }
             const iniString = await response.text();
-            const iniFileInstance = new IniFile(iniString);
+            const iniFileInstance = new IniFile().fromString(iniString, { keepEmpty: true });
             this.config = new Config();
             this.config.load(iniFileInstance);
             console.log('[Application] config.ini loaded and parsed successfully.');

@@ -6,7 +6,7 @@ import { DEV_SIGNALLING_URL, parseSignallingUrl } from '@/network/signalling/Sig
 // Task kflow/tasks/ACTIVE/online-lobby-ui (queue item 8.3e).
 
 function section(body: string) {
-    return new IniFile(`[Signalling]\n${body}\n`).getSection('Signalling');
+    return new IniFile().fromString(`[Signalling]\n${body}\n`, { keepEmpty: true }).getSection('Signalling');
 }
 
 describe('signalling url from config', () => {

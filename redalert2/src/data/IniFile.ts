@@ -24,9 +24,10 @@ export class IniFile {
     public fromVirtualFile(virtualFile: VirtualFile): this {
         return this.fromString(virtualFile.readAsString());
     }
-    public fromString(iniString: string): this {
+    /** `keepEmpty` is for the app's own config.ini, where `stunUrls=` means "none" and an absent key the default. */
+    public fromString(iniString: string, options?: { keepEmpty?: boolean }): this {
         const parser = new IniParser();
-        const parsedSectionsObject = parser.parse(iniString);
+        const parsedSectionsObject = parser.parse(iniString, options?.keepEmpty);
         return this.fromJson(parsedSectionsObject);
     }
     public fromJson(sectionsObject: Record<string, any>): this {

@@ -3,7 +3,7 @@ export class IniParser {
     private readonly lineRegex = /^\s*\[([^\]]+)\]\s*$|^\s*([^;=#][^=]*?)\s*(?:=\s*(.*)?)?\s*$/;
     private readonly commentRegex = /^\s*[;#]/;
     private readonly arrayKeyRegex = /^(.*)\[\]$/;
-    public parse(iniString: string): Record<string, IniSection> {
+    public parse(iniString: string, keepEmpty = false): Record<string, IniSection> {
         const sections: Record<string, IniSection> = {};
         let currentSectionName: string = "__ROOT__";
         sections[currentSectionName] = new IniSection(currentSectionName);
@@ -30,11 +30,11 @@ export class IniParser {
                 else if (match[2] !== undefined) {
                     // Retail INIClass::LoadFile (asm:521640-521704) skips a line with no `=` or with
                     // nothing left after it, so the key stays absent or keeps its earlier value.
-                    if (!(match[3] ?? "").replace(/[;#].*$/, "").trim()) {
+                    if (!keepEmpty && !(match[3] ?? "").replace(/[;#].*$/, "").trim()) {
                         continue;
                     }
                     let key = this.stripQuotesAndComments(match[2]);
-                    let value = this.stripQuotesAndComments(match[3]);
+                    let value = this.stripQuotesAndComments(match[3] ?? "");
                     const arrayKeyMatch = key.match(this.arrayKeyRegex);
                     if (arrayKeyMatch) {
                         key = arrayKeyMatch[1];

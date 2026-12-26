@@ -7,7 +7,7 @@ import { DEFAULT_STUN_URLS, parseIceServers } from '@/network/lan/IceServersConf
 // Task kflow/tasks/ACTIVE/ice-servers-config (queue item 8.3a).
 
 function webRtcSection(body: string) {
-    return new IniFile(`[WebRTC]\n${body}\n`).getSection('WebRTC');
+    return new IniFile().fromString(`[WebRTC]\n${body}\n`, { keepEmpty: true }).getSection('WebRTC');
 }
 
 describe('ICE servers from config', () => {
@@ -68,14 +68,14 @@ describe('ICE servers from config', () => {
     test('AC-6: Config.load exposes the parsed servers; a fresh Config holds the default', () => {
         expect(new Config().iceServers).toEqual([{ urls: [...DEFAULT_STUN_URLS] }]);
         const config = new Config();
-        config.load(new IniFile('[General]\nviewport.width=1024\nviewport.height=768\n[WebRTC]\nstunUrls=stun:x.example:1\n'));
+        config.load(new IniFile().fromString('[General]\nviewport.width=1024\nviewport.height=768\n[WebRTC]\nstunUrls=stun:x.example:1\n', { keepEmpty: true }));
         expect(config.iceServers).toEqual([{ urls: ['stun:x.example:1'] }]);
     });
 
     test('AC-7: the shipped public/config.ini yields Google STUN and no TURN', async () => {
         const ini = await Bun.file(new URL('../../../public/config.ini', import.meta.url)).text();
         const config = new Config();
-        config.load(new IniFile(ini));
+        config.load(new IniFile().fromString(ini, { keepEmpty: true }));
         expect(config.iceServers).toEqual([{ urls: ['stun:stun.l.google.com:19302'] }]);
     });
 });
