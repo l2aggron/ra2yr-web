@@ -66,7 +66,6 @@ interface MapTag {
  * A map tag at run time, as retail TagClass (constructor asm:1278531-1278545; SPEC-TRIG-91..93).
  */
 interface TagInstance {
-    executing?: boolean;
     tag: MapTag;
     /**
      * The trigger chain in raise order (retail Tag+0x28, link Trigger+0x28). The constructor inserts
@@ -111,6 +110,9 @@ export class TriggerManager {
     private conditionFactory: TriggerConditionFactory;
     private executorFactory: TriggerExecutorFactory;
     private pendingGameEvents: any[];
+    // Immutable paths let each queued event retain the busy tags of its send, including
+    // ancestors of a deferred raise. MapTag identity distinguishes copies made for teams.
+    private executingTags: readonly MapTag[] = [];
     // MapFile and trigger conditions use numeric slots. Script lines pass decimal strings.
     private globalVariables: Map<number, Variable>;
     private localVariables: Map<number, Variable>;
@@ -259,7 +261,13 @@ export class TriggerManager {
             localSize: zoneView.localSize,
         };
         this.buildTags(context, cellHolders);
-        this.disposables.add(context.events.subscribe(event => this.pendingGameEvents.push(event)));
+        this.disposables.add(context.events.subscribe(event => {
+            // Keep the type at the top level for pendingFields. The path belongs to the
+            // snapshot, but does not contribute to the world hash (SPEC-TRIG-13).
+            this.pendingGameEvents.push(this.executingTags.length
+                ? { type: event.type, event, executingTags: this.executingTags }
+                : event);
+        }));
     }
     /**
      * One TagInstance per map tag, in `[Tags]` order, the logic list (SPEC-TRIG-91..93), the map list and the zone cell
@@ -542,7 +550,8 @@ export class TriggerManager {
      */
     update(context: GameContext): void {
         const events: any[] = [];
-        for (const event of this.pendingGameEvents.splice(0)) {
+        for (const pending of this.pendingGameEvents.splice(0)) {
+            const event = pending.executingTags ? pending.event : pending;
             if (event.type === TAG_CHANGE) {
                 this.changeHolder(event);
                 continue;
@@ -553,44 +562,12 @@ export class TriggerManager {
                 continue;
             }
             events.push(event);
-            if (event.type === EventType.EnterTile) {
-                // With no line flag and no zone tag on the map, only a tag of the cell or of the object can be raised.
-                if (this.lineFlags.size === 0 && !this.hasZoneTags && !this.holderTag.has(event.target) && !this.holderTag.has(event.source)) {
-                    continue;
-                }
-                for (const raise of cellRaises(event, this.cellView)) {
-                    this.raiseEvent(raise.tag, raise.kind, [event], context, raise.object as MapObject, raise.cell as TagHolder | undefined);
-                }
-                continue;
-            }
-            const bridge = destroyedBridgeSpec(event);
-            if (bridge !== undefined) {
-                // ceiling: retail raises the strip inside the damage call of the piece (0x57C2B0 and its kin, c:316340);
-                // the port raises it here, at the piece's destroy event, in the order of the tick's events.
-                for (const raise of bridgeRaises(bridge, this.cellView)) {
-                    this.raiseEvent(raise.tag, raise.kind, [event], context);
-                }
-                continue;
-            }
-            // Only an event whose target or source holds a tag can make an object raise; the rest are not classified.
-            if (this.holderTag.has(event.target) || this.holderTag.has(event.source)) {
-                for (const raise of objectRaises(event, context.rules.audioVisual.conditionRed)) {
-                    const tag = this.holderTag.get(raise.holder as MapObject);
-                    if (tag !== undefined) {
-                        this.raiseEvent(tag, raise.kind, [event], context, raise.object as MapObject);
-                    }
-                }
-            }
-            // NotifyUnderAttack 0x4F93E0 (c:210963-210968): forward, no object, no cell, no game event. A building
-            // need not hold a tag for its house's list to be raised.
-            if (this.houseTags.size === 0) {
-                continue;
-            }
-            const underAttack = this.houseTags.get(underAttackHouse(event) as Player);
-            if (underAttack !== undefined) {
-                for (let k = 0; k < underAttack.length; k++) {
-                    this.raiseEvent(underAttack[k], TriggerEventType.AttackedByAny, [], context);
-                }
+            const previous = this.executingTags;
+            if (pending.executingTags) this.executingTags = pending.executingTags;
+            try {
+                this.raiseGameEvent(event, context);
+            } finally {
+                this.executingTags = previous;
             }
         }
         if (context.isCampaign && context.localPlayer && this.hasDiscoveryEvent) {
@@ -623,6 +600,47 @@ export class TriggerManager {
         }, (tag, kind) => this.raiseEvent(tag, kind, events, context));
         context.countdownTimer.stopIfExpired();
         this.variableChanged = false;
+    }
+    private raiseGameEvent(event: any, context: GameContext): void {
+        if (event.type === EventType.EnterTile) {
+            // With no line flag and no zone tag on the map, only a tag of the cell or of the object can be raised.
+            if (this.lineFlags.size === 0 && !this.hasZoneTags && !this.holderTag.has(event.target) && !this.holderTag.has(event.source)) {
+                return;
+            }
+            for (const raise of cellRaises(event, this.cellView)) {
+                this.raiseEvent(raise.tag, raise.kind, [event], context, raise.object as MapObject, raise.cell as TagHolder | undefined);
+            }
+            return;
+        }
+        const bridge = destroyedBridgeSpec(event);
+        if (bridge !== undefined) {
+            // ceiling: retail raises the strip inside the damage call of the piece (0x57C2B0 and its kin, c:316340);
+            // the port raises it here, at the piece's destroy event, in the order of the tick's events.
+            for (const raise of bridgeRaises(bridge, this.cellView)) {
+                this.raiseEvent(raise.tag, raise.kind, [event], context);
+            }
+            return;
+        }
+        // Only an event whose target or source holds a tag can make an object raise; the rest are not classified.
+        if (this.holderTag.has(event.target) || this.holderTag.has(event.source)) {
+            for (const raise of objectRaises(event, context.rules.audioVisual.conditionRed)) {
+                const tag = this.holderTag.get(raise.holder as MapObject);
+                if (tag !== undefined) {
+                    this.raiseEvent(tag, raise.kind, [event], context, raise.object as MapObject);
+                }
+            }
+        }
+        // NotifyUnderAttack 0x4F93E0 (c:210963-210968): forward, no object, no cell, no game event. A building
+        // need not hold a tag for its house's list to be raised.
+        if (this.houseTags.size === 0) {
+            return;
+        }
+        const underAttack = this.houseTags.get(underAttackHouse(event) as Player);
+        if (underAttack !== undefined) {
+            for (let k = 0; k < underAttack.length; k++) {
+                this.raiseEvent(underAttack[k], TriggerEventType.AttackedByAny, [], context);
+            }
+        }
     }
     // ceiling: polling can lag a tick and misses a reveal that ends within the tick.
     // A MapShroud reveal hook and the callers of 0x6F4A40 would also allow re-arming.
@@ -767,7 +785,7 @@ export class TriggerManager {
      * hands them the holders of the tag at the fire. Upgrade path: hand each executor the raise object and cell.
      */
     private raiseEvent(tag: TagInstance, kind: number, events: any[], context: GameContext, object?: MapObject, cell?: TagHolder): boolean {
-        if (tag.executing) return false;
+        if (this.executingTags.includes(tag.tag)) return false;
         let fired = false;
         let destroyTag = false;
         let detach = false;
@@ -781,11 +799,13 @@ export class TriggerManager {
                 continue;
             }
             const semiPersistent = persistence === TagRepeatType.OnceAll;
-            tag.executing = true;
+            // RaiseEvent alone sets the busy byte +0x35 (c:614538). A forced trigger (0x7265C0) leaves it clear.
+            const previous = this.executingTags;
+            this.executingTags = [...previous, tag.tag];
             try {
                 this.executeActions(instance, [...tag.attached], context);
             } finally {
-                tag.executing = false;
+                this.executingTags = previous;
             }
             fired = true;
             if (persistence !== TagRepeatType.Repeat) {

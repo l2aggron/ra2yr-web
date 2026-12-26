@@ -16,6 +16,8 @@ import { EnterObjectEvent } from '@/game/event/EnterObjectEvent';
 import { CratePickupEvent } from '@/game/event/CratePickupEvent';
 import { ZoneType } from '@/game/gameobject/unit/ZoneType';
 import { EventType } from '@/game/event/EventType';
+import { GameObject } from '@/game/gameobject/GameObject';
+import { ChangeHouseExecutor } from '@/game/trigger/executor/ChangeHouseExecutor';
 import { events, fireTicks, harness, houseOwningBuilding0, tag, trigger, type Harness } from './triggerHarness';
 
 let warn: ReturnType<typeof spyOn>;
@@ -86,6 +88,76 @@ function watched(objects: any[]): { h: Harness; seen: Array<[string, number, any
     const h = harness([trigger({ id: 'W', events: events([E.NoEvent, 0]), repeat: TagRepeatType.Repeat })], { objects, players: [houseA, houseB] });
     return { h, seen: spyRaises(h) };
 }
+
+describe('mission-hangs ownership raises', () => {
+    test('AC-2 action 14 cannot raise its persistent tag again', () => {
+        const obj = Object.assign(Object.create(GameObject.prototype), techno('NANRCT', 'A-tag'), { isSpawned: true });
+        const a = trigger({ id: 'A', events: events([29, 0]), repeat: TagRepeatType.Repeat, actionType: 14 });
+        a.actions[0].params = [0, 1];
+        const h = harness([a], { objects: [obj], players: [houseA, houseB] });
+        h.manager.executorFactory.create = (action: any) => new ChangeHouseExecutor(action, a);
+        let changes = 0;
+        h.context.changeObjectOwner = (target: any, owner: any) => {
+            changes++;
+            const old = target.owner;
+            target.owner = owner;
+            h.emit(new ObjectOwnerChangeEvent(target, old));
+        };
+        h.emit(new ObjectOwnerChangeEvent(obj, houseB));
+        h.step();
+        expect(changes).toBe(1);
+        h.step();
+        expect(changes).toBe(1);
+    });
+
+    for (const nested of ['force', 'raise', 'deferred']) {
+        // A forced trigger does not set the busy byte of its tag (0x7265C0), so its own change raises it once more.
+        test(`AC-2 nested ${nested} keeps the raising tags busy`, () => {
+            const [a, b] = ['A', 'B'].map(id => techno(id, id + '-tag'));
+            const h = harness(['A', 'B'].map(id => trigger({ id, events: events([29, 0]), repeat: TagRepeatType.Repeat })), { objects: [a, b] });
+            const calls: string[] = [];
+            const change = (obj: any) => h.emit(new ObjectOwnerChangeEvent(obj, houseB));
+            h.manager.executorFactory.create = (_: any, t: any) => ({ execute() {
+                calls.push(t.id);
+                if (t.id === 'B') {
+                    change(a);
+                    change(b);
+                } else if (nested === 'force') h.manager.forceTrigger('B', h.context);
+                else if (nested === 'raise') h.manager.raiseEvent(tagOf(h, 'B-tag'), 29, [], h.context);
+                else change(b);
+            } });
+            change(a);
+            h.runTo(4);
+            expect(calls).toEqual(nested === 'force' ? ['A', 'B', 'B'] : ['A', 'B']);
+        });
+    }
+
+    test('AC-3 another tag and AC-4 an external change each receive 48 and 29', () => {
+        const a = techno('a', 'A-tag'), b = techno('b', 'B-tag');
+        const h = harness([trigger({ id: 'A', events: events([29, 0]), repeat: TagRepeatType.Repeat }),
+            trigger({ id: 'B', events: events([0, 0]), repeat: TagRepeatType.Repeat })], { objects: [a, b] });
+        const walk = spyOn(h.manager, 'walk');
+        const kinds = (id: string) => walk.mock.calls.filter(args => args[0] === h.instance(id)).map(args => args[1]);
+        h.manager.executorFactory.create = () => ({ execute() { h.emit(new ObjectOwnerChangeEvent(b, houseA)); } });
+        h.emit(new ObjectOwnerChangeEvent(a, houseA));
+        h.step();
+        expect(kinds('A')).toEqual([48, 29]);
+        h.step();
+        expect(kinds('B')).toEqual([48, 29]);
+    });
+
+    test('AC-2 the sender path does not change the world hash', () => {
+        function pendingHash(nested: boolean) {
+            const obj = techno('a', 'A-tag');
+            const h = harness([trigger({ id: 'A', events: events([29, 0]), repeat: TagRepeatType.Repeat })], { objects: [obj] });
+            const send = () => h.emit(new ObjectOwnerChangeEvent(obj, houseA));
+            if (nested) h.manager.executingTags = [tagOf(h, 'A-tag').tag];
+            send();
+            return h.manager.getHash();
+        }
+        expect(pendingHash(true)).toBe(pendingHash(false));
+    });
+});
 
 describe('AC-1..AC-6 the damage raises of ReceiveDamage (c:418891-419024)', () => {
     test('1.4b-2b-1 AC-1 a hit from 60 to 40 of 100 with an attacker raises 39 then 42', () => {

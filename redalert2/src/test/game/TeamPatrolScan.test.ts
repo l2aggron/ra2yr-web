@@ -174,6 +174,21 @@ test('1.6d-4 AC-10 GuardRange is a radius: a corner of the last ring is out, hei
     air.position.worldPosition.y += 1000;
     expect(flyer.pick()).toBe(air.id);
 });
+test('mission-hangs AC-1 DEST scans nine rings with 155mm and ASWLauncher', () => {
+    const { pick, rules, leader, weapon, game } = patrol();
+    rules.guardRange = 0;
+    weapon.range = 8;
+    leader.secondaryWeapon = { ...weapon, range: Infinity };
+    let last = 0;
+    game.map.tileOccupation.getGroundObjectsOnTile = tile => {
+        last = Math.max(last, Math.abs(tile.rx - 10), Math.abs(tile.ry - 10));
+        if (last > 8) throw new Error('DEST scanned a tenth ring');
+        return [];
+    };
+    pick();
+    expect(last).toBe(8);
+});
+
 test('1.6d-4 AC-11 longest weapon plus air bonus plus one, check actual reach', () => {
     const { target, pick, rules, leader, weapon, game } = patrol();
     Object.assign(rules, { guardRange: 0, airRangeBonus: 2 });

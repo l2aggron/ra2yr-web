@@ -185,7 +185,9 @@ export function evaluateCandidate(leader: TeamMember, candidate: any, flags: num
 function rangeThreat(leader: TeamMember, game: TeamGame, flags: number, start: TeamTile,
     onlyHouseEnemy: boolean): TeamMember | undefined {
     const guard = leader.rules.guardRange ?? 0;
-    const longest = Math.max((leader.primaryWeapon as any).range, (leader.secondaryWeapon as any)?.range ?? 0);
+    // WeaponRules maps Range=-2 to Infinity. The signed maximum at c:629779-629799 uses -512 leptons.
+    const cells = (range: number) => range === Infinity ? -2 : range;
+    const longest = Math.max(cells((leader.primaryWeapon as any).range), cells((leader.secondaryWeapon as any)?.range ?? 0));
     // ceiling: stock patrol leaders use the two ordinary weapon slots.
     // Add the special weapon selectors of c:629770-629791 with those leaders.
     const n = guard ? Math.trunc(guard) : Math.trunc(longest) + Math.trunc(leader.rules.airRangeBonus ?? 0) + 1;
