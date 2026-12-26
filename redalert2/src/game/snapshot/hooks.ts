@@ -102,6 +102,8 @@ export function omit(owner: any, key: string, keep?: Set<string>) {
 export function afterRestore(value: any, getKey: Function, art: any) {
     if (value instanceof DeployerTrait) {
         const unit = (value as any).gameObject;
+        // A disposed unit drops its back pointer, and a late reference can still hold its traits.
+        if (!unit) return;
         unit.art.deployingAnim = resolveDeployingAnimArt(unit.rules.deployingAnim, art);
     }
     if (value instanceof Traits) (value as any).traitsByTypeCache = new Map();

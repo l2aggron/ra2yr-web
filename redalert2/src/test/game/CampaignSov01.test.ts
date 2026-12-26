@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test';
 import { EventType } from '@/game/event/EventType';
 import { createCampaignGameOpts } from '@/game/gameopts/CampaignGameOpts';
 import { createHeadlessGame, loadHeadlessEngine, loadMapFile, locateGameRes } from '@/test/support/headlessGame';
+import { compress, decompress, encode, restore } from '@/game/snapshot';
 
 const res = locateGameRes();
 const DEFENCE_TAG = '0B75455C';
@@ -71,4 +72,23 @@ test.skipIf(!res.dir)('campaign AC-19, map parts AC-14 AC-15 AC-23: SOV01 runs t
     expect(first.part3).toBeGreaterThan(0.9);
     for (const name of ['NACNST', 'NAHAND', 'NAWEAP', 'NAREFN', 'NAYARD', 'NAPOWR', 'NALASR']) expect(first.base).toContain(name);
     expect(await play()).toEqual(first);
+}, 300_000);
+
+test.skipIf(!res.dir)('SPEC-SNAP: a save in the second and the third part of SOV01 runs on alike', async () => {
+    const mapFile: any = loadMapFile(await loadHeadlessEngine(res.dir!), 'sov01umd.map');
+    const make = async () => { const g: any = await createHeadlessGame({ mapFile, gameOpts: createCampaignGameOpts('sov01umd.map', 6), gameId: 'sov01', timestamp: 1_765_670_400_000, localPlayerName: mapFile.basic.player }); g.start(); return g; };
+    const a = await make(); const run = (g: any, n: number) => { for (let i = 0; i < n; i++) g.update(); };
+    const enable = (name: string) => a.triggers.setTriggerEnabled([...a.triggers.triggerInstances].find(([, i]: any) => i.trigger.name === name)![0], true);
+    run(a, 1500); enable('SP3.2_Audio_EnoughPower');
+    for (const [label, n] of [['part2', 600], ['part3', 2500]] as const) {
+        if (label === 'part3') { run(a, 900); enable('SP4.2_Audio_Time Ready'); }
+        run(a, label === 'part3' ? 700 : n);
+        const b = await make(); restore(b, await decompress(await compress(encode(a))));
+        expect(b.map.mapBounds.getRawLocalSize()).toEqual(a.map.mapBounds.getRawLocalSize());
+        for (let i = 0; i < 400; i++) {
+            a.update();
+            b.update();
+            if (a.getHash() !== b.getHash()) throw new Error(`${label}: the loaded game diverges after ${i} ticks`);
+        }
+    }
 }, 300_000);
