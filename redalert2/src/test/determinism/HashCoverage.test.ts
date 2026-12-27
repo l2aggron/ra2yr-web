@@ -1447,7 +1447,6 @@ const TABLE_REST: TraitCase[] = [
             deployFireState: 1,
             deployFireDelay: 15,
             fireUpDelay: 2,
-            deployFireCount: 1,
             deployWeapon: makeWeapon(),
         }),
         fields: [
@@ -1464,7 +1463,6 @@ const TABLE_REST: TraitCase[] = [
             { field: 'deployFireState', stateKey: 'deployFireState', mutate: (t) => bump(t, 'deployFireState') },
             { field: 'deployFireDelay', stateKey: 'deployFireDelay', mutate: (t) => bump(t, 'deployFireDelay') },
             { field: 'fireUpDelay', stateKey: 'fireUpDelay', mutate: (t) => bump(t, 'fireUpDelay') },
-            { field: 'deployFireCount', stateKey: 'deployFireCount', mutate: (t) => bump(t, 'deployFireCount') },
             { field: 'deployWeapon name', stateKey: 'deployWeapon', mutate: (t) => (t.deployWeapon.rules = { ...t.deployWeapon.rules, name: 'HashTestGunStage2' }) },
             { field: 'deployWeapon (absent)', stateKey: 'deployWeapon', mutate: (t) => (t.deployWeapon = undefined) },
         ],

@@ -5,6 +5,7 @@ import { UnitDeployUndeployEvent } from "@/game/event/UnitDeployUndeployEvent";
 import { getDeployTransitionTicks, DeployAnimArt } from "@/game/art/animDuration";
 import { fnv32a, pushHashString } from "@/util/math";
 import { SequenceType } from "@/game/art/SequenceType";
+import { Mission } from '@/game/type/Mission';
 enum DeployFireState {
     None = 0,
     PreparingToFire = 1,
@@ -34,6 +35,7 @@ interface GameObject {
         undeployDelay?: number;
         isSimpleDeployer?: boolean;
         deployToLand?: boolean;
+        immuneToRadiation?: boolean;
         deployedCrushable?: boolean;
     };
 }
@@ -55,14 +57,12 @@ interface GameContext {
         };
     };
     mapRadiationTrait: {
-        getRadSiteLevel(tile: any): number;
+        getRadSiteLevel(tile: any): number | undefined;
     };
     rules: {
-        radiation: {
-            radDurationMultiple: number;
-            radLevelDelay: number;
-        };
+        missionControl(mission: Mission): { rate: number };
     };
+    generateRandomInt(min: number, max: number): number;
     createTarget(bridge: any, tile: any): any;
     events: {
         dispatch(event: any): void;
@@ -85,7 +85,6 @@ export class DeployerTrait implements NotifyTick {
     private deployFireDelay: number = 0;
     private deployFireState: DeployFireState = DeployFireState.None;
     private fireUpDelay: number = 0;
-    private deployFireCount: number = 0;
     private deployWeapon?: Weapon;
     private undeployDelay?: number;
     // The deploy runs inside UnitOrderTrait's tick, before this trait's tick in
@@ -172,19 +171,19 @@ export class DeployerTrait implements NotifyTick {
             if (deployed) {
                 this.deployFireState = DeployFireState.PreparingToFire;
                 const deployWeapon = gameObject.armedTrait?.getDeployFireWeapon();
-                this.deployWeapon = deployWeapon?.rules.areaFire ? deployWeapon : undefined;
-                const otherWeapon = deployWeapon === gameObject.primaryWeapon
-                    ? gameObject.secondaryWeapon
-                    : gameObject.primaryWeapon;
-                this.deployFireDelay = 15 + (otherWeapon?.getCooldownTicks() ?? 0);
-                this.deployFireCount = 0;
+                this.deployWeapon = gameObject.isInfantry() && deployWeapon?.rules.areaFire ? deployWeapon : undefined;
+                // The order tick consumes the first decrement. A delay of N
+                // leaves the first check for T+N (Mission_Unload 0x51F6E0).
+                this.deployFireDelay = this.deployWeapon && gameObject.rules.immuneToRadiation
+                    ? (gameObject.art.sequences?.get(SequenceType.Deploy)?.frameCount ?? 0) + 1
+                    : 0;
                 // Retail reads UndeployDelay as `> -1` (asm:1357263-1357271); the
                 // timer is infantry only (UnitClass reads it too, no stock vehicle sets it).
                 this.undeployDelay = this.hasUndeployDelay() ? gameObject.rules.undeployDelay : undefined;
                 this.undeployDelayArmed = this.undeployDelay !== undefined;
             }
             else {
-                if (this.deployFireState === DeployFireState.FiringUp) {
+                if (this.deployFireState === DeployFireState.FiringUp || this.deployFireState === DeployFireState.Firing) {
                     gameObject.isFiring = false;
                 }
                 this.deployFireState = DeployFireState.None;
@@ -207,10 +206,11 @@ export class DeployerTrait implements NotifyTick {
         if (!this.hasUndeployDelay()) {
             return true;
         }
+        return !this.deployed && !this.isReloading();
+    }
+    private isReloading(): boolean {
         const { primaryWeapon, secondaryWeapon } = this.gameObject;
-        return !this.deployed &&
-            !(primaryWeapon && primaryWeapon.getCooldownTicks() > 0) &&
-            !(secondaryWeapon && secondaryWeapon.getCooldownTicks() > 0);
+        return (primaryWeapon?.getCooldownTicks() ?? 0) > 0 || (secondaryWeapon?.getCooldownTicks() ?? 0) > 0;
     }
     toggleDeployed(): void {
         if (!this.canToggle()) {
@@ -286,63 +286,58 @@ export class DeployerTrait implements NotifyTick {
                 return;
             }
         }
-        if (this.deployWeapon && this.deployFireState !== DeployFireState.None) {
+        if (this.deployFireDelay > 0) {
+            this.deployFireDelay--;
+            return;
+        }
+        const weapon = this.deployWeapon;
+        if (this.deployFireState === DeployFireState.Firing) {
+            gameObject.isFiring = false;
+            this.deployFireState = weapon ? DeployFireState.PreparingToFire : DeployFireState.None;
+        }
+        if (!weapon) return;
+        if (gameObject.rules.immuneToRadiation) {
+            // Guard 0x521320 fires on the check itself, then plays DeployedFire.
+            const level = context.mapRadiationTrait.getRadSiteLevel(gameObject.tile);
+            if (gameObject.ammo === 0 || this.isReloading() ||
+                (level !== undefined && level >= Math.trunc((weapon.rules.radLevel ?? 0) / 3))) {
+                const interval = Math.trunc(context.rules.missionControl(Mission.Guard).rate * 900)
+                    + context.generateRandomInt(10, 20);
+                // This tick already ran the countdown above.
+                this.deployFireDelay = interval - 1;
+                return;
+            }
+        }
+        else {
+            if (gameObject.ammo === 0 || this.isReloading()) return;
             if (this.deployFireState === DeployFireState.PreparingToFire) {
-                if (this.deployFireDelay > 0) {
-                    this.deployFireDelay--;
-                    return;
-                }
-                if (gameObject.ammo === 0) {
-                    return;
-                }
-                if (this.computeDeployFireCooldown(this.deployWeapon, context) > 0) {
-                    return;
-                }
-                this.fireUpDelay = Math.max(1, gameObject.art.fireUp);
+                this.fireUpDelay = gameObject.art.fireUp;
                 this.deployFireState = DeployFireState.FiringUp;
-            }
-            if (this.deployFireState === DeployFireState.FiringUp) {
                 gameObject.isFiring = true;
-                if (this.fireUpDelay > 0) {
-                    this.fireUpDelay--;
-                    return;
-                }
+            }
+            if (this.fireUpDelay > 0) {
+                this.fireUpDelay--;
+                return;
+            }
+            gameObject.isFiring = false;
+        }
+        weapon.fire(createOwnTileTarget(gameObject, context), context);
+        const otherWeapon = weapon === gameObject.primaryWeapon ? gameObject.secondaryWeapon : gameObject.primaryWeapon;
+        otherWeapon?.resetCooldown();
+        this.deployFireState = DeployFireState.PreparingToFire;
+        if (weapon.rules.fireOnce) {
+            this.deployFireState = DeployFireState.None;
+            this.deployWeapon = undefined;
+        }
+        if (gameObject.rules.immuneToRadiation) {
+            const frames = gameObject.art.sequences?.get(SequenceType.DeployedFire)?.frameCount ?? 0;
+            if (frames > 0) {
+                // The shot tick shows the first frame.
+                this.deployFireDelay = frames - 1;
                 this.deployFireState = DeployFireState.Firing;
-            }
-            if (this.deployFireState === DeployFireState.Firing) {
-                gameObject.isFiring = false;
-                this.deployWeapon.fire(createOwnTileTarget(gameObject, context), context);
-                this.deployFireCount++;
-                const otherWeapon = this.deployWeapon === gameObject.primaryWeapon
-                    ? gameObject.secondaryWeapon
-                    : gameObject.primaryWeapon;
-                otherWeapon?.resetCooldown();
-                if (this.deployWeapon.rules.fireOnce) {
-                    this.deployFireState = DeployFireState.None;
-                    this.deployWeapon = undefined;
-                }
-                else {
-                    this.deployFireState = DeployFireState.PreparingToFire;
-                }
+                gameObject.isFiring = true;
             }
         }
-    }
-    private computeDeployFireCooldown(weapon: Weapon, context: GameContext): number {
-        if (weapon.rules.radLevel && weapon.rules.areaFire) {
-            const tile = this.gameObject.tile;
-            const radLevel = context.mapRadiationTrait.getRadSiteLevel(tile);
-            if (!radLevel) {
-                return 0;
-            }
-            const radiation = context.rules.radiation;
-            let cooldown = Math.max(0, radLevel * radiation.radDurationMultiple - radiation.radLevelDelay);
-            if (this.deployFireCount === 1) {
-                const radDuration = radiation.radDurationMultiple * weapon.rules.radLevel!;
-                cooldown = Math.max(0, cooldown - Math.floor(0.25 * radDuration));
-            }
-            return cooldown;
-        }
-        return weapon.getCooldownTicks();
     }
     /**
      * SPEC-NET-HASHCOV-6, in debugGetState key order. The deploy-fire weapon goes in as its
@@ -367,7 +362,6 @@ export class DeployerTrait implements NotifyTick {
             this.deployFireState,
             this.deployFireDelay,
             this.fireUpDelay,
-            this.deployFireCount,
         ];
         pushHashString(out, this.deployWeapon?.name);
         return fnv32a(out);
@@ -386,7 +380,6 @@ export class DeployerTrait implements NotifyTick {
         deployFireState: number;
         deployFireDelay: number;
         fireUpDelay: number;
-        deployFireCount: number;
         deployWeapon: string | null;
     } {
         return {
@@ -403,7 +396,6 @@ export class DeployerTrait implements NotifyTick {
             deployFireState: this.deployFireState,
             deployFireDelay: this.deployFireDelay,
             fireUpDelay: this.fireUpDelay,
-            deployFireCount: this.deployFireCount,
             deployWeapon: this.deployWeapon?.name ?? null,
         };
     }
