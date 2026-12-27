@@ -85,6 +85,17 @@ export async function run({ page, expect, config, log }) {
                 'AC-3/4/7 every frame shows one body in the unit palette and its shadow through ' + (reverse ? 'undeploy' : 'deploy'), result);
             if (!reverse) expect(result.first.direction === 270,
                 'SPEC-DEP-12 the chopper lands facing east, the side the animation is drawn from', result.first.direction);
+            const drawn = await page.evaluate(() => {
+                const v = window.__ra2debug.renderableManager.getRenderableByGameObject(window.__e2eCast.chopper);
+                const visible = new Set();
+                v.get3DObject().traverseVisible(o => visible.add(o));
+                const voxel = name => v.voxels.get(name) ?? v.voxels.get(name.toUpperCase().replace('.VXL', '.vxl'));
+                const names = ['schp.vxl', 'schptur.vxl', 'schd.vxl', 'schdtur.vxl'];
+                return names.filter(name => voxel(name)
+                    && v.vxlBuilders.some(b => b.vxlFile === voxel(name) && visible.has(b.object)));
+            });
+            expect(drawn.join() === (reverse ? 'schp.vxl,schptur.vxl' : 'schd.vxl,schdtur.vxl'),
+                `yr-simple-deployer-retail AC-20 the ${reverse ? 'folded' : 'deployed'} hull and turret come from ${reverse ? 'SCHP' : 'SCHD'}`, drawn);
             // The first sample can come a few ticks after the start, the last one after the end.
             expect(Math.abs(result.ticks - (reverse ? 81 : 90)) <= 8,
                 `SPEC-DEP-3 the transition runs for ${reverse ? 81 : 90} ticks`, result.ticks);
