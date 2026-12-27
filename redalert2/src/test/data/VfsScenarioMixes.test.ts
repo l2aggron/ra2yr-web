@@ -32,6 +32,18 @@ async function mountedArchives(entries: string[], engineType: EngineType): Promi
     return mounted;
 }
 
+// yr-occupy-pips AC-11: both archives hold pips.shp, and only the YR sheet has the
+// purple man at frame 12. Retail mounts CONQMD.MIX first (gamemd.exe.c:255287, then
+// CONQUER.MIX at c:255332), and the first archive that holds a file wins.
+test('an md archive mounts before the Red Alert 2 archive it extends', async () => {
+    const mounted = await mountedArchives([], EngineType.YurisRevenge);
+    for (const [md, base] of [['conqmd', 'conquer'], ['genermd', 'generic'], ['isogenmd', 'isogen'], ['cameomd', 'cameo'],
+        ['ra2md', 'ra2'], ['cachemd', 'cache'], ['localmd', 'local'], ['ntrlmd', 'neutral'], ['multimd', 'multi']]) {
+        expect(mounted).toContain(`${md}.mix`);
+        expect(mounted.indexOf(`${md}.mix`), md).toBeLessThan(mounted.indexOf(`${base}.mix`));
+    }
+});
+
 const scenarioArchives = (mounted: string[]) => mounted.filter((name) => /^maps(md)?\d\d\.mix$/.test(name));
 
 describe('scenario archives (AC-10)', () => {

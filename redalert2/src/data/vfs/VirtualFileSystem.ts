@@ -184,11 +184,11 @@ export class VirtualFileSystem {
         await this.addMixFile("audio.mix");
         if (options.audioBag ?? true)
             await this.addBagFile("audio.bag");
-        await this.addMixFile("conquer.mix");
-        if (YR) {
+        if (YR)
             await this.addMixFile("conqmd.mix");
+        await this.addMixFile("conquer.mix");
+        if (YR)
             await this.addMixFile("genermd.mix");
-        }
         await this.addMixFile("generic.mix");
         if (YR)
             await this.addMixFile("isogenmd.mix");

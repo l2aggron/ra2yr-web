@@ -196,6 +196,7 @@ const cropProbe = ([key, scale]) => {
         debug.renderer.render();
     }
     let rowPixels = 0;
+    let purplePixels = 0;
     if (sprite && rowBox) {
         for (let i = 0; i < shown.length; i += 4) {
             const col = (i / 4) % box.width;
@@ -203,7 +204,11 @@ const cropProbe = ([key, scale]) => {
             const x = box.x + col;
             const y = box.y + (box.height - 1 - rowFromBottom);
             if (x < rowBox.x0 - 1 || x > rowBox.x1 + 1 || y < rowBox.y0 - 1 || y > rowBox.y1 + 1) continue;
-            if (shown[i] !== bare[i] || shown[i + 1] !== bare[i + 1] || shown[i + 2] !== bare[i + 2]) rowPixels++;
+            if (shown[i] !== bare[i] || shown[i + 1] !== bare[i + 1] || shown[i + 2] !== bare[i + 2]) {
+                rowPixels++;
+                // The body of PersonPurple is (168,0,168) in the YR sheet; the RA2 sheet has a red man there.
+                if (shown[i] > 100 && shown[i + 2] > 100 && shown[i + 1] < 60) purplePixels++;
+            }
         }
     }
     // Flip into a canvas, then upscale with no smoothing so each pip pixel stays a crisp block.
@@ -223,6 +228,8 @@ const cropProbe = ([key, scale]) => {
         png: out.toDataURL('image/png'),
         box: `${box.x},${box.y} ${box.width}x${box.height} (device px)`,
         rowPixels,
+        purplePixels,
+        sheetFrames: renderable.pipOverlay.constructor.pipsFile.numImages,
         zoom: worldScene.cameraZoom.getZoom(),
     };
 };
@@ -487,6 +494,11 @@ export async function run({ page, config, expect, table, section, log }) {
         const crop = await saveCrop('block', `garrison-pips-${k}.png`);
         expect(crop.rowPixels > 0, `yr-occupy-pips AC-10: the ${k}-man row paints pixels on screen`,
             { rowPixels: crop.rowPixels });
+        expect((crop.purplePixels > 0) === (name === 'INIT'),
+            `yr-occupy-pips AC-11: the row ${name === 'INIT' ? 'shows a purple man' : 'has no purple man yet'}`,
+            { purplePixels: crop.purplePixels });
+        if (k === 1) expect(crop.sheetFrames === 21, 'yr-occupy-pips AC-11: the pips come from the 21-frame YR sheet',
+            { sheetFrames: crop.sheetFrames });
     }
 
     const [refusedName] = GARRISON_ENTRANTS[GARRISON_ADMITTED];
