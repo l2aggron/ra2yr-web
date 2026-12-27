@@ -74,7 +74,7 @@
 //               layer's baked shadow batch darkens 0 pixels of the deck sprite.
 //   5.5ad AC-7  is the rest of this scenario (the deck still darkens under a
 //               tank on it): AC-1 and AC-4 above.
-// Four renders per caster in one `page.evaluate`, the deck sprites of the span
+// Five renders per caster in one `page.evaluate`, the deck sprites of the span
 // toggled (MeshBatchManager rebuilt, as in bridge-end-cells.mjs) and the
 // shadow source toggled:
 //     A  deck on,  source on      B  deck on,  source off
@@ -84,9 +84,11 @@
 // deck at all, i.e. the SIZE of the test -- a cell whose shadow the ravine
 // wall hides would report 0 on the deck and mean nothing by it, so the act
 // walks the deck cells nearest mid-span until the exposure clears a floor.
-// `onDeck` = mask pixels inside the outline where A differs from B at all: the
-// shadow showing through the deck. `onOutline` = the same on the outline, where
-// the multisampled deck edge mixes in what lies behind it (SPEC-SHDW-29).
+// `onDeck` = mask pixels the deck covers fully where A differs from B at all: the
+// shadow showing through the deck. `onOutline` = the same where the multisampled
+// edge of a deck piece mixes in what lies behind it (SPEC-SHDW-29): the outline,
+// and the one-pixel seam between two pieces. Render E (B without the terrain
+// surface) tells them apart: only a mixed pixel changes with the terrain.
 // Retail draws a shadow inside its caster's draw call, so the deck covers it;
 // the assertions are onDeck === 0 and onOutline under a cap.
 // RED knob: E2E_GROUND_SHADOW_SLOT_OVERRIDE=legacy restores the pre-fix
@@ -101,9 +103,6 @@ import {
 } from '../lib/game.mjs';
 import { Coords } from '../../src/game/Coords.ts';
 import { SHADOW_REACH_TILE_HEIGHTS } from '../../src/engine/renderable/ShadowCamera.ts';
-
-/** ZoneType.Ground. */
-const ZONE_GROUND = 0;
 
 export const description =
     'A tank driving across a high bridge keeps its shadow on the surface it stands on -- the deck while on the bridge, the ground while off it -- and never on the layer below';
@@ -179,10 +178,10 @@ const UNDER_RADIUS = 3.0;
  *  scaled by (tilePx / 67.1)^2 like SPEC-SHDW-23's floors. */
 const UNDER_MIN_EXPOSURE = 40;
 const UNDER_REFERENCE_TILE_PX = 67.1;
+// Stock infantry SHPs hold no shadow pixels (measured 2026-12-27: gi, cons, dog, init, seal...), so no soldier here.
 // 5.5by: sprites that draw their own baked shadow: cast key, kind, type, exposure floor.
 const BAKED_CASTERS = [
     ['underBuilding', 'building', 'NALASR', UNDER_MIN_EXPOSURE],
-    ['underSoldier', 'infantry', 'E1', 15],
 ];
 /** Outline pixels a shadow may change at UNDER_REFERENCE_TILE_PX: the cap of 5.5ae AC-8. */
 const UNDER_OUTLINE_CAP = 72;
@@ -832,7 +831,7 @@ const underCandidates = (page, tankName) => page.evaluate(([unitName, vehicleTyp
 }, [tankName, ObjectType.Vehicle]);
 
 /** Under-span act: (re)place cast member `key` -- a vehicle or a terrain object -- on `at`. */
-const placeUnder = (page, key, kind, typeName, at) => page.evaluate(([who, what, name, tile, types, groundZone]) => {
+const placeUnder = (page, key, kind, typeName, at) => page.evaluate(([who, what, name, tile, types]) => {
     const debug = window.__ra2debug;
     const game = debug.game;
     const cast = window.__e2eCast;
@@ -853,9 +852,6 @@ const placeUnder = (page, key, kind, typeName, at) => page.evaluate(([who, what,
     } catch (error) {
         return { error: `could not place ${name} at ${tile.rx},${tile.ry}: ${error}` };
     }
-    // The span crosses a river. A soldier in water swims and has no shadow frame, so he
-    // stands here as on dry ground: the draw order under test is the same.
-    if (what === 'infantry') object.zone = groundZone;
     cast[who] = object;
     return {
         rx: target.rx, ry: target.ry, z: target.z, name: object.name,
@@ -864,10 +860,10 @@ const placeUnder = (page, key, kind, typeName, at) => page.evaluate(([who, what,
     };
 }, [key, kind, typeName, at, {
     vehicle: ObjectType.Vehicle, infantry: ObjectType.Infantry, building: ObjectType.Building, terrain: ObjectType.Terrain,
-}, ZONE_GROUND]);
+}]);
 
 /**
- * Under-span act: the four renders A-D (see the head of this file) around cast
+ * Under-span act: the renders A-E (see the head of this file) around cast
  * member `who`, with `source` 'ground' (the `map_surface_shadow` receiver),
  * 'trees' (the terrain layer's `map_terrain_layer_shadow` batches) or 'baked'
  * (the subject's own visible `baked_shadow` meshes). Returns
@@ -915,7 +911,7 @@ const underReadback = (page, options) => page.evaluate(({ source, who, radiusTil
 
     // The deck SPRITES of the span: every mesh under each piece's root except
     // its own deck receiver and its baked shadow (yr-high-bridge-baked-shadow),
-    // which must keep drawing in all four renders -- hiding the baked shadow
+    // which must keep drawing in every render -- hiding the baked shadow
     // with the deck would put its ground pixels into the mask.
     const deckSprites = [];
     for (const object of window.__e2eSpan.bridges) {
@@ -968,10 +964,17 @@ const underReadback = (page, options) => page.evaluate(({ source, who, radiusTil
         gl.readPixels(rect.x + read.x0, rect.y + read.y0, read.w, read.h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
         return pixels;
     };
-    let A; let B; let C; let D;
+    // MapTileLayer.ts: the terrain surface, first in the opaque list.
+    const terrain = [];
+    scene.traverse((object) => { if (object.isMesh && object.renderOrder === -2 && object.visible) terrain.push(object); });
+    if (!terrain.length) throw new Error('underReadback: no terrain surface mesh (renderOrder -2)');
+    let A; let B; let C; let D; let E;
     try {
         A = render(true, true); B = render(true, false); C = render(false, true); D = render(false, false);
+        terrain.forEach((mesh) => { mesh.visible = false; });
+        E = render(true, false);
     } finally {
+        terrain.forEach((mesh) => { mesh.visible = true; });
         deckSprites.forEach((mesh, index) => { mesh.visible = wasDeck[index]; });
         sources.forEach((mesh, index) => { mesh.visible = wasSource[index]; });
         rebuild();
@@ -1001,11 +1004,7 @@ const underReadback = (page, options) => page.evaluate(({ source, who, radiusTil
             if (!differs(B, D, i)) continue;
             counts.mask++;
             if (shadowed) counts.exposure++;
-            // Inside = the pixel and its eight neighbours are all deck.
-            const stride = read.w * 4;
-            const outline = x === read.x0 || x === read.x0 + read.w - 1 || y === read.y0 || y === read.y0 + read.h - 1
-                || [-stride - 4, -stride, -stride + 4, -4, 4, stride - 4, stride, stride + 4].some((step) => !differs(B, D, i + step));
-            if (outline) {
+            if (differs(E, B, i)) {
                 if (differs(A, B, i)) counts.onOutline++;
                 continue;
             }
@@ -1348,7 +1347,7 @@ export async function run({ page, expect, table, section, log, sample, config })
         }
 
         // -------------------- 5.5by AC-6: sprites with a baked shadow of their own
-        section('5.5by AC-6: a soldier and a building on the ground under the span');
+        section('5.5by AC-6: a building on the ground under the span');
         const taken = [tankCell, treePick.pick?.cell];
         for (const [key, kind, typeName, minExposure] of BAKED_CASTERS) {
             await caption(page, `yr-under-bridge-baked-shadows | AC-6\n${typeName} on the ground under the high span:`
@@ -1374,7 +1373,7 @@ export async function run({ page, expect, table, section, log, sample, config })
         // moving act's ground discs.
         await page.evaluate(() => {
             const cast = window.__e2eCast;
-            for (const key of ['underTank', 'underTree', 'underSoldier', 'underBuilding']) {
+            for (const key of ['underTank', 'underTree', 'underBuilding']) {
                 const object = cast[key];
                 if (!object) continue;
                 if (object.isSpawned) cast.game.unspawnObject(object);
