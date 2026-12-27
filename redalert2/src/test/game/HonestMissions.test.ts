@@ -1,3 +1,5 @@
+import { QueueType } from '@/game/player/production/ProductionQueue';
+import { ObjectType } from '@/engine/type/ObjectType';
 import { test, expect } from 'bun:test';
 import { openMission } from '@/test/support/missionRun';
 import { ActionFactory } from '@/game/action/ActionFactory';
@@ -58,7 +60,7 @@ test('AC-1 AC-2 lock, group movement under shroud and revealed attack on local q
         getWorld: () => ({ hasObjectId: () => true }), getObjectById: () => silo };
     const queue = new ActionQueue();
     const play = honestPlayer(game, { create: () => ({}) } as any, queue,
-        { ...schedules.all03umd, rally: [120, 100], minimum: 2, departure: 0, buildings: [], vehicles: [] });
+        { ...schedules.all03umd, infantry: [], rally: [120, 100], minimum: 2, departure: 0, buildings: [], vehicles: [] });
     lock({ locked: true });
     play();
     expect(queue.dequeueAll()).toHaveLength(0);
@@ -66,18 +68,62 @@ test('AC-1 AC-2 lock, group movement under shroud and revealed attack on local q
     play();
     expect(queue.dequeueAll()).toMatchObject([{ player: localPlayer, unitIds: [1, 2] }, { player: localPlayer, orderType: OrderType.Move }]);
     hidden = false;
+    const destroyer = { ...tank, id: 7, name: 'DEST' };
+    const distant = { ...silo, name: 'YAPSYT', tile: { rx: 160, ry: 130 } };
+    const allies = { ...localPlayer, getOwnedObjects: () => [...localPlayer.getOwnedObjects(), destroyer] };
+    const front = { ...game, localPlayer: allies,
+        getPlayerByName: (n: string) => n === allies.name ? allies : { getOwnedObjects: () => [distant] } };
+    honestPlayer(front, { create: () => ({}) } as any, queue, {
+        ...schedules.all05umd, infantry: [], rally: [120, 100], minimum: 2, departure: 0, buildings: [], vehicles: [], ships: [],
+    })();
+    expect(queue.dequeueAll()).toMatchObject([{ unitIds: [7] }, { orderType: OrderType.AttackMove },
+        { unitIds: [1, 2] }, { orderType: OrderType.AttackMove }]);
     game.currentTick = 1620;
     play();
     expect(queue.dequeueAll()).toMatchObject([{ unitIds: [4] }, { orderType: OrderType.Capture },
         { superWeaponType: 2, tile: { x: 121, y: 101 } }, { unitIds: [1, 2] }, { orderType: OrderType.Attack, target: silo }]);
 });
 
+for (const available of [false, true]) {
+    test('AC-1 send a smaller force on ' + (available ? 'critical damage' : 'lost production'), () => {
+        const tile = { rx: 113, ry: 108 };
+        const tank = { name: 'MTNK', tile, id: 1, isBuilding: () => false };
+        const silo = { name: 'NAMISL', tile, id: 3, healthTrait: { health: available ? 8 : 100 } };
+        const localPlayer = { name: 'Allies', credits: 6500, getOwnedObjects: () => [tank],
+            production: { getQueue: () => ({ currentSize: available ? 1 : 0 }), isAvailableForProduction: () => available } };
+        const game = { currentTick: available ? 3000 : 12000, localPlayer, events: { subscribe() {} },
+            rules: { getObject: () => ({ cost: 700 }) },
+            getPlayerByName: (n: string) => n === localPlayer.name ? localPlayer : { getOwnedObjects: () => [silo] },
+            mapShroudTrait: { getPlayerShroud: () => ({ isShrouded: () => false }) },
+            getWorld: () => ({ hasObjectId: () => true }), getObjectById: () => silo, createTarget: (o: any) => o };
+        const queue = new ActionQueue();
+        honestPlayer(game, { create: () => ({}) } as any, queue,
+            { ...schedules.all03umd, infantry: [], waitForUnlock: false, strike: undefined, buildings: [] })();
+        expect(queue.dequeueAll()).toMatchObject([{ unitIds: [1] }, { orderType: OrderType.Attack, target: silo }]);
+    });
+}
+test('AC-1 train infantry and build ships on separate local queues', () => {
+    const localPlayer = { name: 'Allies', credits: 5000, getOwnedObjects: () => [],
+        production: { getQueue: () => ({ currentSize: 0 }), isAvailableForProduction: () => true } };
+    const game = { currentTick: 30, localPlayer, getPlayerByName: () => localPlayer, events: { subscribe() {} },
+        rules: { getObject: (name: string, type: number) => ({ name, type, cost: 500 }) },
+        mapShroudTrait: { getPlayerShroud: () => ({}) } };
+    const queue = new ActionQueue();
+    honestPlayer(game, { create: () => ({}) } as any, queue, {
+        ...schedules.all03umd, waitForUnlock: false, buildings: [], targets: [], vehicles: [],
+        infantry: ['E1'], ships: ['DEST'],
+    })();
+    expect(queue.dequeueAll()).toMatchObject([
+        { queueType: QueueType.Infantry, item: { name: 'E1', type: ObjectType.Infantry } },
+        { queueType: QueueType.Ships, item: { name: 'DEST', type: ObjectType.Vehicle } },
+    ]);
+});
 function report(game: any, schedule = schedules.all03umd) {
     const describe = (o: any) => o.name + '@' + o.tile.rx + ',' + o.tile.ry + (o.healthTrait ? '/' + Math.round(o.healthTrait.health) : '');
     const owned = (house: string) => game.getPlayerByName(house).getOwnedObjects();
     const objectives = schedule.targets.flatMap(({ house, type }) =>
         owned(house).filter((o: any) => o.name === type).map(describe));
-    const enemies = [...new Set(schedule.targets.map(t => t.house))].map(house => owned(house).map(describe).join(' '));
+    const enemies = [...new Set(schedule.targets.map(t => t.house))].map(house => ({ house, units: owned(house).map(describe).join(' ') }));
     return { tick: game.currentTick, credits: game.localPlayer.credits, army: owned(game.localPlayer.name).map(describe).join(' '),
         objectives, enemies };
 }
@@ -120,7 +166,7 @@ async function run(active: boolean, limit: number) {
 }
 
 test.skipIf(!map)('AC-3 AC-5 AC-6 honest win and idle control ' + (map ?? '(set MISSION_MAP=all03umd)'), async () => {
-    const tick = await run(true, 8500);
+    const tick = await run(true, schedules[map!].limit);
     Bun.gc(true);
     await run(false, tick);
 }, 900000);

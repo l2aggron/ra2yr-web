@@ -14,10 +14,15 @@ type Objective = { house: string; type: string };
 export interface Schedule {
     buildings: string[];
     vehicles: string[];
+    infantry?: string[];
+    ships?: string[];
+    patrol?: { types: string[]; station: Cell };
     army: string[];
     rally: Cell;
+    limit: number;
     minimum: number;
     route: Cell[];
+    attackMove?: boolean;
     targets: Objective[];
     waitForUnlock: boolean;
     departure: number;
@@ -33,11 +38,26 @@ export function honestPlayer(game: any, factory: ActionFactory, queue: ActionQue
     const shroud = game.mapShroudTrait.getPlayerShroud(player);
     let locked = plan.waitForUnlock;
     game.events.subscribe(EventType.TriggerInputLock, (e: any) => { locked = e.locked; });
-    let vehicle = 0;
+    const indices = new Map<QueueType, number>();
     let step = 0;
     const group = new Set<number>();
     let lastOrder = '';
 
+    function produce(kind: QueueType, type: ObjectType, names?: string[]) {
+        if (!names?.length) return false;
+        const line = player.production.getQueue(kind);
+        if (line.currentSize) return names.some(name => plan.army.includes(name));
+        const index = indices.get(kind) ?? 0;
+        for (let i = index; i < index + names.length; i++) {
+            const next = names[i % names.length];
+            const rules = game.rules.getObject(next, type);
+            if (player.credits < rules.cost || !player.production.isAvailableForProduction(rules)) continue;
+            actions.queueForProduction(kind, type, next, 1);
+            indices.set(kind, i + 1);
+            return plan.army.includes(next);
+        }
+        return false;
+    }
     function maintain(owned: any[]) {
         const production = player.production;
         for (const o of owned) {
@@ -65,14 +85,6 @@ export function honestPlayer(game: any, factory: ActionFactory, queue: ActionQue
                 }
             }
         }
-        if (plan.vehicles.length && !production.getQueue(QueueType.Vehicles).currentSize) {
-            const next = plan.vehicles[vehicle % plan.vehicles.length];
-            const rules = game.rules.getObject(next, ObjectType.Vehicle);
-            if (player.credits >= rules.cost && production.isAvailableForProduction(rules)) {
-                actions.queueForProduction(QueueType.Vehicles, ObjectType.Vehicle, next, 1);
-                vehicle++;
-            }
-        }
     }
 
     function visible({ house, type }: Objective) {
@@ -84,6 +96,11 @@ export function honestPlayer(game: any, factory: ActionFactory, queue: ActionQue
         if (locked || game.currentTick % 30) return;
         const owned: any[] = player.getOwnedObjects().sort((a: any, b: any) => a.id - b.id);
         maintain(owned);
+        const canGrow = [
+            produce(QueueType.Vehicles, ObjectType.Vehicle, plan.vehicles),
+            produce(QueueType.Infantry, ObjectType.Infantry, plan.infantry),
+            produce(QueueType.Ships, ObjectType.Vehicle, plan.ships),
+        ].some(Boolean);
         if (plan.capture && game.currentTick % 180 === 0) {
             const building = plan.capture.map(visible).find(Boolean);
             const engineer = owned.find(o => o.name === 'ENGINEER');
@@ -98,9 +115,19 @@ export function honestPlayer(game: any, factory: ActionFactory, queue: ActionQue
                 if (tile && !shroud.isShrouded(tile, 0)) actions.activateSuperWeapon(weapon, tile);
             }
         }
+        if (plan.patrol && (!lastOrder || game.currentTick % 300 === 0)) {
+            const { types, station } = plan.patrol;
+            const patrol = owned.filter(o => types.includes(o.name) && !near(o, station));
+            if (patrol.length) actions.orderUnits(patrol.map(o => o.id), OrderType.AttackMove, ...station);
+        }
         const army = owned.filter(o => plan.army.includes(o.name));
+
         let force = army.filter(o => group.has(o.id));
-        if (force.length < Math.ceil(plan.minimum / 3)) {
+        const regroup = force.length < Math.ceil(plan.minimum / 3);
+        if (target?.healthTrait?.health <= 10 || (regroup && !canGrow && game.currentTick >= plan.departure)) {
+            force = army;
+            for (const o of force) group.add(o.id);
+        } else if (regroup) {
             group.clear();
             step = 0;
             force = army.filter(o => near(o, plan.rally));
@@ -116,14 +143,14 @@ export function honestPlayer(game: any, factory: ActionFactory, queue: ActionQue
             return;
         }
         const ids = force.map(o => o.id);
-        if (target) {
+        if (target && (!plan.attackMove || force.some(o => near(o, [target.tile.rx, target.tile.ry])))) {
             if (lastOrder !== 'attack' + target.id || game.currentTick % 180 === 0) orderAttack(actions, ids, target.id);
             lastOrder = 'attack' + target.id;
             return;
         }
         if (step + 1 < plan.route.length && force.filter(o => near(o, plan.route[step])).length * 2 >= force.length) step++;
         if (lastOrder !== 'move' + step || game.currentTick % 300 === 0) {
-            actions.orderUnits(ids, OrderType.Move, ...plan.route[step]);
+            actions.orderUnits(ids, plan.attackMove ? OrderType.AttackMove : OrderType.Move, ...plan.route[step]);
             lastOrder = 'move' + step;
         }
     };
