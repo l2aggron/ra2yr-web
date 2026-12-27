@@ -133,6 +133,7 @@ function makeWorld(rules: any, options: WorldOptions = {}): World {
         rules: { general: { hover: rules } },
         map: {
             tiles: { getByMapCoords: tileAt },
+            isWithinBounds: () => true,
             tileOccupation: { getBridgeOnTile: () => undefined },
             terrain: { getPassableSpeed: (tile: any) => (blocked.has(`${tile.rx},${tile.ry}`) ? 0 : 1) },
         },

@@ -90,6 +90,7 @@ function makeGame() {
             }),
         },
         map: {
+            isWithinBounds: () => true,
             terrain: {
                 // The mock does not cap at 1.0, so the locomotor's own cap is visible.
                 getPassableSpeed: (tile: any) => tile.speed,

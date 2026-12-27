@@ -98,6 +98,7 @@ function scene() {
         map: {
             terrain,
             tileOccupation,
+            isWithinBounds: () => true,
             mapBounds: { isWithinBounds: () => true },
             getObjectsOnTile: (tile: any) => (occupied(tile) ? [building] : []),
             getGroundObjectsOnTile: () => [],

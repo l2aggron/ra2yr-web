@@ -93,7 +93,7 @@ function drive(rules: TechnoRules, cells: number, startOffset = 0): { steps: Ste
         currentTick: 100,
         // Flat clear land at full health: the speed target is 1 (5.3zc).
         rules: { general: {}, audioVisual: { conditionYellow: 0.5 } },
-        map: { terrain: { getPassableSpeed: () => 1 } },
+        map: { isWithinBounds: () => true, terrain: { getPassableSpeed: () => 1 } },
     };
     const position = new Vector2(CELL / 2 + startOffset, CELL / 2);
     const unit: any = {

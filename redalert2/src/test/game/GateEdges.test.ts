@@ -31,7 +31,7 @@ function scene(detour = 4) {
     const terrain = new Terrain(collection, 'temperate' as any, mapBounds, occupation as any, rules);
     const game: any = {
         rules, generateRandom: () => 0,
-        map: { terrain, tileOccupation: occupation, mapBounds,
+        map: { terrain, tileOccupation: occupation, mapBounds, isWithinBounds: mapBounds.isWithinBounds,
             getObjectsOnTile: occupation.getObjectsOnTile.bind(occupation),
             getGroundObjectsOnTile: occupation.getGroundObjectsOnTile.bind(occupation) },
         areFriendly: () => false,
