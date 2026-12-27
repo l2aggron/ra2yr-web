@@ -35,7 +35,7 @@ test('SPEC-HSCN-154 AC-2 chosen AI start counts before humans, truncated sums br
 });
 
 const gameRes = locateGameRes();
-async function battle() {
+async function battle(gameId = 'start-setup') {
     const { Engine } = await import('@/engine/Engine');
     const { Rules } = await import('@/game/rules/Rules');
     const { NO_TEAM_ID } = await import('@/game/gameopts/constants');
@@ -53,7 +53,7 @@ async function battle() {
                 { name: 'Ally', countryId: countries.indexOf('Russians'), colorId: 1, startPos: 1, teamId: NO_TEAM_ID }],
             aiPlayers: [undefined, undefined],
         } as any,
-        gameId: 'start-setup', timestamp: 1_765_670_400_000, localPlayerName: 'Human',
+        gameId, timestamp: 1_765_670_400_000, localPlayerName: 'Human',
     });
     game.start();
     return game;
@@ -83,6 +83,22 @@ test('SPEC-HSCN-156 AC-3 radius four starts east and proceeds clockwise', async 
     expect(findStartCell(field as any, unit, centre, 4)?.tile).toEqual({ x: 14, y: 10 });
     expect(seen).toEqual([[10, 10], [14, 10], [14, 14], [10, 14], [6, 14], [6, 10], [6, 6], [10, 6], [14, 6], [14, 10]]);
     expect(draws).toEqual([[0, 7], [0, 1], [0, 99], [0, 1], [0, 99]]);
+});
+
+test.skipIf(!gameRes.dir)('SPEC-HSCN-156 AC-3 the game starts the ring at a random direction', async () => {
+    const offsets = new Set<string>();
+    for (let i = 0; i < 6; i++) {
+        const game = await battle(`start-setup-${i}`);
+        try {
+            const player = game.getCombatants()[0];
+            const start = game.map.startingLocations[player.startLocation];
+            const first = player.getOwnedObjects().find((u: any) => u.name === 'MTNK')!.tile;
+            const offset = [first.rx - start.x, first.ry - start.y];
+            expect(Math.max(...offset.map(Math.abs))).toBeWithin(3, 6);
+            offsets.add(offset.join());
+        } finally { game.dispose(); }
+    }
+    expect(offsets.size).toBeGreaterThan(1);
 });
 
 test.skipIf(!gameRes.dir)('SPEC-HSCN-156 AC-4 infantry share only free sub-cells', async () => {
