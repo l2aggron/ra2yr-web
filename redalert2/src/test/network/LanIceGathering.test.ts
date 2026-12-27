@@ -40,23 +40,19 @@ const flush = async () => {
 
 describe('the invite does not wait for a silent STUN server', () => {
     let outcome: string;
+    let session: LanMeshSession;
     beforeEach(async () => {
         (globalThis as any).RTCPeerConnection = FakePeerConnection;
         jest.useFakeTimers();
         outcome = 'waiting';
-        new LanMeshSession().createRoomInvite().then(() => { outcome = 'invite'; }, (error) => { outcome = error.message; });
+        session = new LanMeshSession();
+        session.createRoomInvite().then(() => { outcome = 'invite'; }, (error) => { outcome = error.message; });
         await flush();
     });
     afterEach(() => {
         jest.useRealTimers();
         (globalThis as any).RTCPeerConnection = originalPc;
     });
-    // The packet text is compressed by a stream after the wait, which needs real time.
-    const settleReal = async () => {
-        jest.useRealTimers();
-        for (let i = 0; i < 100 && outcome === 'waiting'; i++) await new Promise((done) => setTimeout(done, 10));
-        return outcome;
-    };
 
     test('with an address found, it goes out after 2 s while gathering still runs', async () => {
         pc.localDescription.sdp += CANDIDATE;
@@ -66,7 +62,7 @@ describe('the invite does not wait for a silent STUN server', () => {
         expect(outcome).toBe('waiting');
         jest.advanceTimersByTime(200);
         await flush();
-        expect(await settleReal()).toBe('invite');
+        expect(outcome).toBe('invite');
     });
 
     test('an address found after 2 s sends it at once', async () => {
@@ -76,14 +72,22 @@ describe('the invite does not wait for a silent STUN server', () => {
         pc.localDescription.sdp += CANDIDATE;
         pc.fire('icecandidate');
         await flush();
-        expect(await settleReal()).toBe('invite');
+        expect(outcome).toBe('invite');
     });
 
     test('a completed gathering sends it before the settle time', async () => {
         pc.iceGatheringState = 'complete';
         pc.fire('icegatheringstatechange');
         await flush();
-        expect(await settleReal()).toBe('invite');
+        expect(outcome).toBe('invite');
+    });
+
+    test('an invite whose room was left during the wait shows no text', async () => {
+        pc.localDescription.sdp += CANDIDATE;
+        session.reset();
+        jest.advanceTimersByTime(2100);
+        await flush();
+        expect(session.getSnapshot().activeQrPayloadText).toBeFalsy();
     });
 
     test('with no address in 10 s it fails with the reason', async () => {

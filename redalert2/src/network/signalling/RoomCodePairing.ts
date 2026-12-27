@@ -47,37 +47,48 @@ const HOST_GONE = 4410;
 export function hostPairing(mesh: PairingMesh, channel: PairingChannel, hooks: PairingHooks = {}): PairingHandle {
     const watch = watchConnection(mesh, channel, hooks);
     let sentInviteId: string | undefined;
+    /** Counts the guests: a step started for an earlier guest neither sends its invite nor reports its error. */
+    let guest = 0;
     channel.onPeerJoined(() => {
         // A new guest in the room: the joiner of the last invite (a guest who left) no longer ends the pairing.
-        // ceiling: no per-guest generation. If guest A's answer step is still awaiting decode/import when A
-        // leaves and B joins, A's step can arm the watch after this reset (B's arm then returns early). The
-        // window is milliseconds (the server admits B only after A's socket closed). Upgrade: bump a `gen` here,
-        // clear `sentInviteId`, and have the packet step skip `arm` and its error when `gen` changed.
         // ceiling: `stop()` only removes the mesh listener; a dispose during `createRoomInvite` below still
         // leaves a pending invite in the mesh. Upgrade: a `stopped` flag checked after the await, before `send`.
         watch.reset();
+        sentInviteId = undefined;
+        const mine = ++guest;
         run(hooks, channel, watch.stop, async () => {
             await mesh.createRoomInvite();
+            if (mine !== guest) {
+                return;
+            }
             const text = mesh.getSnapshot().activeQrPayloadText;
             const packet = await decodeLanQrPacket(text);
+            if (mine !== guest) {
+                return;
+            }
             if (packet.kind !== 'invite') {
                 throw new Error('The mesh built no invite for the room-code guest.');
             }
             sentInviteId = packet.inviteId;
             channel.send(text);
-        });
+        }, () => mine === guest);
     });
-    channel.onPacket((text) => run(hooks, channel, watch.stop, async () => {
-        const packet = await decodeLanQrPacket(text);
-        if (packet.kind !== 'join-response' || !sentInviteId || packet.inviteId !== sentInviteId) {
-            throw new Error('The room-code guest did not answer the invite this room sent.');
-        }
-        if (mesh.getSnapshot().members.some((member) => member.id === packet.joiner.id)) {
-            throw new Error(`The room-code guest ${packet.joiner.id} is a mesh member already.`);
-        }
-        await mesh.importPayload(text);
-        watch.arm(packet.joiner.id);
-    }));
+    channel.onPacket((text) => {
+        const mine = guest;
+        run(hooks, channel, watch.stop, async () => {
+            const packet = await decodeLanQrPacket(text);
+            if (packet.kind !== 'join-response' || !sentInviteId || packet.inviteId !== sentInviteId) {
+                throw new Error('The room-code guest did not answer the invite this room sent.');
+            }
+            if (mesh.getSnapshot().members.some((member) => member.id === packet.joiner.id)) {
+                throw new Error(`The room-code guest ${packet.joiner.id} is a mesh member already.`);
+            }
+            await mesh.importPayload(text);
+            if (mine === guest) {
+                watch.arm(packet.joiner.id);
+            }
+        }, () => mine === guest);
+    });
     return { stop: watch.stop };
 }
 
@@ -152,10 +163,16 @@ function watchConnection(mesh: PairingMesh, channel: PairingChannel, hooks: Pair
     };
 }
 
-/** Run one mesh step. A failure is reported, then the channel closes with 4000 and the mesh listener goes. */
-function run(hooks: PairingHooks, channel: PairingChannel, stop: () => void, work: () => Promise<void>): void {
+/**
+ * Run one mesh step. A failure is reported, then the channel closes with 4000 and the mesh listener goes.
+ * A step that is no longer `current` (its guest left) only logs its failure.
+ */
+function run(hooks: PairingHooks, channel: PairingChannel, stop: () => void, work: () => Promise<void>, current: () => boolean = () => true): void {
     work().catch((error) => {
         console.warn('[pairing]', error);
+        if (!current()) {
+            return;
+        }
         hooks.onError?.(error instanceof Error ? error : new Error(String(error)));
         stop();
         channel.close(PAIRING_FAILED);

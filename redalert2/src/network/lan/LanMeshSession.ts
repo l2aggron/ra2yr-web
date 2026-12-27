@@ -284,6 +284,10 @@ export class LanMeshSession {
         this.log('info', 'Generating invite QR code...');
         await context.pc.setLocalDescription(await context.pc.createOffer());
         await this.waitForIceGatheringComplete(context.pc);
+        if (this.pendingInvite?.context !== context) {
+            // A newer invite or a left room closed this connection during the wait: its text must not go out.
+            return;
+        }
         this.logLinkDiagnostics(context, 'Invite offer');
 
         const packet: LanInvitePacket = {
@@ -563,6 +567,9 @@ export class LanMeshSession {
         await context.pc.setRemoteDescription(packet.description);
         await context.pc.setLocalDescription(await context.pc.createAnswer());
         await this.waitForIceGatheringComplete(context.pc);
+        if (this.linksByKey.get(context.key) !== context) {
+            throw new Error('The join was cancelled.');
+        }
         this.logLinkDiagnostics(context, 'Join answer');
 
         const response: LanJoinResponsePacket = {
