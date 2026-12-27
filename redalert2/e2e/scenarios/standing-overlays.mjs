@@ -11,27 +11,40 @@ export async function run({ page, config, expect, table }) {
     const theater = await page.evaluate(() => window.__ra2debug.game.map.getTheaterType());
     const rock = theater === TheaterType.Snow ? 'SROCK01' : theater === TheaterType.Lunar ? 'LUNRK1' : 'TROCK01';
     const names = ['GAWALL', 'FENCE01', rock, 'CRATE'];
-    const offsets = names.map((_, i) => [3 * i, -3 * i]);
-    const ore = [[12, -12], [11, -12], [12, -11], [13, -12], [12, -13]];
     const join = [1, 0];
-    const behind = offsets.map(([x, y]) => [x - 1, y]);
-    const front = offsets.map(([x, y]) => [x + 1, y + 1]);
-    // On the next cell, close to the edge he shares with the overlay: the tight case of "in front".
-    const near = offsets.map(([x, y]) => [x, y + 1]);
-    const anchor = await page.evaluate(cells => {
+    const layout = ([dx, dy]) => {
+        const offsets = names.map((_, i) => [dx * i, dy * i]);
+        const [ox, oy] = [dx * names.length, dy * names.length];
+        return {
+            offsets,
+            ore: [[0, 0], [-1, 0], [0, 1], [1, 0], [0, -1]].map(([x, y]) => [ox + x, oy + y]),
+            behind: offsets.map(([x, y]) => [x - 1, y]),
+            front: offsets.map(([x, y]) => [x + 1, y + 1]),
+            // On the next cell, close to the edge he shares with the overlay: the tight case of "in front".
+            near: offsets.map(([x, y]) => [x, y + 1]),
+        };
+    };
+    // Across the screen first, then along either map axis.
+    const layouts = [[3, -3], [3, 0], [0, 3]].map(layout);
+    const found = await page.evaluate(options => {
         const { game, localPlayer } = window.__ra2debug;
         const { map } = game;
         const base = localPlayer.getOwnedObjects().find(o => o.isUnit?.() && o.isSpawned).tile;
-        const distance = t => (t.rx + 6 - base.rx) ** 2 + (t.ry - 6 - base.ry) ** 2;
-        const start = [...map.tiles.getAll()].sort((a, b) => distance(a) - distance(b) || a.rx - b.rx || a.ry - b.ry)
-            .find(t => cells.every(([x, y]) => {
+        const distance = t => (t.rx - base.rx) ** 2 + (t.ry - base.ry) ** 2;
+        const tiles = [...map.tiles.getAll()].sort((a, b) => distance(a) - distance(b) || a.rx - b.rx || a.ry - b.ry);
+        const dry = [0, 1, 4]; // LandType Clear, Road, Rough
+        for (const [index, cells] of options.entries()) {
+            const start = tiles.find(t => cells.every(([x, y]) => {
                 const tile = map.tiles.getByMapCoords(t.rx + x, t.ry + y);
-                return tile && map.mapBounds.isWithinBounds(tile) && !tile.rampType && tile.landType === 0 &&
+                return tile && map.mapBounds.isWithinBounds(tile) && !tile.rampType && dry.includes(tile.landType) &&
                     tile.z === t.z && !map.tileOccupation.getObjectsOnTile(tile).length;
             }));
-        if (!start) throw new Error('No clear level row for the overlays');
-        return { rx: start.rx, ry: start.ry };
-    }, [...offsets, ...ore, ...behind, ...front, ...near, join]);
+            if (start) return { index, anchor: { rx: start.rx, ry: start.ry } };
+        }
+        throw new Error('No clear level row for the overlays');
+    }, layouts.map(l => [...l.offsets, ...l.ore, ...l.behind, ...l.front, ...l.near, join]));
+    const { anchor } = found;
+    const { offsets, ore, behind, front, near } = layouts[found.index];
     const cell = ([x, y]) => ({ rx: anchor.rx + x, ry: anchor.ry + y });
     const extraTiles = [...offsets, ...ore, join].map(cell);
     for (const [i, name] of names.entries()) {
