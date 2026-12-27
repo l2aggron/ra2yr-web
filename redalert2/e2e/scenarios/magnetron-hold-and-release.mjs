@@ -34,7 +34,7 @@ import {
     revealCast, frameCast, caption,
 } from '../lib/game.mjs';
 import { gameSpeedState } from '../lib/browser.mjs';
-import { magnetronState, beamState, beamCountPerTick, attackAndSample, BLEND } from '../lib/magnetron.mjs';
+import { magnetronState, beamState, beamCountPerTick, beamGroups, attackAndSample, BLEND } from '../lib/magnetron.mjs';
 
 export const description =
     'Magnetron hold: one continuous band lifts a tank from the shot to the Stop, the attack task runs for '
@@ -139,9 +139,9 @@ export async function run({ page, config, expect, table, section, log }) {
     expect(opening.every((row) => row.count === 1),
         'beam AC-1: and it stays exactly one for every tick sampled',
         { bad: opening.filter((row) => row.count !== 1).slice(0, 5), counts: countsLine(opening) });
-    expect(opening.every((row) => row.groups === row.count),
-        'the scene graph holds one fx_magwave group per band (the two meshes are one band)',
-        opening.find((row) => row.groups !== row.count) ?? { rows: opening.length });
+    const groups = beamGroups(opening);
+    log(`  first fx_magwave group at tick ${groups.firstGroupTick}`);
+    expect(!groups.bad, 'one fx_magwave group per band from the first render onward', groups);
 
     section('beam AC-3: the band extends once over 20 frames, then stands');
     const heads = opening.map((row) => row.head);

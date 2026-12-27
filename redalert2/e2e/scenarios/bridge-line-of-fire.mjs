@@ -283,12 +283,7 @@ const holdStill = (page, keys, disabled) => page.evaluate(([names, off]) => {
     return state;
 }, [keys, disabled]);
 
-/**
- * Record every projectile in the world every 15 ms: who fired it, what it was
- * aimed at, and its whole flight path. A shell crossing a bridge lives for well
- * under a second, so the LAST sample before it leaves the world is what AC-20
- * measures, and nothing slower than the render loop would catch it.
- */
+// Spawn and removal give AC-20 its endpoints. Poll every 15 ms for the intervening flight.
 const installShotRecorder = (page) => page.evaluate(() => {
     const debug = window.__ra2debug;
     if (window.__e2eShotTimer) clearInterval(window.__e2eShotTimer);
@@ -303,43 +298,41 @@ const installShotRecorder = (page) => page.evaluate(() => {
     // first (src/util/event.ts:27). Taking the arguments the other way round is
     // silent: the handler then tests the World for isProjectile and drops every
     // shell.
-    window.__e2eShotSub = (object) => {
+    const sample = object => ({
+        tick: debug.game.currentTick,
+        rx: object.tile?.rx ?? null, ry: object.tile?.ry ?? null, z: object.tile?.z ?? null,
+        elev: Number((object.position.tileElevation ?? 0).toFixed(3)),
+        y: Number(object.position.worldPosition.y.toFixed(2)),
+    });
+    // Even the first flight poll can arrive after the shell crosses the deck.
+    if (window.__e2eLaunchSub) world.onObjectSpawned.unsubscribe(window.__e2eLaunchSub);
+    window.__e2eLaunchSub = object => {
+        if (!object.isProjectile?.()) return;
+        const first = sample(object);
+        window.__e2eShots.set(object.id, {
+            id: object.id, name: object.name,
+            from: object.fromObject?.id ?? null,
+            fromName: object.fromObject?.name ?? null,
+            target: object.target?.obj?.id ?? null,
+            firstTick: first.tick, lastTick: first.tick, samples: [first],
+        });
+    };
+    world.onObjectSpawned.subscribe(window.__e2eLaunchSub);
+    window.__e2eShotSub = object => {
         if (!object.isProjectile?.()) return;
         const shot = window.__e2eShots.get(object.id);
         if (!shot) return;
-        shot.final = {
-            tick: debug.game.currentTick,
-            rx: object.tile?.rx ?? null, ry: object.tile?.ry ?? null, z: object.tile?.z ?? null,
-            elev: Number((object.position.tileElevation ?? 0).toFixed(3)),
-            y: Number(object.position.worldPosition.y.toFixed(2)),
-        };
+        shot.final = sample(object);
+        shot.lastTick = shot.final.tick;
     };
     world.onObjectRemoved.subscribe(window.__e2eShotSub);
     window.__e2eShotTimer = setInterval(() => {
-        const game = debug.game;
-        if (!game) return;
-        for (const object of game.getWorld().getAllObjects()) {
+        for (const object of world.getAllObjects()) {
             if (!object.isProjectile?.()) continue;
-            let shot = window.__e2eShots.get(object.id);
-            if (!shot) {
-                shot = {
-                    id: object.id, name: object.name,
-                    from: object.fromObject?.id ?? null,
-                    fromName: object.fromObject?.name ?? null,
-                    target: object.target?.obj?.id ?? null,
-                    firstTick: game.currentTick, samples: [],
-                };
-                window.__e2eShots.set(object.id, shot);
-            }
-            shot.lastTick = game.currentTick;
-            if (shot.samples.length < 500) {
-                shot.samples.push({
-                    tick: game.currentTick,
-                    rx: object.tile?.rx ?? null, ry: object.tile?.ry ?? null, z: object.tile?.z ?? null,
-                    elev: Number((object.position.tileElevation ?? 0).toFixed(2)),
-                    y: Number(object.position.worldPosition.y.toFixed(2)),
-                });
-            }
+            const shot = window.__e2eShots.get(object.id);
+            if (!shot) continue;
+            shot.lastTick = debug.game.currentTick;
+            if (shot.samples.length < 500) shot.samples.push(sample(object));
         }
     }, 15);
     return true;
@@ -348,6 +341,10 @@ const installShotRecorder = (page) => page.evaluate(() => {
 const stopShotRecorder = (page) => page.evaluate(() => {
     if (window.__e2eShotTimer) clearInterval(window.__e2eShotTimer);
     window.__e2eShotTimer = null;
+    if (window.__e2eLaunchSub) {
+        window.__ra2debug.game.getWorld().onObjectSpawned.unsubscribe(window.__e2eLaunchSub);
+        window.__e2eLaunchSub = null;
+    }
     if (window.__e2eShotSub) {
         window.__ra2debug.game.getWorld().onObjectRemoved.unsubscribe(window.__e2eShotSub);
         window.__e2eShotSub = null;

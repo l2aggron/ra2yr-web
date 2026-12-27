@@ -45,6 +45,7 @@
 // BuildingClass::GetPowerOutput @0x44E7B0, BuildingClass::CanOccupyFire
 // @0x458DD0, BuildingClass::GetOccupyRangeBonus @0x458E00,
 // BuildingClass::GetWeapon @0x4526F0, TechnoClass::GetROF @0x6FCFA0.
+import { layoutAnchor } from '../lib/castLayout.mjs';
 import {
     ObjectType, OrderType,
     spawnCast, spawnOnTile, castAttack, castSelect, orderUnits, orFail, despawnOwned,
@@ -551,9 +552,23 @@ const reactorPixels = (page, key, spec) => page.evaluate(([name, options]) => {
  * renderable: the garrisonable civilian blocks are theatre art, and a block
  * whose SHP the running map cannot supply would be asserted about off screen.
  */
-async function spawnBlock(page, tile, log) {
+async function spawnBlock(page, start, cast, cell, log) {
     for (const name of BLOCK_CANDIDATES) {
-        const spawned = await spawnOnTile(page, name, ObjectType.Building, tile, { radius: 3 });
+        let anchor;
+        try {
+            anchor = await layoutAnchor(page, {
+                name: `yuri-power-garrison ${name}`, start, radius: 20, cast,
+                buildings: [[name, ...cell(1, -4)], ['YAPOWR', ...cell(-4, -3)], ['NABNKR', ...cell(1, 5)],
+                    ['NAPOWR', ...cell(10, 1)], ['NAPOWR', ...cell(6, 7)]],
+            });
+        } catch (error) {
+            if (!error.message.includes('No clear yuri-power-garrison')) throw error;
+            log(error.message);
+            continue;
+        }
+        const [dx, dy] = cell(1, -4);
+        const tile = { rx: anchor.rx + dx, ry: anchor.ry + dy };
+        const spawned = await spawnOnTile(page, name, ObjectType.Building, tile);
         if (spawned.error) {
             log(`  ${name}: ${spawned.error}`);
             continue;
@@ -574,7 +589,7 @@ async function spawnBlock(page, tile, log) {
         }, spawned.id);
         log(`  ${name}: ${JSON.stringify(state)}`);
         if (state.foundation === '4x4' && state.renderable && state.canOccupyFire) {
-            return { ...spawned, ...state };
+            return { ...spawned, ...state, anchor };
         }
         await page.evaluate((id) => {
             const debug = window.__ra2debug;
@@ -747,18 +762,19 @@ export async function run({ page, expect, table, section, log }) {
     // it whichever corner this skirmish handed out. Measured: an unleaned stage
     // asks for a pan 170 px past the limit at either corner, against 137 px of
     // slack around the box.
-    const anchor = await castAnchor(page);
+    const start = await castAnchor(page);
     const map = await page.evaluate(([rx, ry]) => {
         const size = window.__ra2debug.game.map.mapBounds.getFullSize();
         const centre = size.width / 2 - size.height / 2;
         return { size, centre, diagonal: rx - ry, lean: rx - ry > centre ? -1 : 1 };
-    }, [anchor.rx, anchor.ry]);
+    }, [start.rx, start.ry]);
     const LEAN = 4 * map.lean;
-    const at = (dx, dy) => ({ rx: anchor.rx + dx + LEAN, ry: anchor.ry + dy - LEAN });
     const cell = (dx, dy) => [dx + LEAN, dy - LEAN];
-    log(`  cast anchor tile ${anchor.rx},${anchor.ry}; map ${map.size.width}x${map.size.height}, `
-        + `anchor diagonal ${map.diagonal} vs centre ${map.centre} -> stage leans ${LEAN}`);
-
+    let block;
+    const place = async cast => {
+        block = await spawnBlock(page, start, cast, cell, log);
+        return block.anchor;
+    };
     const cast = await spawnCast(page, {
         gis: [
             ['E1', ObjectType.Infantry, ...cell(-6, -1)],
@@ -771,7 +787,11 @@ export async function run({ page, expect, table, section, log }) {
         initiate: ['INIT', ObjectType.Infantry, ...cell(-6, 2)],
         bront: ['DNOA', ObjectType.Infantry, ...cell(-5, 2)],
         tank: ['HTNK', ObjectType.Vehicle, ...cell(-4, 2)],
-    });
+    }, { anchor: place });
+    const { anchor } = block;
+    const at = (dx, dy) => ({ rx: anchor.rx + dx + LEAN, ry: anchor.ry + dy - LEAN });
+    log(`  cast anchor tile ${anchor.rx},${anchor.ry}; map ${map.size.width}x${map.size.height}, `
+        + `start diagonal ${map.diagonal} vs centre ${map.centre} -> stage leans ${LEAN}`);
     log(`  cast ${JSON.stringify(cast)}`);
     const giIds = await castIds(page, 'gis');
 
@@ -780,7 +800,6 @@ export async function run({ page, expect, table, section, log }) {
     await addToCast(page, 'reactor', reactor.id);
     log(`  reactor ${reactor.name}#${reactor.id} at ${reactor.tile.rx},${reactor.tile.ry}`);
 
-    const block = await spawnBlock(page, at(1, -4), log);
     await addToCast(page, 'block', block.id);
     log(`  the 4x4 garrisonable block is ${block.name}#${block.id} `
         + `(${block.foundation}, MaxNumberOccupants=${block.maxOccupants})`);
@@ -816,6 +835,10 @@ export async function run({ page, expect, table, section, log }) {
 
     const blockToFar = await castDistance(page, 'block', 'farTarget');
     const bunkerToFar = await castDistance(page, 'bunker', 'farTarget');
+    const wantedBlockRange = 4 / 2 + OCCUPY_WEAPON_RANGE;
+    const wantedBunkerRange = 2 / 2 + OCCUPY_WEAPON_RANGE;
+    expect(blockToFar <= wantedBlockRange + 2 + 1, 'far target is within block reach', { blockToFar });
+    expect(bunkerToFar > wantedBunkerRange + 1 + 1, 'far target is beyond bunker reach', { bunkerToFar });
     const bunkerToNear = await castDistance(page, 'bunker', 'nearTarget');
     log(`  distances (tiles, foundation centre to target tile): block->far ${blockToFar}, `
         + `bunker->far ${bunkerToFar}, bunker->near ${bunkerToNear}`);
@@ -1160,8 +1183,6 @@ export async function run({ page, expect, table, section, log }) {
     expect(onePlus.weaponOwnRange === UC_WEAPON_RANGE && bunkerOne.weaponOwnRange === UC_WEAPON_RANGE,
         'both men carry the same [UCPara] Range=6',
         { block: onePlus.weaponOwnRange, bunker: bunkerOne.weaponOwnRange });
-    const wantedBlockRange = 4 / 2 + OCCUPY_WEAPON_RANGE;
-    const wantedBunkerRange = 2 / 2 + OCCUPY_WEAPON_RANGE;
     expect(onePlus.weaponRange === wantedBlockRange,
         `the 4x4 block fires at min(4,4)/2 + 5 = ${wantedBlockRange}, one further than the weapon's own 6`,
         { foundation: onePlus.foundation, range: onePlus.weaponRange, weaponOwn: onePlus.weaponOwnRange });

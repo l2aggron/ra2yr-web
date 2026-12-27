@@ -320,9 +320,10 @@ export const beamState = (page) => page.evaluate(readBeams);
  * The function is handed to the page as source and rebuilt there by both
  * `beamCountPerTick` and `attackAndSample`, so the two share one loop.
  */
-export const sampleBeams = async (read, game, wanted, waitFor, limit) => {
+export const sampleBeams = async (read, game, wanted, waitFor, limit, scene) => {
     const rows = [];
     const update = game.update;
+    const afterRender = scene?.onAfterRender;
     let timer;
     try {
         await new Promise((resolve, reject) => {
@@ -346,6 +347,19 @@ export const sampleBeams = async (read, game, wanted, waitFor, limit) => {
                     reject(error);
                 }
             };
+            // A render may follow several ticks. Pin its count to the last tick it drew.
+            if (scene) scene.onAfterRender = function (...args) {
+                afterRender.apply(this, args);
+                const row = rows.at(-1);
+                if (!row || row.tick !== game.currentTick) return;
+                try {
+                    const groups = read().groups;
+                    // Preserve any mismatch even if another render draws the same tick.
+                    if (row.renderedGroups === undefined || groups !== row.count) row.renderedGroups = groups;
+                } catch (error) {
+                    reject(error);
+                }
+            };
             game.update = function (...args) {
                 const result = update.apply(this, args);
                 if (rows.at(-1)?.tick !== game.currentTick
@@ -357,6 +371,7 @@ export const sampleBeams = async (read, game, wanted, waitFor, limit) => {
     } finally {
         clearTimeout(timer);
         game.update = update;
+        if (scene) scene.onAfterRender = afterRender;
     }
     return rows;
 };
@@ -366,7 +381,7 @@ export const beamCountPerTick = (page, ticks, { maxMs = 0, waitMs = 0 } = {}) =>
     async ([probe, loop, wanted, budget, waitFor]) => {
         const read = new Function(`return (${probe})`)();
         const sample = new Function(`return (${loop})`)();
-        return sample(read, window.__ra2debug.game, wanted, waitFor, budget || wanted * 25 + 2000);
+        return sample(read, window.__ra2debug.game, wanted, waitFor, budget || wanted * 25 + 2000, window.__ra2debug.worldScene.scene);
     },
     [readBeams.toString(), sampleBeams.toString(), ticks, maxMs, waitMs],
 );
@@ -434,7 +449,7 @@ export const attackAndSample = (page, who, target, ticks,
             secondary: attacker.secondaryWeapon?.rules?.name ?? null,
             tick: game.currentTick,
         };
-        const rows = await sample(read, game, wanted, waitFor, budget || wanted * 25 + 2000);
+        const rows = await sample(read, game, wanted, waitFor, budget || wanted * 25 + 2000, window.__ra2debug.worldScene.scene);
         return { attack, rows };
     },
     [{ who, target, weapon }, readBeams.toString(), sampleBeams.toString(), ticks, maxMs, waitMs],
@@ -444,3 +459,15 @@ export const attackAndSample = (page, who, target, ticks,
 export const healsLine = (heals) => heals.length
     ? `${heals.map((h) => h.amount).join(', ')} by ${[...new Set(heals.map((h) => h.source))].join('/')}`
     : 'none';
+
+export function beamGroups(rows) {
+    let firstGroupTick;
+    for (const row of rows) {
+        if (row.groups > row.count || (firstGroupTick !== undefined && row.groups !== row.count)
+            || (row.renderedGroups !== undefined && row.renderedGroups !== row.count)) {
+            return { firstGroupTick, bad: row };
+        }
+        if (row.groups || row.renderedGroups) firstGroupTick ??= row.tick;
+    }
+    return firstGroupTick === undefined ? { bad: 'no group appeared' } : { firstGroupTick };
+}

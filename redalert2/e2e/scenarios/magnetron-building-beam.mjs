@@ -41,7 +41,7 @@ import {
 import { gameSpeedState } from '../lib/browser.mjs';
 import {
     addToCast, buildingState, spyBuildingDamage, buildingHits, healsLine,
-    attackAndSample, beamState, beamCountPerTick,
+    beamGroups, attackAndSample, beamState, beamCountPerTick,
 } from '../lib/magnetron.mjs';
 
 export const description =
@@ -164,9 +164,9 @@ export async function run({ page, config, expect, table, section, log }) {
     expect(rows.every((row) => row.count === 1),
         'AC-1: exactly one band on every sampled tick of the attack -- never two, never none',
         { bad: rows.filter((row) => row.count !== 1).slice(0, 5), counts: countsLine(rows) });
-    expect(rows.every((row) => row.groups === row.count),
-        'the scene graph holds one fx_magwave group per band (the two meshes are one band)',
-        rows.find((row) => row.groups !== row.count) ?? { rows: rows.length });
+    const groups = beamGroups(rows);
+    log(`  first fx_magwave group at tick ${groups.firstGroupTick}`);
+    expect(!groups.bad, 'one fx_magwave group per band from the first render onward', groups);
     expect(rows.every((row) => row.tail === 0 && row.ending === false),
         'AC-2: nothing retracts while the attack is alive -- no tail before the Stop',
         rows.find((row) => row.tail !== 0 || row.ending !== false) ?? { rows: rows.length });

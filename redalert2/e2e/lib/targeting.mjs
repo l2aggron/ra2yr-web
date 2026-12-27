@@ -25,13 +25,14 @@ export const installProbe = (page, corridor = 20) => page.evaluate((length) => {
     const api = {
         game, me, enemy,
         tile: (rx, ry) => game.map.tiles.getByMapCoords(rx, ry),
-        spawn(name, player, rx, ry) {
+        spawn(name, player, rx, ry, subCell) {
             const rules = game.rules.vehicleRules.get(name) ?? game.rules.infantryRules.get(name);
             if (!rules) throw new Error('no rules for ' + name);
             const tile = api.tile(rx, ry);
             if (!tile) throw new Error(`no tile at ${rx},${ry}`);
             const unit = game.createUnitForPlayer(rules, player);
             try {
+                if (subCell !== undefined && unit.isInfantry()) unit.position.subCell = subCell;
                 game.spawnObject(unit, tile);
             } catch (error) {
                 unit.owner.removeOwnedObject(unit);

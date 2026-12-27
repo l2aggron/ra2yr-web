@@ -214,7 +214,8 @@ export const overlaysOnTile = (page, tile) => page.evaluate(([rx, ry]) => {
  * the friendly's RETALIATION ignores CanPassiveAquire -- on 2026-09-05 a
  * Magnetron lifted its Grizzly before the scenario had ordered anything.
  */
-export const spawnCast = (page, cast, { anchor = null, merge = false, freeze = [] } = {}) => page.evaluate(([spec, at, keep, still]) => {
+// An anchor callback checks the inline cast and its building sites together before any unit spawns.
+export const spawnCast = async (page, cast, { anchor = null, merge = false, freeze = [] } = {}) => page.evaluate(([spec, at, keep, still]) => {
     const debug = window.__ra2debug;
     const game = debug.game;
     const me = debug.localPlayer;
@@ -273,7 +274,7 @@ export const spawnCast = (page, cast, { anchor = null, merge = false, freeze = [
     }
     window.__e2eCast = members;
     return report;
-}, [cast, anchor, merge, freeze]);
+}, [cast, typeof anchor === 'function' ? await anchor(cast) : anchor, merge, freeze]);
 
 /**
  * Make cast key `key` refer to the member currently under `source`, so a probe

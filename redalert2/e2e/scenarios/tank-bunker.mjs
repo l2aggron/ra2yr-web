@@ -33,6 +33,7 @@
 //   RA2_HTTP=1 RA2_GAMERES_DIR="<main>/gameres-export" bun --bun vite --port 4065
 //   E2E_PORT=4065 E2E_GAME_SPEED=6 bun run e2e tank-bunker
 //   # add E2E_VIDEO=1 for the captioned recording
+import { layoutAnchor } from '../lib/castLayout.mjs';
 import {
     AnimationType, ObjectType, OrderType,
     spawnCast, spawnOnTile, castAttack, castSelect, orderUnits, orFail,
@@ -438,24 +439,57 @@ async function driveIn(page, unitKey, bunkerKey, log) {
     return { units, bunkers, stored: false };
 }
 
-/**
- * Undeploy `bunkerKey` and sample the bunker AND its occupant on the same
- * 100 ms cadence, so the release, the closing pair and the drive-out are one
- * timeline. Sampling them one after the other misses the drive-out entirely:
- * the exit takes about a second and the closing pair a third of one.
- */
+// Record both actors per tick. Building.updateBunkerAnimation changes phase and
+// SPECIAL visibility together during rendering, so only compare drawn ticks.
 async function undeploy(page, bunkerKey, unitKey, polls) {
-    const id = await page.evaluate((name) => window.__e2eCast[name].id, bunkerKey);
-    await orderUnits(page, [id], OrderType.DeploySelected);
-    const bunkers = [];
-    const units = [];
-    for (let poll = 0; poll < polls; poll++) {
-        await page.waitForTimeout(POLL_MS);
-        const seconds = Number((((poll + 1) * POLL_MS) / 1000).toFixed(2));
-        bunkers.push({ t: seconds, ...(await page.evaluate(stageProbe, [bunkerKey])) });
-        units.push({ t: seconds, ...(await page.evaluate(unitProbe, [unitKey])) });
-    }
-    return { bunkers, units };
+    return page.evaluate(async ([building, driver, order, ticks, stage, unit]) => {
+        const { game, worldScene, actionsApi } = window.__ra2debug;
+        const readBunker = new Function(`return (${stage})`)();
+        const readUnit = new Function(`return (${unit})`)();
+        const { scene } = worldScene;
+        const update = game.update;
+        const afterRender = scene.onAfterRender;
+        const start = game.currentTick;
+        const bunkers = [], units = [];
+        let timer;
+        try {
+            await new Promise((resolve, reject) => {
+                timer = setTimeout(() => reject(new Error(`Undeploy stalled at tick ${game.currentTick}`)), 60000);
+                game.update = function (...args) {
+                    const result = update.apply(this, args);
+                    const elapsed = game.currentTick - start;
+                    if (elapsed > 0 && elapsed <= ticks && units.at(-1)?.tick !== game.currentTick) {
+                        try {
+                            const t = elapsed / 60;
+                            bunkers.push({ t, ...readBunker([building]) });
+                            units.push({ t, ...readUnit([driver]) });
+                            if (elapsed === ticks) resolve();
+                        } catch (error) {
+                            reject(error);
+                        }
+                    }
+                    return result;
+                };
+                scene.onAfterRender = function (...args) {
+                    afterRender.apply(this, args);
+                    const row = bunkers.at(-1);
+                    if (row?.tick !== game.currentTick) return;
+                    try {
+                        Object.assign(row, readBunker([building]), { rendered: true });
+                    } catch (error) {
+                        reject(error);
+                    }
+                };
+                actionsApi.orderUnits([window.__e2eCast[building].id], order);
+            });
+        } finally {
+            clearTimeout(timer);
+            game.update = update;
+            scene.onAfterRender = afterRender;
+        }
+        return { bunkers, units };
+    }, [bunkerKey, unitKey, OrderType.DeploySelected, polls * POLL_MS * 60 / 1000,
+        stageProbe.toString(), unitProbe.toString()]);
 }
 
 export async function run({ page, config, expect, table, section, log }) {
@@ -485,28 +519,15 @@ export async function run({ page, config, expect, table, section, log }) {
     // the bunkers exist, and never moved again.
     const wallCells = [[-5, 7], [-5, 8], [-4, 8], [-3, 8], [-6, 7], [-6, 8], [-5, 6], [-6, 6]];
     // Translate the whole layout together so the walled exit and firing ranges stay fixed.
-    const anchor = await page.evaluate(async ({ base, walls }) => {
-        const { game, localPlayer } = window.__ra2debug;
-        const { startCellAt } = await import('/src/game/startPlacement.ts');
-        const worker = game.constructionWorkers.get(localPlayer);
-        const tank = game.rules.getObject('HTNK', 7);
-        const sites = [['NATBNK', 0, -1], ['NATBNK', -4, 6], ['NAPOWR', 2, 2],
-            ...walls.map(([x, y]) => ['NAWALL', x, y])];
-        for (let r = 1; r <= 20; r++) {
-            for (let x = -r; x <= r; x++) for (let y = -r; y <= r; y++) {
-                if (Math.max(Math.abs(x), Math.abs(y)) !== r) continue;
-                const rx = base.rx + x, ry = base.ry + y;
-                if (![[-4, 0], [1, 4], [1, 7]].every(([i, j]) => startCellAt(game, tank, rx + i, ry + j))) continue;
-                if (sites.every(([name, i, j]) => {
-                    const tile = game.map.tiles.getByMapCoords(rx + i, ry + j);
-                    return tile && worker.canPlaceAt(name, tile, {
-                        normalizedTile: true, ignoreAdjacent: true, ignoreShroud: true,
-                    });
-                })) return { rx, ry };
-            }
-        }
-        throw new Error('No clear tank bunker layout near the start');
-    }, { base: await castAnchor(page), walls: wallCells });
+    let anchor;
+    const place = async cast => {
+        anchor = await layoutAnchor(page, {
+            name: 'tank-bunker', start: await castAnchor(page), radius: 20, cast,
+            buildings: [['NATBNK', 0, -1], ['NATBNK', -4, 6], ['NAPOWR', 2, 2],
+                ...wallCells.map(([x, y]) => ['NAWALL', x, y])],
+        });
+        return anchor;
+    };
     const cast = await spawnCast(page, {
         // Drives into the west bunker first, from the west.
         driverWest: ['HTNK', ObjectType.Vehicle, -4, 0],
@@ -514,7 +535,7 @@ export async function run({ page, config, expect, table, section, log }) {
         driverSouth: ['HTNK', ObjectType.Vehicle, 1, 4],
         // Drives into the walled bunker.
         driverWalled: ['HTNK', ObjectType.Vehicle, 1, 7],
-    }, { anchor });
+    }, { anchor: place });
     log(`  cast ${JSON.stringify(cast)}`);
 
     log(`  cast anchor tile ${anchor.rx},${anchor.ry}`);
@@ -820,7 +841,7 @@ export async function run({ page, config, expect, table, section, log }) {
     await caption(page,
         'tank-bunker · undeploy: closing pair plays once, tank drives out · AC-2, SPEC-TBNK-40');
     const undeployed = await undeploy(page, 'bunker', 'driverWest', EXIT_POLLS);
-    const closing = undeployed.bunkers;
+    const closing = undeployed.bunkers.filter(row => row.rendered);
     const exit = undeployed.units;
     table('  the bunker closing', closing.slice(0, 12), SPECIAL_COLUMNS);
     table('  the released tank driving out', exit.filter((_, index) => index % 3 === 0), UNIT_COLUMNS);

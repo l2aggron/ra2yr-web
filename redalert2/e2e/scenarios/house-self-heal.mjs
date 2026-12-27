@@ -17,6 +17,7 @@
 // The numbers are read from the running rules, not typed in. The tick of every
 // hit-point change is recorded inside the page by wrapping game.update, so
 // "divisible by" is decided per tick, not per sampled poll.
+import { layoutAnchor } from '../lib/castLayout.mjs';
 import {
     ObjectType, spawnCast, spawnOnTile, castSelect, markAction,
     revealCast, frameCast, caption,
@@ -120,49 +121,34 @@ export async function run({ page, config, expect, table, section, log }) {
     const period = Math.trunc(rules.repairRate * 900);
     log(`  rules ${JSON.stringify(rules)} -> self-heal period ${period}`);
 
-    // The start position is random and the playfield is a rotated rectangle,
-    // so the scene is mirrored toward the side of the MCV where every offset
-    // used below (nudges of up to 2 tiles included) lands on a real tile.
-    const anchor = await page.evaluate(() => {
-        const game = window.__ra2debug.game;
-        const first = window.__ra2debug.localPlayer.getOwnedObjects().find((o) => o.isUnit?.() && o.isSpawned);
-        const offsets = [[2, 6], [4, 6], [2, 8], [4, 8], [6, 7], [3, 10], [-8, 5], [-8, 9], [12, 5], [12, 9]];
-        const fits = (sx, sy) => offsets.every(([dx, dy]) => [-2, 0, 2].every((n) =>
-            game.map.tiles.getByMapCoords(first.tile.rx + (dx + n) * sx, first.tile.ry + (dy + n) * sy)));
-        const combo = [[1, 1], [1, -1], [-1, 1], [-1, -1]].find(([sx, sy]) => fits(sx, sy));
-        return { rx: first.tile.rx, ry: first.tile.ry, sx: combo ? combo[0] : null, sy: combo ? combo[1] : null };
+    const origin = await page.evaluate(() => {
+        const first = window.__ra2debug.localPlayer.getOwnedObjects().find(o => o.isUnit?.() && o.isSpawned);
+        return { rx: first.tile.rx, ry: first.tile.ry };
     });
-    expect(anchor.sx !== null, 'a mirror of the scene fits on the map around the MCV', anchor);
-    const { sx, sy } = anchor;
-    log(`  anchor ${JSON.stringify(anchor)}`);
-
-    // The army stands in the middle; the buildings are well away from it on
-    // both sides, so no unit is anywhere near the building that heals it.
-    const at = (dx, dy) => [dx * sx, dy * sy];
-    const cast = await spawnCast(page, {
-        conscripts: [['E2', ObjectType.Infantry, ...at(2, 6)], ['E2', ObjectType.Infantry, ...at(3, 6)], ['E2', ObjectType.Infantry, ...at(4, 6)]],
-        rhinos: [['HTNK', ObjectType.Vehicle, ...at(2, 8)], ['HTNK', ObjectType.Vehicle, ...at(4, 8)]],
-        boris: ['BORIS', ObjectType.Infantry, ...at(6, 7)],
-        orca: ['ORCA', ObjectType.Aircraft, ...at(3, 10)],
-    }, { freeze: ['conscripts', 'rhinos', 'boris', 'orca'] });
-    log(`  cast ${JSON.stringify(cast)}`);
-
-    // Four enemy-owned buildings, registered as cast members so they are
-    // revealed and framed with the rest. A site that does not take the
-    // building moves along its column to preserve the eight-cell separation.
     const sites = {
         hospital1: ['CATHOSP', -8, 5], hospital2: ['CATHOSP', -8, 9],
         shop1: ['CAMACH', 12, 5], shop2: ['CAMACH', 12, 9],
     };
-    const nudges = [0, 1, -1, 2, -2, 3, -3, 4, -4];
+    let anchor;
+    const place = async cast => {
+        anchor = await layoutAnchor(page, {
+            name: 'house-self-heal', start: origin, radius: 20, cast, buildings: Object.values(sites),
+        });
+        return anchor;
+    };
+    const cast = await spawnCast(page, {
+        conscripts: [['E2', ObjectType.Infantry, 2, 6], ['E2', ObjectType.Infantry, 3, 6], ['E2', ObjectType.Infantry, 4, 6]],
+        rhinos: [['HTNK', ObjectType.Vehicle, 2, 8], ['HTNK', ObjectType.Vehicle, 4, 8]],
+        boris: ['BORIS', ObjectType.Infantry, 6, 7],
+        orca: ['ORCA', ObjectType.Aircraft, 3, 10],
+    }, { anchor: place, freeze: ['conscripts', 'rhinos', 'boris', 'orca'] });
+    log(`  anchor ${JSON.stringify(anchor)}`);
+    log(`  cast ${JSON.stringify(cast)}`);
+
     const placed = {};
     for (const [key, [name, dx, dy]] of Object.entries(sites)) {
-        let out = { error: 'no site tried' };
-        for (const ny of nudges) {
-            out = await spawnOnTile(page, name, ObjectType.Building,
-                { rx: anchor.rx + dx * sx, ry: anchor.ry + (dy + ny) * sy }, { house: 'enemy' });
-            if (!out.error) break;
-        }
+        const out = await spawnOnTile(page, name, ObjectType.Building,
+            { rx: anchor.rx + dx, ry: anchor.ry + dy }, { house: 'enemy' });
         expect(!out.error, `${key} (${name}) is placed for the enemy`, out);
         placed[key] = out.id;
     }

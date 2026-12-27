@@ -47,7 +47,10 @@ const sweep = (page, corridor, unit, guard, distance, windowTicks) =>
             mine.guardMode = true;
             mine.guardArea = { tile: mine.tile, onBridge: false };
         }
-        const foe = api.spawn(name, api.enemy, rx + d, ry);
+        // Sub-cell 3 shifts infantry 1/4 tile west, putting d=3,4 inside four tiles of the guard tile centre and d=5 outside.
+        const foe = api.spawn(name, api.enemy, rx + d, ry, 3);
+        const offset = foe.position.getTileOffset();
+        const guardLeptons = Number(Math.hypot(d * 256 + offset.x - 128, offset.y - 128).toFixed(2));
         api.freeze(foe);
         api.cast({ mine, foe });
         const t0 = api.tick();
@@ -61,7 +64,7 @@ const sweep = (page, corridor, unit, guard, distance, windowTicks) =>
             }
         }
         const out = {
-            engagedTick, acquiredAt,
+            guardLeptons, engagedTick, acquiredAt,
             targetIsFoe: mine.attackTrait.currentTarget?.obj === foe || null,
             range: mine.primaryWeapon?.range, guardRange: mine.rules.guardRange,
             scanRange: mine.armedTrait.computeGuardScanRange(),
@@ -108,7 +111,7 @@ export async function run({ page, expect, table, section, log }) {
             rows.push({ ac: phase.ac, unit: phase.unit, guard: phase.guard, reach: phase.reach, d, ...row, engagedS: seconds(row.engagedTick) });
         }
     }
-    table('  sweeps', rows, ['ac', 'unit', 'guard', 'd', 'reach', 'engagedTick', 'engagedS', 'acquiredAt', 'range', 'guardRange', 'scanRange']);
+    table('  sweeps', rows, ['ac', 'unit', 'guard', 'd', 'guardLeptons', 'reach', 'engagedTick', 'engagedS', 'acquiredAt', 'range', 'guardRange', 'scanRange']);
 
     section('area-guard radius from the live rules (AC-1, AC-2)');
     await caption(page, 'AC-1 AC-2: area-guard radius = min(16, 2 x (GuardRange or longest weapon))');
