@@ -124,12 +124,14 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
     setDisabled(e: boolean): void {
         this.disabled = e;
     }
-    /** 0x6F7780 checks the chosen slot without a fire or disguise test. */
+    /** 0x6F7780: range and line of sight of the chosen slot, without a fire or disguise test. */
     isCurrentTargetInRange(unit: any, game: any): boolean {
         const target = this.currentTarget;
         if (!target) return false;
         const weapon = this.chosenWeapon(unit, target.obj, target.tile, game);
-        return !!weapon && this.rangeHelper.isInWeaponRange(unit, target.obj ?? target.tile, weapon, game.rules);
+        const at = target.obj ?? target.tile;
+        return !!weapon && this.rangeHelper.isInWeaponRange(unit, at, weapon, game.rules) &&
+            this.losHelper.hasLineOfSight(unit, at, weapon);
     }
     isOnCooldown(e: any): boolean {
         let t = [e.primaryWeapon, e.secondaryWeapon];

@@ -39,7 +39,7 @@ function setup(rof: number, options: { rofGetter?: number; route?: 'teleport' | 
         onBridge: false,
         zone: undefined,
         resetGuardModeToIdle: () => undefined,
-        unitOrderTrait: { addTaskToFront: (task: any) => tasks.push(task) },
+        unitOrderTrait: { addTaskToFront: (task: any) => tasks.push(task), getCurrentTask: () => undefined },
     };
     // A tile-shaped object rather than a bare string, since every route here
     // (teleport, sonic, naval heal) runs evictOrDestroyParasite's search

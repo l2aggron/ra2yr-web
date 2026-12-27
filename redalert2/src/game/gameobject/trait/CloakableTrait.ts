@@ -1,6 +1,7 @@
 import { VeteranAbility } from '@/game/gameobject/unit/VeteranAbility';
 import { deselectHidden } from '@/game/cloakVisibility';
 import { ObjectCloakChangeEvent } from "@/game/event/ObjectCloakChangeEvent";
+import { DockableTrait } from "@/game/gameobject/trait/DockableTrait";
 import { NotifyDamage } from "@/game/gameobject/trait/interface/NotifyDamage";
 import { NotifySpawn } from "@/game/gameobject/trait/interface/NotifySpawn";
 import { NotifyTick } from "@/game/gameobject/trait/interface/NotifyTick";
@@ -64,6 +65,9 @@ export interface CloakStage {
  * mislabels it FootClass_UpdateLocomotion), driven by Cloak 0x703770 and
  * Uncloak 0x7036C0.
  */
+/** AC13BC, the height of a high deck in levels. */
+const HIGH_BRIDGE_LEVELS = 4;
+
 export class CloakableTrait {
     private gameObject: any;
     private cloakDelayMinutes: number;
@@ -84,7 +88,7 @@ export class CloakableTrait {
         this.cloakingStages = cloakingStages;
         this.delayDuration = 0;
     }
-    // Techno.update filters the victim's traits while it is being erased.
+    // TechnoClass::AI 0x6F9E50 runs 0x6FB740 for a warped object as well.
     get ticksWhenWarpedOut(): boolean {
         return true;
     }
@@ -154,7 +158,7 @@ export class CloakableTrait {
             this.restartCloakDelay(now);
         }
         if (this.state === CloakState.Uncloaked) {
-            if (!this.shouldNotBeCloaked(target, now) && this.isReadyToCloak(target, context) &&
+            if (!this.shouldNotBeCloaked(target, now) && !this.isInYard(target) && this.isReadyToCloak(target, context) &&
                 (target.healthTrait.health > 100 * context.rules.audioVisual.conditionRed ||
                     context.generateRandomInt(0, 99) < 4)) {
                 this.cloak(context);
@@ -225,14 +229,19 @@ export class CloakableTrait {
         // ceiling: robot control is the only deactivation source until EMP is simulated.
         return !target.veteranTrait?.hasVeteranAbility(VeteranAbility.CLOAK) &&
             (!!target.robotControlTrait?.isOffline() || this.isParalyzed(target, now) ||
-                !!target.warpedOutTrait?.isActive() || !!target.temporalTrait.getTarget());
+                !!target.warpedOutTrait?.isActive());
     }
-    /** TechnoClass::IsReadyToCloak 0x6FBDC0. */
+    /** 0x6FB740 c:631484: radio contact with a WeaponsFactory building, being built or repaired there. */
+    private isInYard(target: any): boolean {
+        return !!target.traits?.find(DockableTrait)?.dock?.rules.weaponsFactory ||
+            !!target.unitOrderTrait?.getCurrentTask()?.getFactory?.()?.rules.weaponsFactory;
+    }
+    /** TechnoClass::IsReadyToCloak 0x6FBDC0; a deck counts as ground (0x5F5F40). */
     private isReadyToCloak(target: any, context: any): boolean {
         const attack = target.attackTrait;
         return !attack?.isOnCooldown(target) && !attack?.isCurrentTargetInRange(target, context) &&
             (target.isBuilding() || this.stage.value === 0) && this.delayTimeLeft(context.currentTick) === 0 &&
-            !target.magnetizedTrait?.isLifted() && (target.onBridge || !(target.tileElevation > 0));
+            !target.magnetizedTrait?.isLifted() && !(target.tileElevation > (target.onBridge ? HIGH_BRIDGE_LEVELS : 0));
     }
     private setState(state: CloakState, context: any, audible = false): void {
         this.state = state;

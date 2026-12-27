@@ -245,6 +245,7 @@ describe('5.5ai submerge', () => {
         Object.assign(attack, {
             currentTarget: { obj, tile: obj.tile },
             chosenWeapon: (unit: any, target: any) => target === obj && unit === c.unit ? selected : undefined,
+            losHelper: { hasLineOfSight: () => true },
             rangeHelper: { isInWeaponRange: (_: any, target: any, weapon: any) =>
                 target === obj && weapon === selected && c.game.currentTick === 0 },
         });
@@ -264,13 +265,50 @@ describe('5.5ai submerge', () => {
         expect(c.trait.getCloakState()).toBe(CloakState.Uncloaking);
     });
 
+    test('AC-3 a target behind a cliff does not block the dive', () => {
+        const c = makeCloaker(1, 0);
+        const attack = new AttackTrait({}, {});
+        Object.assign(attack, {
+            currentTarget: { obj: { tile: {} } }, chosenWeapon: () => ({}),
+            losHelper: { hasLineOfSight: () => false }, rangeHelper: { isInWeaponRange: () => true },
+        });
+        Object.assign(c.unit, { attackTrait: attack });
+        c.tick();
+        expect(c.trait.getCloakState()).toBe(CloakState.Cloaking);
+    });
+
+    test('AC-5 a unit on a deck and one docked at a plain repair bay may cloak', () => {
+        for (const state of [{ onBridge: true, tileElevation: 4 },
+            { traits: { find: () => ({ dock: { rules: { weaponsFactory: false } } }) } }]) {
+            const c = makeCloaker(1, 0);
+            Object.assign(c.unit, state);
+            c.tick();
+            expect(c.trait.getCloakState()).toBe(CloakState.Cloaking);
+        }
+    });
+
+    test('AC-6 a victim caught while Cloaking finishes, sheds its eraser and surfaces', () => {
+        const c = makeCloaker(1, 0);
+        c.runUntil(CloakState.Cloaking);
+        Object.assign(c.unit, { flashTicks: 0, warpedOutTrait: { isActive: () => true }, cachedTraits: { tick: [c.trait] } });
+        const states: CloakState[] = [];
+        for (let i = 0; i < 60; i++) {
+            Techno.prototype.update.call(c.unit as any, c.game as any);
+            c.game.currentTick++;
+            if (states.at(-1) !== c.trait.getCloakState()) states.push(c.trait.getCloakState());
+        }
+        expect(states).toEqual([CloakState.Cloaking, CloakState.Cloaked, CloakState.Uncloaking, CloakState.Uncloaked]);
+    });
+
     const forced = {
         offline: { robotControlTrait: { isOffline: () => true } },
         grabbed: { parasiteableTrait: { isParalyzed: () => true } },
         warped: { warpedOutTrait: { isActive: () => true } },
-        warping: { temporalTrait: { getTarget: () => ({}) } },
     };
-    const gates = { ...forced, lifted: { magnetizedTrait: { isLifted: () => true } }, airborne: { tileElevation: 1 } };
+    const gates = { ...forced, lifted: { magnetizedTrait: { isLifted: () => true } }, airborne: { tileElevation: 1 },
+        aboveDeck: { onBridge: true, tileElevation: 5 },
+        docked: { traits: { find: () => ({ dock: { rules: { weaponsFactory: true } } }) } },
+        leavingYard: { unitOrderTrait: { getCurrentTask: () => ({ getFactory: () => ({ rules: { weaponsFactory: true } }) }) } } };
     for (const [name, gate] of Object.entries(gates)) {
         test('AC-5 before the red roll, veteran bypass only for status effects: ' + name, () => {
             const c = makeCloaker(1, 0);

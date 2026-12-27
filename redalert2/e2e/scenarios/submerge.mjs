@@ -4,7 +4,7 @@ import { EventType, LandType, ObjectType, caption, frameCast, revealCast, spawnC
 import { gameSpeedState } from '../lib/browser.mjs';
 
 export const map = 'bayopigs.map';
-export const description = 'AC-4, AC-7: a Submarine dives, surfaces to attack and dives again';
+export const description = 'AC-4, AC-7: a Submarine dives, a hit surfaces it, a target in range keeps it up, and it dives again';
 const [surface, diving, hidden, rising] = [0, 1, 2, 3];
 
 export async function run({ page, config, expect, section, log }) {
@@ -79,8 +79,8 @@ export async function run({ page, config, expect, section, log }) {
     expect(first.frames.some(f => f.state === surface && f.casters > 0) && diveFrame?.casters === 0,
         'AC-7: shadow present on the surface and absent from the first rendered Cloaking frame', diveFrame);
 
-    section('AC-3 AC-4 fire and dive again');
-    await caption(page, 'AC-3: The Submarine surfaces to fire and stays up while the Destroyer is in range.');
+    section('AC-3 AC-4 surfaced by a hit, held up, dives again');
+    await caption(page, 'AC-3: A hit surfaces the Submarine. It stays up while the Destroyer is in range.');
     const ordered = await page.evaluate(() => {
         const { game, sub, dest } = window.__e2eCast;
         sub.moveTrait.setDisabled(false);
@@ -88,11 +88,13 @@ export async function run({ page, config, expect, section, log }) {
         const weapon = sub.attackTrait.selectWeaponVersus(sub, game.createTarget(dest, dest.tile), game);
         if (!weapon || !sub.cloakableTrait.isCloaked()) return false;
         window.__dive.ordered = game.currentTick;
+        // [SubTorpedo] DecloakToFire=no: the shot itself never surfaces the boat.
         sub.unitOrderTrait.addTask(sub.attackTrait.createAttackTask(game, dest, dest.tile, weapon, {}));
+        sub.healthTrait.inflictDamage(5, dest, game);
         return true;
     });
     expect(ordered, 'AC-3: ordered attack from Cloaked', ordered);
-    await page.waitForTimeout(1500);
+    await page.waitForTimeout(3000);
     await caption(page, 'AC-4: With the Destroyer gone, the Submarine dives again after rearming.');
     await page.evaluate(() => {
         const { game, dest } = window.__e2eCast;
