@@ -112,7 +112,7 @@ function makeWorld(width: number, height: number) {
             isWithinBounds: (t: any) => mapBounds.isWithinBounds(t),
             getTheaterType: () => 'temperate',
         },
-        rules: { ...landRules, combatDamage: { crush: 460 }, missionControl: () => ({ scatter: true }), iq: { scatter: 2 }, elevationModel: { getBonus: () => 0 } },
+        rules: { ...landRules, combatDamage: { crush: 460 }, missionControl: () => ({ scatter: true, rate: 0.016 }), iq: { scatter: 2 }, elevationModel: { getBonus: () => 0 } },
         alliances: { haveSharedIntel: (a: any, b: any) => a === b },
         areFriendly: (a: any, b: any) => a.owner === b.owner,
         events: { dispatch: () => {} },
@@ -239,7 +239,8 @@ function battle(omni = false, human = false, distance = omni ? 5 : 1, tank = omn
         expect(shots.length).toBeGreaterThan(0);
         expect(drive()).toBeUndefined();
     }
-    return { game, attack, unit, target, drive, shots, tick, crushed, stays };
+    const addVehicle = (owner: object, rx: number) => spawn(world, rules('HTNK'), 'vehicle', owner, rx, 3);
+    return { game, addVehicle, attack, unit, target, drive, shots, tick, crushed, stays };
 }
 
 test('AC-1 AI Rhino drives onto a nearby GI without a hit', () => battle().crushed());
@@ -300,6 +301,28 @@ test('AC-4 a target that becomes crushable under fire in range starts the drive'
     b.crushed();
 });
 
+test('AC-4 a blocked Fortress drives again once the friendly tank before the target leaves', () => {
+    const b = battle(true, true);
+    const friend = b.addVehicle(b.unit.owner, 6);
+    b.tick(200);
+    expect(b.target.isDestroyed).toBe(false);
+    expect(b.unit.tile.rx).toBe(5);
+    expect(b.shots.length).toBeGreaterThan(10);
+    b.game.destroyObject(friend);
+    b.crushed();
+});
+
+test('AC-6 the gun does not wait for a cancelled drive to finish its cell', () => {
+    const b = battle(true, true);
+    b.tick(28);
+    const before = b.shots.length;
+    expect(b.drive()?.isRunning()).toBe(true);
+    b.drive()!.cancel();
+    b.tick();
+    expect(b.drive()?.isCancelling()).toBe(true);
+    expect(b.shots.length).toBe(before + 1);
+});
+
 test('AC-8 a lift that ends the attack ends its drive', () => {
     const b = battle(true, true);
     b.tick(35);
@@ -357,10 +380,10 @@ test('AC-4 a Fortress replaces an existing range approach', () => {
     b.crushed();
 });
 
-test('AC-6 exhausted drive attempts leave the gun firing in range', () => {
+test('AC-6 a drive that keeps failing is retried once per Attack pass and the gun keeps firing', () => {
     const b = battle();
     let attempts = 0;
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < 60; i++) {
         b.tick();
         const move = b.drive();
         if (move?.isRunning()) {
@@ -368,9 +391,10 @@ test('AC-6 exhausted drive attempts leave the gun firing in range', () => {
             move.forceCancel(b.unit);
         }
     }
-    expect(attempts).toBe(4);
+    // [Attack] Rate=.016 is 14 ticks. Each cut-off drive creeps 24 leptons; the run ends before the cell edge.
+    expect(attempts).toBe(Math.ceil(60 / 14));
     expect(b.target.isDestroyed).toBe(false);
-    expect(b.shots.length).toBeGreaterThan(10);
+    expect(b.shots.length).toBeGreaterThan(5);
     expect(b.attack.isRunning()).toBe(true);
 });
 

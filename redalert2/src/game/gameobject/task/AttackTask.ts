@@ -60,9 +60,8 @@ export class AttackTask extends Task {
     public options: AttackOptions;
     private moveExecuted: boolean = false;
     private moveAttempts: number = 0;
-    // Range checks reset moveAttempts on every shot. Keep the same retry limit
-    // independently for drives so exhausting it still allows a range approach.
-    private driveAttempts = 0;
+    // A drive that ended blocked is tried again on the next Attack mission pass.
+    private nextDriveTick = 0;
     private drive?: MoveTargetTask;
     private rangeCheckCooldown: number = 0;
     private lastInRangeTargetPosition: Vector3 = new Vector3();
@@ -109,7 +108,7 @@ export class AttackTask extends Task {
     }
     public onTargetChange(obj: any): void {
         this.endDrive();
-        this.driveAttempts = 0;
+        this.nextDriveTick = 0;
         const attackTrait = obj.attackTrait;
         const target = this.target;
         attackTrait.setCurrentTarget(obj, target, this.game);
@@ -483,9 +482,13 @@ export class AttackTask extends Task {
         }
         if (this.drive && (!isValidTarget || this.drive.isCancelling() ||
             !isCrushableBy(targetObj, obj, this.game))) {
-            this.endDrive();
-            attackTrait.attackState = AttackState.CheckRange;
-            return !isValidTarget;
+            if (!this.drive.isCancelling()) {
+                this.endDrive();
+                attackTrait.attackState = AttackState.CheckRange;
+            }
+            if (!isValidTarget) {
+                return true;
+            }
         }
         // ceiling: a modded dug-in Magnetron drops its victim next tick.
         // Read the vehicle's victim here and the bunker's order in MagnetizedTrait.shouldLetGo.
@@ -505,7 +508,7 @@ export class AttackTask extends Task {
         // Retail Mission_Attack 0x4D4DC0 calls ApproachTarget on every pass, so a target
         // that becomes crushable while this unit stands and fires starts the drive too.
         if ((attackTrait.attackState === AttackState.CheckRange || attackTrait.attackState === AttackState.PrepareToFire) &&
-            !this.drive && this.driveAttempts <= MAX_MOVE_ATTEMPTS && isValidTarget &&
+            !this.drive && this.game.currentTick >= this.nextDriveTick && isValidTarget &&
             // ceiling: MoveTargetTask tracks a moving object. A modded Crushable
             // building needs a move to its fixed cell instead.
             obj.isVehicle() && targetObj?.isTechno() && targetObj.moveTrait &&
@@ -519,7 +522,8 @@ export class AttackTask extends Task {
             }
             moveTask = undefined;
             this.rangeCheckCooldown = 0;
-            this.driveAttempts++;
+            // ceiling: retail adds a scenario draw of 0..2 to the pass length.
+            this.nextDriveTick = this.game.currentTick + Math.trunc(this.game.rules.missionControl(Mission.Attack).rate * 900);
             this.drive = new MoveTargetTask(this.game, targetObj).setBlocking(false);
             this.children.push(this.drive);
             attackTrait.attackState = AttackState.CheckRange;
