@@ -192,14 +192,17 @@ def main(packet, stdin, stdout):
                 sample = 0
                 while proc.poll() is None:
                     now = time.monotonic()
-                    if not last or now - last > packet.get("timeout", 45):
+                    lost = not last or now - last > packet.get("timeout", 45)
+                    if lost or (measure and "limit" in packet and now - start > packet["limit"]):
                         if WIN:
                             subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
                                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
                             proc.kill()
                         else:
                             os.killpg(proc.pid, signal.SIGKILL)
-                        raise TimeoutError
+                        if lost:
+                            raise TimeoutError
+                        return None  # Leave the Popen and log contexts before reading the output.
                     if measure and not WIN and now >= sample:
                         peak = max(peak, rss(proc.pid))
                         sample = now + 1
@@ -254,6 +257,10 @@ def main(packet, stdin, stdout):
             code = child(bun + args, cwd, True)
             seconds = time.monotonic() - start
             output = log.read_bytes()
+            if code is None:
+                emit("RESULT " + save("hung", seconds=seconds,
+                                      output=base64.b64encode(zlib.compress(output)).decode()))
+                return 1
             if code == 75 and REFUSAL.search(output.decode(errors="replace")):
                 return defer("hermes guard")
             result = save("done", code=code, seconds=seconds, peak_mb=peak or None,

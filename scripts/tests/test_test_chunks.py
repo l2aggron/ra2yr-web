@@ -71,6 +71,45 @@ class Suite(unittest.TestCase):
         return c.schedule(dict(x=host, **others), files, set(), self.history, self.folder,
                           self.folder / "history", full, 2, sleep=lambda _: time.sleep(.001))
 
+    def test_limits(self):
+        remote = object.__new__(c.Remote)
+        remote.sent = True
+        remote.request = lambda mode, attempt, **job: job
+        self.history[B] = {"other": {"s": 201}}
+        self.history[C] = {"x": {"mb": 900}}
+        for file, expected in [(A, 600), (B, 804), (C, 1800), (c.TYPE, 600)]:
+            with self.subTest(file=file):
+                chunk = c.pick([file], "x", (5000, 4), self.history, set(), {})
+                self.assertEqual(remote.run(chunk, 1)["limit"], expected)
+
+    def test_start(self):
+        self.history[A]["x"]["s"] = 1
+        host = Host()
+        run = host.run
+        def observe(chunk, attempt):
+            host.start = self.log.getvalue()
+            return run(chunk, attempt)
+        host.run = observe
+        self.assertEqual(self.drive(host, [A, B, C]), 0)
+        self.assertRegex(host.start, r"\d\d:\d\d:\d\d #1 x light src/c\.test\.ts src/b\.test\.ts \+1 files")
+
+    def test_hung(self):
+        output = "discard\n" + "\n".join(f"line {i}" for i in range(25))
+        host = Host(dict(state="hung", seconds=601, output=result(output=output)["output"]))
+        before = json.dumps(self.history)
+        self.assertEqual(self.drive(host, [B, C]), 1)
+        self.assertEqual(len(host.jobs), 1)
+        self.assertEqual(json.dumps(self.history), before)
+        self.assertEqual((self.folder / "1-x.log").read_text(), output)
+        self.assertIn(f"{C} {B} hung after 601 s on x\n" + output.split("\n", 1)[1], self.log.getvalue())
+        self.assertNotIn("discard", self.log.getvalue())
+        self.assertIn("2 fail", self.log.getvalue())
+
+    def test_hung_typecheck(self):
+        host = Host(dict(state="hung", seconds=600, output=result(output="error TS123")["output"]))
+        self.assertEqual(self.drive(host, [], full=True), 1)
+        self.assertIn(f"{c.TYPE} hung after 600 s on x", self.log.getvalue())
+
     def test_sizes(self):
         def pick(mb, files, heavy=set()):
             return c.pick(files, "x", (mb, 4), self.history, heavy, {})
@@ -246,13 +285,14 @@ subprocess.Popen = local
             subprocess.run(["git", "-c", "user.name=test", "-c", "user.email=test@example.org",
                             "commit", "-qm", "test"], cwd=root, check=True)
         fake = root / ".git/bun.py"
-        fake.write_text("import sys,time\nif 'slow' in sys.argv: time.sleep(20)\nprint('ok')")
+        fake.write_text("import sys,time,os\nif 'slow' in sys.argv:\n"
+                        "    print(os.getpid(), flush=True)\n    time.sleep(20)\nprint('ok')")
 
-        def call(attempt, mode="run", slow=False):
+        def call(attempt, mode="run", slow=False, **options):
             packet = dict(code=code, run="test", checkout=str(root), lock=".git/test.lock",
                           bun=[sys.executable, str(fake)], sha="HEAD", workers=1,
                           command=["slow" if slow else "run"], timeout=2, interval=.1,
-                          attempt=attempt, mode=mode)
+                          attempt=attempt, mode=mode, **options)
             if attempt == 5:
                 packet["bun"] = [str(root / "absent-bun")]
             with subprocess.Popen([sys.executable, "-c", c.BOOT], stdin=subprocess.PIPE,
@@ -265,6 +305,8 @@ subprocess.Popen = local
                     proc.kill()
                     raise
                 lines = proc.stdout.read().decode().splitlines()
+                if "limit" in options:
+                    self.assertEqual(proc.returncode, 1)
                 if lines and lines[-1].startswith("RESULT "):
                     return json.loads(lines[-1][7:])
                 return lines
@@ -276,6 +318,14 @@ subprocess.Popen = local
         self.assertEqual(done, call(1, "query"))
         self.assertIn("STARTED", call(2, slow=True))
         self.assertEqual(call(2, "query")["state"], "lost")
+        hung = call(8, slow=True, limit=.5)
+        self.assertEqual(hung, call(8, "query"))
+        self.assertEqual(hung["state"], "hung")
+        self.assertGreaterEqual(hung["seconds"], .5)
+        runner = importlib.util.spec_from_file_location("runner", ROOT / "lib/chunk_runner.py")
+        module = importlib.util.module_from_spec(runner)
+        runner.loader.exec_module(module)
+        self.assertFalse(module.alive(int(c.output(hung))))
         self.assertEqual(call(3, "query")["state"], "cancelled")
         self.assertIn("REFUSED", call(3))
         self.assertEqual(call(5)["state"], "setup-failed")

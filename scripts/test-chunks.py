@@ -28,7 +28,7 @@ TYPE = "typecheck:entry"
 TEST = re.compile(r"(\.test|\.spec|_test|_spec)\.[cm]?[jt]sx?$")
 HEAVY = r"createHeadlessGame|gameres|readRetail|retailMap|umd|smd|\.mix\b"
 Verdict = namedtuple("Verdict", "passed skip fail kind")
-Chunk = namedtuple("Chunk", "kind files workers seconds mb")
+Chunk = namedtuple("Chunk", "kind files workers seconds mb limit", defaults=[600])
 
 
 def norm(path):
@@ -119,7 +119,10 @@ def pick(pending, host, budget, history, heavy, raised):
         workers = min(cores, len(files)) if kind == "light" else 1
         while workers > 1 and 1.15 * sum(sizes[:workers]) > limit:
             workers -= 1
-        choices.append(Chunk(kind, files, workers, total, sum(sizes[:workers])))
+        unknown = any(f != TYPE and not any(r.get("s") is not None for r in history.get(f, {}).values())
+                      for f in files)
+        seconds_limit = max(1800 if unknown else 600, 4 * total)
+        choices.append(Chunk(kind, files, workers, total, sum(sizes[:workers]), seconds_limit))
     return max(choices, key=lambda chunk: chunk.seconds, default=None)
 
 
@@ -251,7 +254,7 @@ class Remote:
                 return dict(state="setup-failed", reason=" ".join(lines))
             self.sent = True
         job = dict(command=["run", TYPE]) if chunk.kind == "typecheck" else dict(files=chunk.files)
-        return self.request("run", attempt, workers=chunk.workers, **job)
+        return self.request("run", attempt, workers=chunk.workers, limit=chunk.limit, **job)
 
     def query(self, attempt):
         return self.request("query", attempt)
@@ -297,14 +300,26 @@ def schedule(hosts, files, heavy, history, folder, path, full, wait, clock=time.
             raise ValueError(f"duplicate verdict {f}")
         ledger[f] = verdict
 
+    def progress(number, name, chunk, *details):
+        more = f"+{len(chunk.files) - 2} files" if len(chunk.files) > 2 else ""
+        print(time.strftime("%H:%M:%S"), f"#{number}", name, chunk.kind, *chunk.files[:2], more,
+              *details, flush=True)
+
     def finish(name, chunk, result, budget, number):
         nonlocal types, failed
         text = output(result)
         (folder / f"{number}-{name}.log").write_text(text, encoding="utf8")
         # The peak is sampled once a second: a shorter run gave 8 MB (2026-12-26). No number is better.
-        peak = result["peak_mb"] if result["seconds"] >= 3 else None
+        peak = result.get("peak_mb") if result["seconds"] >= 3 else None
         busy[name] += result["seconds"]
-        if chunk.kind == "typecheck":
+        if result["state"] == "hung":
+            failed = True
+            for f in chunk.files:
+                if f != TYPE:
+                    finalize(f, Verdict(0, 0, 1, "red"))
+            counts = f"hung after {result['seconds']:.0f} s on {name}"
+            errors.append(" ".join(chunk.files) + " " + counts + "\n" + "\n".join(text.splitlines()[-25:]))
+        elif chunk.kind == "typecheck":
             types = sum("error TS" in line for line in text.splitlines())
             failed |= bool(result["code"] and not types)  # tsc did not run; known errors are the baseline
             counts = f"{types} errors, exit {result['code']}"
@@ -340,11 +355,11 @@ def schedule(hosts, files, heavy, history, folder, path, full, wait, clock=time.
             counts = totals(verdicts)
         with (folder / "chunks.txt").open("a", encoding="utf8") as stream:
             print(number, name, chunk.kind, *chunk.files, file=stream)
-        more = f"+{len(chunk.files) - 2} files" if len(chunk.files) > 2 else ""
-        print(time.strftime("%H:%M:%S"), f"#{number}", name, chunk.kind, *chunk.files[:2], more, f"x{chunk.workers}",
-              f"{result['seconds']:.1f}s est {chunk.seconds:.1f}s, peak {f'{peak:.0f}' if peak else '?'} MB est {chunk.mb:.0f},",
-              counts, flush=True)
-        save(path, history)
+        progress(number, name, chunk, f"x{chunk.workers}",
+                 f"{result['seconds']:.1f}s est {chunk.seconds:.1f}s, peak {f'{peak:.0f}' if peak else '?'} MB est {chunk.mb:.0f},",
+                 counts)
+        if result["state"] == "done":
+            save(path, history)
 
     def worker(name, host):
         nonlocal attempt, last
@@ -364,6 +379,7 @@ def schedule(hosts, files, heavy, history, folder, path, full, wait, clock=time.
                     number = attempt
                     pending.difference_update(chunk.files)
                     flight[name] = chunk.files
+                    progress(number, name, chunk)
             if not chunk:
                 if pending:
                     pause(20)
@@ -378,7 +394,7 @@ def schedule(hosts, files, heavy, history, folder, path, full, wait, clock=time.
             with lock:
                 if stopped.is_set():
                     return
-                if status == "done":
+                if status in ("done", "hung"):
                     finish(name, chunk, result, budget[0], number)
                     last = clock()
                 elif status == "lost":
