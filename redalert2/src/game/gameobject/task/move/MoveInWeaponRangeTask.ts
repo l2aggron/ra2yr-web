@@ -14,7 +14,9 @@ import { bresenham } from "@/util/bresenham";
 import { FacingUtil } from "@/game/gameobject/unit/FacingUtil";
 import { Vector2 } from "@/game/math/Vector2";
 import { deckBridgeOnTile } from "@/game/map/bridgeLevel";
-export const STRAFE_CLOSE_ENOUGH = 2;
+import { GameMath } from "@/game/math/GameMath";
+import { navCom } from "@/game/team/navCom";
+import type { Tile } from "@/game/map/TileCollection";
 // The `CloseRange=yes` clauses of FootClass::Approach_Target 0x4D5690
 // (TechnoTypeClass+0x695), all in leptons.
 /** Cell centres further apart than this get no step inside the cell (dbl_7E9240, read at 0x4D5E88). */
@@ -58,6 +60,9 @@ export class MoveInWeaponRangeTask extends MoveTask {
     private weapon: any;
     private recalcMinRange: boolean = true;
     private cancelRequested: boolean = false;
+    /** The cell a Fighter heads for (SPEC-AIR-49), kept until nextFireLocationTick. */
+    private fireLocation?: Tile;
+    private nextFireLocationTick: number = 0;
     private bomberInitialLock: boolean = false;
     private rangeHelper: RangeHelper;
     private losHelper: LosHelper;
@@ -160,20 +165,57 @@ export class MoveInWeaponRangeTask extends MoveTask {
             unit.rules.locomotor === LocomotorType.Aircraft &&
             this.weapon.projectileRules.iniRot <= 1);
     }
-    isAirStrafeCloseEnough(unit: any): boolean {
-        return (this.rangeHelper.tileDistance(unit, this.targetTile) <
-            Math.min(this.weapon.range, STRAFE_CLOSE_ENOUGH));
-    }
     bomberCanReturn(unit: any): boolean {
         return (!this.bomberManeuverTile ||
             this.rangeHelper.tileDistance(unit, this.bomberManeuverTile) <= 1);
     }
-    findStrafeDestination(unit: any, targetTile: any): any {
-        // The strafe candidate is a cell, but the shooter flies over it: a bare
-        // cell would be measured on the ground and the bridge gate would refuse
-        // a pass over a deck. The flyer's own altitude rides along instead.
-        const tileFinder = new RandomTileFinder(this.game.map.tiles, this.game.map.mapBounds, targetTile as any, this.weapon.range, this.game, (tile) => this.rangeHelper.isInWeaponRange(unit, targetTile, this.weapon, this.game.rules, { rx: tile.rx, ry: tile.ry, z: tile.z + unit.position.tileElevation } as any));
-        return tileFinder.getNextTile();
+    private updateFireLocation(unit: any): void {
+        if (!this.fireLocation || this.game.currentTick >= this.nextFireLocationTick) {
+            this.fireLocation = this.pickFireLocation(unit);
+            // Mission_Attack states 1 and 5 each wait Rate plus jitter, 3 and 4 one tick each.
+            const wait = Math.trunc(this.game.rules.missionControl(Mission.Attack).rate * 900);
+            this.nextFireLocationTick = this.game.currentTick + 2 * wait + 2 +
+                this.game.generateRandomInt(0, 2) + this.game.generateRandomInt(0, 2);
+        }
+        if (this.targetTile !== this.fireLocation) {
+            this.updateTarget(this.fireLocation, false);
+        }
+    }
+    /** AircraftClass::FindFireLocation 0x4197C0, SPEC-AIR-49/50. */
+    private pickFireLocation(unit: any): Tile {
+        const tile = this.targetTileOf(this.target);
+        const movingTarget = this.target instanceof GameObject && this.target.isUnit();
+        const centre = movingTarget ? this.closeRangeTargetCoords() : this.cellCentre(tile.rx, tile.ry);
+        const destination = movingTarget ? navCom(this.target) : undefined;
+        const ref = destination ? this.cellCentre(destination.rx, destination.ry) : unit.position.getMapPosition();
+        const { tiles, mapBounds } = this.game.map;
+        const step = Coords.LEPTONS_PER_TILE;
+        for (let r = this.weapon.range * step - step; r > step; r -= step) {
+            let best: Tile | undefined;
+            let previous: Tile | undefined;
+            let nearest = Infinity;
+            for (let f = 0; f < 255; f += 16) {
+                const angle = ((f << 8) - 0x3fff) * (-2 * Math.PI / 65536);
+                const x = Math.trunc(GameMath.cos(angle) * r + centre.x);
+                const y = Math.trunc(centre.y - GameMath.sin(angle) * r);
+                const candidate = tiles.getByMapCoords(Math.trunc(x / step), Math.trunc(y / step));
+                // AirportBound passes the cell check. Skirmish skips the reveal gate.
+                if (!candidate || !mapBounds.isWithinBounds(candidate)) continue;
+                const dx = x - ref.x;
+                const dy = y - ref.y;
+                const distance = Math.trunc(GameMath.sqrt(dx * dx + dy * dy));
+                if (distance < nearest) {
+                    previous = best;
+                    best = candidate;
+                    nearest = distance;
+                }
+            }
+            if (best) {
+                return this.game.generateRandomInt(0, 99) >= 50 ? previous ?? best : best;
+            }
+        }
+        // ceiling: keep aiming at the target cell until the attack can return home on failure.
+        return tile;
     }
     hasReachedDestination(unit: any): boolean {
         if (this.closeRangeStepping) {
@@ -551,6 +593,10 @@ export class MoveInWeaponRangeTask extends MoveTask {
         }
     }
     retarget(newTarget: any, updatePath: boolean) {
+        // AttackTask also calls this when the same target moved: that keeps the fire location.
+        if (newTarget !== this.target) {
+            this.nextFireLocationTick = 0;
+        }
         const targetTile = this.targetTileOf(newTarget);
         if (this.bomberManeuverTile) {
             this.bomberQueuedTargetTile = targetTile;
@@ -579,13 +625,7 @@ export class MoveInWeaponRangeTask extends MoveTask {
             }
         }
         if (this.shouldAirStrafe(unit) && !this.isCancelling()) {
-            this.updateTarget(this.targetTileOf(this.target), false);
-            if (!this.isAirStrafeCloseEnough(unit)) {
-                const strafeDest = this.findStrafeDestination(unit, this.targetTile);
-                if (strafeDest) {
-                    this.updateTarget(strafeDest, false);
-                }
-            }
+            this.updateFireLocation(unit);
         }
         if (this.isBombingRun(unit) &&
             !this.isCancelling() &&

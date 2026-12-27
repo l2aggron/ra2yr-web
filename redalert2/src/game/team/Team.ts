@@ -1,6 +1,7 @@
 import { cellObject } from "@/game/team/cellObject";
 import { ObjectType } from "@/engine/type/ObjectType";
 import { Coords } from "@/game/Coords";
+import { isLive, navCom } from "@/game/team/navCom";
 import type { Game } from "@/game/Game";
 import { MoveToDockTask } from "@/game/gameobject/task/MoveToDockTask";
 import { AttackTask } from "@/game/gameobject/task/AttackTask";
@@ -593,24 +594,7 @@ export function canBeRecruited(obj: TeamMember, house: TeamHouse, game: TeamGame
         && game.rules.missionControl(missionOf(obj)).recruitable;
 }
 
-/** A task that has not started or runs: it is, or will be, the member's order. */
-export function isLive(task: TeamTask): boolean {
-    return task.status === TaskStatus.NotStarted || task.status === TaskStatus.Running;
-}
-
-/**
- * The NavCom (+0x5A4): the target tile of the first MoveTask of the queue that has not started or
- * runs, and no NavCom without one. Not only the first task: a running task that cannot be
- * cancelled (ExitFactoryTask, CheerTask) stays ahead of the MoveTask a send queued, and retail's
- * NavCom is set once (c:619560-619564, c:619616-619617), so the member must not read as having none.
- * ceiling: a MoveTask of that exact class only; the destination of another moving order (an
- * attack-move, a move into weapon range) is no NavCom here. Upgrade path: a destination on the unit.
- */
-function navCom(obj: TeamMember): TeamTile | undefined {
-    const task = obj.unitOrderTrait?.getTasks().find((task) => isLive(task) && task.constructor === MoveTask);
-    // `targetTile` is a TS-protected field of MoveTask; the team reads it through this structural type.
-    return task ? (task as unknown as { targetTile: TeamTile }).targetTile : undefined;
-}
+export { isLive };
 
 // Deployment and yard placement both leave movers heading elsewhere alone (c:80017-80025).
 export function canScatterForPlacement(obj: TeamMember, cell: TeamTile): boolean {

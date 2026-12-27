@@ -1,5 +1,5 @@
 {
-  "version": 17,
+  "version": 18,
   "fingerprint": {
     "AbsorbIntoBuildingTask": "11d7c68279431989549d4698",
     "AbsorbTrait": "81b0ba0b104b6f88720faa64",
@@ -281,7 +281,7 @@
     "MissionController": "d73010630fef60891cacb6c6",
     "MorphIntoTask": "f5122d3f50f676d7c23731d7",
     "MoveAsideTask": "7024f5f2c86fe1d382ae0d6f",
-    "MoveInWeaponRangeTask": "89cc86db20ed820f4656f4ba",
+    "MoveInWeaponRangeTask": "7b5c79c16d580421dca5ddb5",
     "MoveInsideTask": "df94bc20ed513404e3167634",
     "MoveOrder": "d5bcbfff6f7275a08c439d34",
     "MoveOutsideTask": "a520560dd03f96efde0201e5",
