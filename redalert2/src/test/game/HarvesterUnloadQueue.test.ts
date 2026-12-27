@@ -489,15 +489,21 @@ describe('the Chrono Miner warps to the refinery (5.5ah)', () => {
         expect(warps).toEqual([]);
     });
 
-    test('two refineries with blocked pads: it settles beside one (AC-3)', () => {
+    test.each([
+        ['one below the other', { rx: 10, ry: 26 }, { rx: 40, ry: 24 }],
+        ['side by side', { rx: 16, ry: 20 }, { rx: 10, ry: 40 }],
+    ])('two refineries with blocked pads, %s: it settles beside one (AC-3)', (_name, origin, from) => {
         const w = world();
-        const second: any = { ...w.refinery, tile: w.tileAt(10, 26), centerTile: w.tileAt(12, 27) };
+        const second: any = { ...w.refinery, tile: w.tileAt(origin.rx, origin.ry), centerTile: w.tileAt(origin.rx + 2, origin.ry + 1) };
         second.dockTrait = new DockTrait(second, w.game.map.tiles, 1, [{ x: 0, z: 0 } as any]);
         w.owner.buildings.add(second);
         w.harvester('A', PAD.rx, PAD.ry);
-        w.harvester('B', 13, 27);
-        const { unit, warps } = chronoMiner(w, 40, 24);
-        const task = new ReturnOreTask(w.game);
+        w.harvester('B', origin.rx + 3, origin.ry + 1);
+        const { unit, warps } = chronoMiner(w, from.rx, from.ry);
+        const task: any = new ReturnOreTask(w.game);
+        // The mock objects have no real world position; rank by the foundation centres.
+        task.rangeHelper.distance2 = (a: any, b: any) =>
+            (a.tile.rx + 0.5 - b.tile.rx - FOUNDATION.width / 2) ** 2 + (a.tile.ry + 0.5 - b.tile.ry - FOUNDATION.height / 2) ** 2;
         unit.unitOrderTrait.addTask(task);
         task.onStart(unit);
         for (let pass = 0; pass < 8; pass++) {

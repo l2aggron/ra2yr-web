@@ -332,11 +332,14 @@ export class ReturnOreTask extends Task {
             !building.warpedOutTrait.isActive() &&
             this.isReachableRefinery(building, unit, islandIdMap))
             .sort((a: any, b: any) => rangeHelper.distance2(unit, a) - rangeHelper.distance2(unit, b));
+        // A unit keeps the refinery whose dock it has reserved: a waiter beside a
+        // blocked pad would otherwise change refinery on every pass.
+        const reservedRefinery = refineries.find((refinery: any) => refinery.dockTrait.hasReservedDockForUnit(unit));
+        if (reservedRefinery) {
+            return reservedRefinery;
+        }
         const closestRefinery = refineries[0];
-        // The dock this unit has reserved is its own, not a taken one: without this
-        // a waiter beside a blocked pad changes refinery on every pass.
-        const availableRefinery = refineries.find((refinery: any) => refinery.dockTrait.getAvailableDockCount() > 0 ||
-            refinery.dockTrait.hasReservedDockForUnit(unit));
+        const availableRefinery = refineries.find((refinery: any) => refinery.dockTrait.getAvailableDockCount() > 0);
         if (!availableRefinery ||
             (closestRefinery &&
                 rangeHelper.tileDistance(unit, availableRefinery.centerTile) -
