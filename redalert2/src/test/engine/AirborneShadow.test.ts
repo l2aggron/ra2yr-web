@@ -34,8 +34,8 @@ function stage(batch: boolean, aircraft = false, consideredAircraft = true, noSh
         tile: { rx: 1, ry: 2, z: 1, rampType: 0 }, isSpawned: true, isCrashing: false, isDestroyed: false };
     const shadow = new AirborneShadow(unit, aircraft, body, sections, [body]);
     let deck = false;
-    function update(yaw = 0, submerged = false) {
-        shadow.update(root, root.position, yaw, { getBridgeOnTile: () => deck ? { tileElevation: 4 } : undefined }, submerged);
+    function update(yaw = 0, suppressed = false) {
+        shadow.update(root, root.position, yaw, { getBridgeOnTile: () => deck ? { tileElevation: 4 } : undefined }, suppressed);
         root.updateMatrixWorld(true);
         const casters: THREE.Mesh[] = [];
         root.traverseVisible(o => { if (o.castShadow) casters.push(o as THREE.Mesh); });
@@ -166,7 +166,7 @@ for (const batch of [false, true]) {
             expect(casters[0].geometry).toBe(deployed ? alternate[0].geometry : sections[2].geometry);
         }
     });
-    test("AC-1 AC-4 AC-5 a ship keeps its shadow on water, has none under it, and drops one when lifted, batch=" + batch, () => {
+    test("AC-1 AC-4 AC-5 AC-7 a ship keeps its shadow on water, loses it while cloaking, and drops one when lifted, batch=" + batch, () => {
         const s = stage(batch, false, false);
         const ship = Object.assign(Object.create(Vehicle.prototype), {
             gameObject: s.unit, objectRules: { naval: true }, objectArt: { imageName: "DEST", isVoxel: true, noHva: true },
@@ -174,9 +174,10 @@ for (const batch of [false, true]) {
             vxlBuilders: [], vxlBuilderFactory: s.factory, paletteRemaps: [s.palette], palette: s.palette,
         });
         const root = ship.createMainObject();
-        for (const [zone, submerged, count] of [[ZoneType.Water, false, 3], [ZoneType.Water, true, 0], [ZoneType.Air, false, 1], [ZoneType.Water, false, 3]] as const) {
+        for (const [zone, cloaking, count] of [[ZoneType.Water, false, 3], [ZoneType.Water, true, 0], [ZoneType.Air, false, 1], [ZoneType.Water, false, 3]] as const) {
             s.unit.zone = zone;
-            ship.airborneShadow?.update(root, root.position, 0, undefined, submerged);
+            Object.assign(s.unit, { cloakableTrait: { getCloakState: () => cloaking ? CloakState.Cloaking : CloakState.Uncloaked } });
+            ship.airborneShadow?.update(root, root.position, 0);
             let casters = 0;
             root.traverseVisible((o: THREE.Mesh) => { if (o.castShadow) casters++; });
             expect(casters).toBe(count);
@@ -194,7 +195,7 @@ for (const batch of [false, true]) {
         for (const [destroyed, sinker, count] of [[false, true, 3], [true, true, 0], [true, false, 3]] as const) {
             unit.isDestroyed = destroyed;
             unit.isSinker = sinker;
-            ship.updateAirborneShadow(false);
+            ship.updateAirborneShadow();
             let casters = 0;
             root.traverseVisible((o: THREE.Mesh) => { if (o.castShadow) casters++; });
             expect(casters).toBe(count);

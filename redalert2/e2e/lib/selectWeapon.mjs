@@ -221,17 +221,23 @@ const previewWeapon = (page, who, targetKey, cell, force) => page.evaluate(([nam
         : null;
 }, [who, targetKey, cell, force]);
 
-/** Keep the named ships surfaced for the whole run (SubmergibleTrait would dive them after CloakDelay). */
-const keepSurfaced = (page, keys) => page.evaluate((names) => {
-    const game = window.__ra2debug.game;
-    return names.map((key) => {
-        const ship = window.__e2eCast[key];
-        const trait = ship.submergibleTrait;
-        trait?.emerge(ship, game);
-        trait?.setCooldown(1e9);
-        return { key, surfaced: !!trait && !trait.isSubmerged() };
-    });
-}, keys);
+/** Extend only CloakDelay so a surfaced Boomer can still fire. */
+export async function keepSurfaced(page, keys) {
+    await page.evaluate(names => {
+        const { game } = window.__e2eCast;
+        for (const key of names) {
+            const cloak = window.__e2eCast[key].cloakableTrait;
+            cloak.cloakDelayMinutes = 60;
+            cloak.restartCloakDelay(game.currentTick);
+            cloak.uncloak(game, false);
+        }
+    }, keys);
+    await page.waitForFunction(names => names.every(key =>
+        window.__e2eCast[key].cloakableTrait.getCloakState() === 0), keys, { timeout: 5000 });
+    return page.evaluate(names => names.map(key => ({
+        key, surfaced: window.__e2eCast[key].cloakableTrait.getCloakState() === 0,
+    })), keys);
+}
 
 /**
  * Spawn the enemy Slave Miner as a building, with its own gun switched off in

@@ -316,7 +316,6 @@ const cloakState = (page) => page.evaluate(() => {
     const cast = window.__e2eCast;
     return (cast.subs ?? []).map((unit) => ({
         name: unit.name, cloaked: !!unit.cloakableTrait?.isCloaked(),
-        submerged: unit.submergibleTrait ? unit.submergibleTrait.isSubmerged() : null,
     }));
 });
 
@@ -428,16 +427,15 @@ export async function run({ page, config, expect, table, section, log }) {
     if (staged.naval) {
         await caption(page, 'voxel-instancing (instancing ON)\nAC-29: translucent voxels overlapping: three submerged'
             + '\nSubmarines in a row (far-behind-near blending)');
-        // A Submarine is drawn at opacity 0.5 while SUBMERGED (Vehicle.update); the
-        // cloak flag stays false for it, so the submerged flag is the translucent state.
+        // The fade reaches half opacity at Cloaked.
         const t0 = Date.now();
         let cloak = await cloakState(page);
-        while (Date.now() - t0 < CLOAK_WAIT_MS && !cloak.every((row) => row.submerged)) {
+        while (Date.now() - t0 < CLOAK_WAIT_MS && !cloak.every((row) => row.cloaked)) {
             await page.waitForTimeout(500);
             cloak = await cloakState(page);
         }
-        table('  translucent state', cloak, ['name', 'cloaked', 'submerged']);
-        expect(cloak.length === 3 && cloak.every((row) => row.submerged),
+        table('  translucent state', cloak, ['name', 'cloaked']);
+        expect(cloak.length === 3 && cloak.every((row) => row.cloaked),
             `AC-29: all three Submarines are submerged (drawn at half opacity) within ${CLOAK_WAIT_MS / 1000} s`, cloak);
         await page.waitForTimeout(4000);
     } else {

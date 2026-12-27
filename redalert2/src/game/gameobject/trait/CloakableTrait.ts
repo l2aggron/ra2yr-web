@@ -1,3 +1,4 @@
+import { VeteranAbility } from '@/game/gameobject/unit/VeteranAbility';
 import { deselectHidden } from '@/game/cloakVisibility';
 import { ObjectCloakChangeEvent } from "@/game/event/ObjectCloakChangeEvent";
 import { NotifyDamage } from "@/game/gameobject/trait/interface/NotifyDamage";
@@ -83,6 +84,10 @@ export class CloakableTrait {
         this.cloakingStages = cloakingStages;
         this.delayDuration = 0;
     }
+    // Techno.update filters the victim's traits while it is being erased.
+    get ticksWhenWarpedOut(): boolean {
+        return true;
+    }
     isCloaked(): boolean {
         return this.state === CloakState.Cloaked;
     }
@@ -124,10 +129,7 @@ export class CloakableTrait {
     /**
      * TechnoClass::Uncloak 0x7036C0: from Cloaking or Cloaked, starts
      * Uncloaking at Value = CloakingStages - 1 (Rules+0x628), stepping -1 every
-     * CloakingSpeed frames. From Uncloaking it does nothing.
-     *
-     * From Uncloaked retail does nothing either; the engine restarts the
-     * CloakDelay instead, because DecloakToFire relies on that call to keep a revealed object from cloaking.
+     * CloakingSpeed frames. From either other state it does nothing.
      */
     uncloak(context: any, audible = true): void {
         if (this.state === CloakState.Cloaking || this.state === CloakState.Cloaked) {
@@ -137,15 +139,11 @@ export class CloakableTrait {
             this.restartStageTimer(rate, context.currentTick);
             this.setState(CloakState.Uncloaking, context, audible);
         }
-        else if (this.state === CloakState.Uncloaked) {
-            this.restartCloakDelay(context.currentTick);
-        }
     }
     [NotifySpawn.onSpawn](target: any, context: any): void {
         this.restartCloakDelay(context.currentTick);
         // Game.spawnObject sets +0x3D5 from map.isWithinBounds before onSpawn.
         if (target.isVehicle() && this.cloakableByte && target.inPlayfield === false) {
-            target.submergibleTrait?.submerge(target, context);
             this.setState(CloakState.Cloaked, context);
         }
     }
@@ -156,7 +154,7 @@ export class CloakableTrait {
             this.restartCloakDelay(now);
         }
         if (this.state === CloakState.Uncloaked) {
-            if (this.isReadyToCloak(target, now) &&
+            if (!this.shouldNotBeCloaked(target, now) && this.isReadyToCloak(target, context) &&
                 (target.healthTrait.health > 100 * context.rules.audioVisual.conditionRed ||
                     context.generateRandomInt(0, 99) < 4)) {
                 this.cloak(context);
@@ -192,9 +190,7 @@ export class CloakableTrait {
                 break;
             }
             case CloakState.Cloaked:
-                // ceiling: retail uncloaks here when ShouldNotBeCloaked 0x6FBC90
-                // holds; the engine uncloaks through explicit uncloak() calls
-                // (damage, firing, sensors, parasite) instead.
+                if (this.shouldNotBeCloaked(target, now)) this.uncloak(context);
                 break;
             case CloakState.Uncloaking:
                 // ceiling: like retail 0x6FB740 this branch has no Rate 0 -> 1
@@ -221,23 +217,22 @@ export class CloakableTrait {
     dispose(): void {
         this.gameObject = undefined;
     }
-    /**
-     * TechnoClass::IsReadyToCloak 0x6FBDC0, reduced to the gates the engine
-     * ports: not while the CloakDelay runs, not while a non-building's stage is
-     * off zero, plus the engine's own submerge and temporal gates.
-     * ceiling: retail also refuses while the target is in range; not ported.
-     */
-    private isReadyToCloak(target: any, now: number): boolean {
-        if (this.delayTimeLeft(now) > 0) {
-            return false;
-        }
-        if (!target.isBuilding() && this.stage.value !== 0) {
-            return false;
-        }
-        if (target.isVehicle() && target.submergibleTrait && !target.submergibleTrait.isSubmerged()) {
-            return false;
-        }
-        return !target.temporalTrait.getTarget();
+    private isParalyzed(target: any, now: number): boolean {
+        return !!target.parasiteableTrait?.isParalyzed() || now < (target.unitOrderTrait?.paralyzedUntil ?? 0);
+    }
+    /** 0x6FBC90 and the first gate of 0x6FB740. */
+    private shouldNotBeCloaked(target: any, now: number): boolean {
+        // ceiling: robot control is the only deactivation source until EMP is simulated.
+        return !target.veteranTrait?.hasVeteranAbility(VeteranAbility.CLOAK) &&
+            (!!target.robotControlTrait?.isOffline() || this.isParalyzed(target, now) ||
+                !!target.warpedOutTrait?.isActive() || !!target.temporalTrait.getTarget());
+    }
+    /** TechnoClass::IsReadyToCloak 0x6FBDC0. */
+    private isReadyToCloak(target: any, context: any): boolean {
+        const attack = target.attackTrait;
+        return !attack?.isOnCooldown(target) && !attack?.isCurrentTargetInRange(target, context) &&
+            (target.isBuilding() || this.stage.value === 0) && this.delayTimeLeft(context.currentTick) === 0 &&
+            !target.magnetizedTrait?.isLifted() && (target.onBridge || !(target.tileElevation > 0));
     }
     private setState(state: CloakState, context: any, audible = false): void {
         this.state = state;

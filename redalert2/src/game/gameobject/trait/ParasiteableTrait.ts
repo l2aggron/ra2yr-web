@@ -421,11 +421,7 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
         // rather than TechnoClass::GetROF, so veterancy never scales the stun.
         const stunTicks = 3 * weapon.rules.rof;
         parasite.unitOrderTrait.addTaskToFront(new WaitTicksTask(stunTicks).setCancellable(false));
-        if (parasite.isVehicle() && parasite.submergibleTrait) {
-            parasite.submergibleTrait.emerge(parasite, gameState);
-            parasite.cloakableTrait?.uncloak(gameState);
-            parasite.submergibleTrait.setCooldown(stunTicks);
-        }
+        parasite.unitOrderTrait.paralyzedUntil = gameState.currentTick + stunTicks;
     }
     // The placement half of retail's ParasiteClass::ExitUnit 0x62A4A0. The start
     // cell is the host's octant neighbour for a Naval parasite and the host's

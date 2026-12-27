@@ -12,7 +12,6 @@ import { GunnerTrait } from "@/game/gameobject/trait/GunnerTrait";
 import { OpenToppedTrait } from "@/game/gameobject/trait/OpenToppedTrait";
 import { ParasiteableTrait } from "@/game/gameobject/trait/ParasiteableTrait";
 import { CrashableTrait } from "@/game/gameobject/trait/CrashableTrait";
-import { SubmergibleTrait } from "@/game/gameobject/trait/SubmergibleTrait";
 import { LocomotorType } from "@/game/type/LocomotorType";
 import { HoverBobTrait } from "@/game/gameobject/trait/HoverBobTrait";
 import { CrateBonuses, pushUnitHashFields, unitHashFieldsState } from "@/game/gameobject/unit/CrateBonuses";
@@ -87,7 +86,6 @@ export class Vehicle extends Techno {
     public openToppedTrait?: OpenToppedTrait;
     public turretTrait?: TurretTrait;
     public parasiteableTrait?: ParasiteableTrait;
-    public submergibleTrait?: SubmergibleTrait;
     public tilterTrait?: TilterTrait;
     get isMoving(): boolean {
         return this.moveTrait.isMoving();
@@ -140,10 +138,6 @@ export class Vehicle extends Techno {
         if (rules.parasiteable) {
             vehicle.parasiteableTrait = new ParasiteableTrait(vehicle);
             vehicle.traits.add(vehicle.parasiteableTrait);
-        }
-        if (rules.naval && rules.underwater) {
-            vehicle.submergibleTrait = new SubmergibleTrait();
-            vehicle.traits.add(vehicle.submergibleTrait);
         }
         if (rules.locomotor === LocomotorType.Hover) {
             vehicle.traits.add(new HoverBobTrait());

@@ -19,7 +19,6 @@ export interface WakeState {
     underwater: boolean;
     onBridge: boolean;
     moving: boolean;
-    submerged: boolean;
     inWater: boolean;
 }
 
@@ -37,7 +36,7 @@ export type WakeCadence =
  * emitter at the art SpawnDelay.
  */
 export function wakeCadence(state: WakeState, spawnDelay: number): WakeCadence {
-    if (!state.moving || state.submerged || !state.inWater) {
+    if (!state.moving || !state.inWater) {
         return { kind: "none" };
     }
     if (state.locomotor === LocomotorType.Ship) {
@@ -68,7 +67,6 @@ export class ShipWakeTrailPlugin {
     private renderableManager?: any;
     private trailerFx?: TrailerSmokeFx;
     private lastMoving?: boolean;
-    private lastSubmerged?: boolean;
     private lastInWater?: boolean;
     private lastTick?: number;
     /**
@@ -101,7 +99,6 @@ export class ShipWakeTrailPlugin {
             this.trailPos.z -= hoverHeight;
         }
         const isMoving = this.gameObject.moveTrait.isMoving();
-        const isSubmerged = !!this.gameObject.submergibleTrait?.isSubmerged();
         const isInWater = this.gameObject.zone === ZoneType.Water &&
             this.gameObject.tile.landType === LandType.Water;
         const cadence = wakeCadence({
@@ -109,7 +106,6 @@ export class ShipWakeTrailPlugin {
             underwater: !!this.gameObject.rules.underwater,
             onBridge: !!this.gameObject.onBridge,
             moving: isMoving,
-            submerged: isSubmerged,
             inWater: isInWater,
         }, this.gameObject.art.spawnDelay);
         if (locomotor === LocomotorType.Ship) {
@@ -117,11 +113,9 @@ export class ShipWakeTrailPlugin {
             return;
         }
         const movingChanged = isMoving !== this.lastMoving;
-        const submergedChanged = isSubmerged !== this.lastSubmerged;
         const waterChanged = isInWater !== this.lastInWater;
-        if (movingChanged || submergedChanged || waterChanged) {
+        if (movingChanged || waterChanged) {
             this.lastMoving = isMoving;
-            this.lastSubmerged = isSubmerged;
             this.lastInWater = isInWater;
             if (cadence.kind === "trailer") {
                 if (this.trailerFx) {

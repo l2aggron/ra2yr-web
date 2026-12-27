@@ -1,3 +1,4 @@
+import { CloakState } from '@/game/gameobject/trait/CloakableTrait';
 import { describe, expect, test } from 'bun:test';
 // Weapon / trait modules sit in an import cycle; HarvesterTrait first gives the app's load order.
 import '@/game/gameobject/trait/HarvesterTrait';
@@ -1223,7 +1224,10 @@ function techno(name: string, kind: Kind, o: Opts = {}): any {
         deployerTrait: { isDeployed: () => false },
     };
     if (kind === 'vehicle' && rules.naval && rules.underwater) {
-        obj.submergibleTrait = { isSubmerged: () => !!o.submerged };
+        obj.cloakableTrait = {
+            isCloaked: () => false,
+            getCloakState: () => o.submerged ? CloakState.Cloaking : CloakState.Uncloaked,
+        };
     }
     if ((kind === 'vehicle' || kind === 'aircraft') && rules.parasiteable) {
         obj.parasiteableTrait = { isInfested: () => false };

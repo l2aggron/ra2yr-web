@@ -48,6 +48,8 @@ interface WaypointPath {
 }
 export class UnitOrderTrait implements NotifyTick, NotifyOwnerChange, NotifyTeleport {
     private gameObject: GameObject;
+    /** ExitUnit 0x62A4A0 paralysis expires independently of task execution. */
+    paralyzedUntil = 0;
     private orders: Order[] = [];
     private queuedOrders = new Set<Order>();
     private tasks: Task[] = [];
@@ -332,10 +334,10 @@ export class UnitOrderTrait implements NotifyTick, NotifyOwnerChange, NotifyTele
             out.push(task.status);
             if (task.getSimulationFields) out.push(...task.getSimulationFields());
         }
-        out.push(this.waypointPath ? this.waypointPath.waypoints.length : -1);
+        out.push(this.paralyzedUntil, this.waypointPath ? this.waypointPath.waypoints.length : -1);
         return fnv32a(out);
     }
-    debugGetState(): { orders: number[]; queuedOrders: number; tasks: number[]; taskFields?: number[][]; waypoints: number } {
+    debugGetState(): { orders: number[]; queuedOrders: number; tasks: number[]; taskFields?: number[][]; waypoints: number; paralyzedUntil: number } {
         return {
             orders: this.orders.map((order) => Number(order.orderType)),
             queuedOrders: this.queuedOrders.size,
@@ -343,6 +345,7 @@ export class UnitOrderTrait implements NotifyTick, NotifyOwnerChange, NotifyTele
             ...(this.tasks.some(task => task.getSimulationFields) && {
                 taskFields: this.tasks.map(task => task.getSimulationFields?.() ?? []),
             }),
+            paralyzedUntil: this.paralyzedUntil,
             waypoints: this.waypointPath ? this.waypointPath.waypoints.length : -1,
         };
     }

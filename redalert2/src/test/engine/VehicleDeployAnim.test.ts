@@ -178,3 +178,13 @@ test('AC-5 a new order between renders starts a separate reverse animation', () 
     expect(sounds).toHaveLength(2);
     expect(frames()).toEqual([0, 11, 9, 20]);
 });
+
+test('5.5ai a vehicle being erased stays half transparent until the erasing ends', () => {
+    const s = stage();
+    let erasing = false;
+    const seen: number[] = [];
+    s.unit.warpedOutTrait = { isActive: () => erasing };
+    s.vehicle.vxlBuilders = [{ setOpacity: (value: number) => seen.push(value), setShadow() {}, dispose() {} }];
+    for (erasing of [false, true, false]) s.vehicle.update(0);
+    expect(seen).toEqual([1, 0.5, 1]);
+});

@@ -55,12 +55,12 @@ export class AirborneShadow {
         this.deployed = { root, frame: snapshot(body, sections, index) };
     }
 
-    update(parent: THREE.Object3D, position: THREE.Vector3, facing: number, occupation?: BridgeTileOccupation, submerged = false): void {
+    update(parent: THREE.Object3D, position: THREE.Vector3, facing: number, occupation?: BridgeTileOccupation, suppressed = false): void {
         const u = this.unit;
         const frame = this.deployed?.root.visible ? this.deployed.frame : this.normal;
         const flyer = this.half || u.zone === ZoneType.Air;
-        const hidden = submerged || u.rules.noShadow || (flyer && (u.isDestroyed ||
-            (u.cloakableTrait?.getCloakState() ?? CloakState.Uncloaked) !== CloakState.Uncloaked));
+        const hidden = suppressed || u.rules.noShadow || (flyer && u.isDestroyed) ||
+            (u.cloakableTrait?.getCloakState() ?? CloakState.Uncloaked) !== CloakState.Uncloaked;
         const project = flyer && frame && u.isSpawned && u.limboData == null && !hidden;
         const bodyCasts = !project && !hidden;
         if (bodyCasts !== this.bodyCasts) {

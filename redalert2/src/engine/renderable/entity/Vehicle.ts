@@ -2,7 +2,8 @@ import type { Anim } from "./Anim";
 import type { DeployerTrait } from "@/game/gameobject/trait/DeployerTrait";
 import { AirborneShadow } from "./unit/AirborneShadow";
 import { cloakOpacity } from "@/engine/renderable/entity/plugin/ObjectCloakPlugin";
-import { CloakVisualLevel } from "@/game/gameobject/trait/CloakableTrait";
+import { isSubmerged } from "@/game/cloakVisibility";
+import { CloakState, CloakVisualLevel } from "@/game/gameobject/trait/CloakableTrait";
 import * as LiangBarsky from "liang-barsky";
 import * as GameVehicle from "@/game/gameobject/Vehicle";
 import * as Coords from "@/game/Coords";
@@ -96,11 +97,8 @@ interface GameObjectInterface extends TintedObject {
         isActive(): boolean;
     };
     cloakableTrait?: {
-        getCloakState(): import("@/game/gameobject/trait/CloakableTrait").CloakState;
+        getCloakState(): CloakState;
         getVisualLevel(): CloakVisualLevel;
-    };
-    submergibleTrait?: {
-        isSubmerged(): boolean;
     };
     rocking?: {
         facing: number;
@@ -237,9 +235,8 @@ export class Vehicle {
     rotorSectionNames?: Set<string>;
     lastTinted?: boolean;
     lastRobotOffline?: boolean;
-    lastWarpedOut?: boolean;
     lastCloakOpacity?: number;
-    lastSubmerged?: boolean;
+    lastCloakState?: CloakState;
     lastRockingSeq?: number;
     lastSquidGrabbed?: boolean;
     lastTilt?: {
@@ -410,21 +407,21 @@ export class Vehicle {
         var ro = !!this.gameObject.robotControlTrait?.isOffline(), roChanged = ro !== this.lastRobotOffline;
         (this.lastRobotOffline = ro), roChanged && this.updateBaseLight();
         var n = this.highlightAnimRunner.shouldUpdate();
-        var o = this.gameObject.warpedOutTrait.isActive(), l = o !== this.lastWarpedOut;
-        this.lastWarpedOut = o;
-        var c = cloakOpacity(this.gameObject.cloakableTrait?.getVisualLevel()), h = c !== this.lastCloakOpacity;
-        this.lastCloakOpacity = c;
-        let u = this.gameObject.submergibleTrait?.isSubmerged();
-        e = u !== this.lastSubmerged;
-        if (((this.lastSubmerged = u), l || h || e)) {
-            let t = Math.min(c, o || u ? 0.5 : 1);
-            this.shpRenderable?.setOpacity(t),
-                this.shpRenderable?.setFlat(!!u),
-                this.vxlBuilders.forEach((e) => {
-                    e.setOpacity(t);
-                    if (!this.airborneShadow) e.setShadow(!u);
-                }),
-                this.placeholder?.setOpacity(t);
+        const cloak = this.gameObject.cloakableTrait;
+        const state = cloak?.getCloakState() ?? CloakState.Uncloaked;
+        const opacity = Math.min(cloakOpacity(cloak?.getVisualLevel()), this.gameObject.warpedOutTrait.isActive() ? 0.5 : 1);
+        if (state !== this.lastCloakState || opacity !== this.lastCloakOpacity) {
+            this.lastCloakState = state;
+            this.lastCloakOpacity = opacity;
+            const casts = state === CloakState.Uncloaked;
+            this.shpRenderable?.setOpacity(opacity);
+            this.shpRenderable?.setFlat(isSubmerged(this.gameObject));
+            this.shpRenderable?.setShadowVisible(casts);
+            for (const builder of this.vxlBuilders) {
+                builder.setOpacity(opacity);
+                if (!this.airborneShadow) builder.setShadow(casts);
+            }
+            this.placeholder?.setOpacity(opacity);
         }
         if ((t || a || s || n || roChanged) &&
             (n && this.highlightAnimRunner.tick(i),
@@ -543,11 +540,11 @@ export class Vehicle {
         if (this.gameObject.deployerTrait && this.posObj && this.renderableManager) {
             this.updateDeployAnim();
         }
-        this.updateAirborneShadow(!!u);
+        this.updateAirborneShadow();
     }
-    private updateAirborneShadow(submerged: boolean): void {
+    private updateAirborneShadow(): void {
         this.airborneShadow?.update(this.posObj, this.getPosition(), this.lastDirection ?? this.gameObject.direction,
-            this.deckNeighbourhood?.tileOccupation, submerged || !!this.deployAnim ||
+            this.deckNeighbourhood?.tileOccupation, !!this.deployAnim ||
                 // Retail skips the shadow call WHILE IsSinking (SPEC-SHDW-27).
                 (this.gameObject.isDestroyed && this.isSinker()));
     }
@@ -827,7 +824,7 @@ export class Vehicle {
         let a = (this.posObj = new THREE.Object3D());
         (a.matrixAutoUpdate = !1), a.add(e), t.add(a);
         this.airborneShadow?.update(a, this.getPosition(), this.gameObject.direction,
-            this.deckNeighbourhood?.tileOccupation, !!this.gameObject.submergibleTrait?.isSubmerged());
+            this.deckNeighbourhood?.tileOccupation);
     }
     updateBridgeRenderOrder() {
         // Airborne units (aircraft) fly OVER a high bridge and must render above its

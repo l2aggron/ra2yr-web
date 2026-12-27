@@ -369,7 +369,6 @@ import { CloakSensorMap } from '@/game/player/CloakSensorMap';
 import { SharedDetectCloakTrait } from '@/game/trait/SharedDetectCloakTrait';
 import { SharedDetectDisguiseTrait as PlayerSharedDetectDisguiseTrait } from '@/game/player/trait/SharedDetectDisguiseTrait';
 import { SharedDetectDisguiseTrait } from '@/game/trait/SharedDetectDisguiseTrait';
-import { ShipSubmergeChangeEvent } from '@/game/event/ShipSubmergeChangeEvent';
 import { SlaveMinerTrait } from '@/game/gameobject/trait/SlaveMinerTrait';
 import { Smudge } from '@/game/gameobject/Smudge';
 import { SpawnDebrisTrait } from '@/game/gameobject/trait/SpawnDebrisTrait';
@@ -384,7 +383,6 @@ import { StalemateDetectEvent } from '@/game/event/StalemateDetectEvent';
 import { StalemateDetectTrait } from '@/game/trait/StalemateDetectTrait';
 import { StandingMissionTask } from '@/game/gameobject/task/StandingMission';
 import { StopOrder } from '@/game/order/StopOrder';
-import { SubmergibleTrait } from '@/game/gameobject/trait/SubmergibleTrait';
 import { SuperWeapon } from '@/game/SuperWeapon';
 import { SuperWeaponActivateEvent } from '@/game/event/SuperWeaponActivateEvent';
 import { SuperWeaponEffect } from '@/game/superweapon/SuperWeaponEffect';
@@ -963,7 +961,6 @@ export const classes = new Map<string, Function>([
     ['SharedDetectCloakTrait', SharedDetectCloakTrait],
     ['PlayerSharedDetectDisguiseTrait', PlayerSharedDetectDisguiseTrait],
     ['SharedDetectDisguiseTrait', SharedDetectDisguiseTrait],
-    ['ShipSubmergeChangeEvent', ShipSubmergeChangeEvent],
     ['SlaveMinerTrait', SlaveMinerTrait],
     ['Smudge', Smudge],
     ['SpawnDebrisTrait', SpawnDebrisTrait],
@@ -978,7 +975,6 @@ export const classes = new Map<string, Function>([
     ['StalemateDetectTrait', StalemateDetectTrait],
     ['StandingMissionTask', StandingMissionTask],
     ['StopOrder', StopOrder],
-    ['SubmergibleTrait', SubmergibleTrait],
     ['SuperWeapon', SuperWeapon],
     ['SuperWeaponActivateEvent', SuperWeaponActivateEvent],
     ['SuperWeaponEffect', SuperWeaponEffect],

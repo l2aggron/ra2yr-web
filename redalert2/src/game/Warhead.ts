@@ -75,7 +75,6 @@ interface TechnoObject extends GameObject {
     unitOrderTrait: UnitOrderTrait;
     missileSpawnTrait?: MissileSpawnTrait;
     crashableTrait?: CrashableTrait;
-    submergibleTrait?: SubmergibleTrait;
     delayedKillTrait?: DelayedKillTrait;
     attackTrait?: { isAnsweringHit(): boolean };
     crateBonuses: CrateBonuses;
@@ -97,6 +96,8 @@ interface HealthTrait {
     healBy(amount: number, healer: GameObject | undefined, gameWorld: GameWorld): void;
 }
 interface GameObjectRules {
+    naval?: boolean;
+    underwater?: boolean;
     toProtect?: boolean;
     armor: ArmorType;
     warpable: boolean;
@@ -232,8 +233,6 @@ interface MissileSpawnTrait {
 }
 interface CrashableTrait {
     crash(source?: WeaponInfo): void;
-}
-interface SubmergibleTrait {
 }
 interface DelayedKillTrait {
     isActive(): boolean;
@@ -1017,7 +1016,7 @@ export class Warhead {
         }
         if (this.rules.conventional && zone === ZoneType.Water) {
             if (!directHitTarget || directHitTarget.isBuilding() ||
-                (directHitTarget.isVehicle() && (directHitTarget as TechnoObject).submergibleTrait)) {
+                (directHitTarget.isVehicle() && directHitTarget.rules.naval && directHitTarget.rules.underwater)) {
                 const splashList = gameWorld.rules.combatDamage.splashList;
                 const index = MathUtils.clamp(Math.floor(damage / 50), 0, splashList.length - 1);
                 return splashList[index];

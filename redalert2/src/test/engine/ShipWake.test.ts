@@ -65,7 +65,7 @@ interface Scene {
     unit: any;
 }
 
-function scene(rules: TechnoRules, { onBridge = false, submerged = false } = {}): Scene {
+function scene(rules: TechnoRules, { onBridge = false } = {}): Scene {
     let tick = 0;
     const unit: any = {
         rules,
@@ -75,7 +75,6 @@ function scene(rules: TechnoRules, { onBridge = false, submerged = false } = {})
         zone: ZoneType.Water,
         onBridge,
         moveTrait: { isMoving: () => true },
-        submergibleTrait: rules.underwater ? { isSubmerged: () => submerged } : undefined,
     };
     const generalRules = {
         general: { hover: { height: 10 } },
@@ -129,7 +128,7 @@ describe('Ship wake gate (SPEC-LOCO-27)', () => {
     });
 
     test('AC-3: a surfaced Underwater=yes Ship (SUB) moving on water for 80 ticks spawns no wake', () => {
-        const s = scene(technoRules(SUB, 'SUB'), { submerged: false });
+        const s = scene(technoRules(SUB, 'SUB'));
         run(s, 0, 80);
         expect(wakeSources(s)).toBe(0);
     });
@@ -167,7 +166,7 @@ describe('Ship wake gate (SPEC-LOCO-27)', () => {
 });
 
 describe('wakeCadence / wakeTicksBetween (the pure gate)', () => {
-    const moving = { moving: true, submerged: false, inWater: true, onBridge: false, underwater: false };
+    const moving = { moving: true, inWater: true, onBridge: false, underwater: false };
 
     test('Ship: 8-tick cadence, none for Underwater=yes or on a bridge', () => {
         expect(wakeCadence({ ...moving, locomotor: LocomotorType.Ship }, 3)).toEqual({ kind: 'ticks', interval: 8 });
@@ -175,11 +174,10 @@ describe('wakeCadence / wakeTicksBetween (the pure gate)', () => {
         expect(wakeCadence({ ...moving, locomotor: LocomotorType.Ship, onBridge: true }, 3)).toEqual({ kind: 'none' });
     });
 
-    test('Hover: trailer at the art SpawnDelay; nobody wakes standing still, submerged or off water', () => {
+    test('Hover: trailer at the art SpawnDelay; nobody wakes standing still or off water', () => {
         expect(wakeCadence({ ...moving, locomotor: LocomotorType.Hover }, 3)).toEqual({ kind: 'trailer', spawnDelay: 3 });
         for (const locomotor of [LocomotorType.Ship, LocomotorType.Hover]) {
             expect(wakeCadence({ ...moving, locomotor, moving: false }, 3)).toEqual({ kind: 'none' });
-            expect(wakeCadence({ ...moving, locomotor, submerged: true }, 3)).toEqual({ kind: 'none' });
             expect(wakeCadence({ ...moving, locomotor, inWater: false }, 3)).toEqual({ kind: 'none' });
         }
     });

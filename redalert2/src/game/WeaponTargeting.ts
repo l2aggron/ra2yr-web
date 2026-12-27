@@ -1,4 +1,4 @@
-import { hiddenByCloak } from '@/game/cloakVisibility';
+import { hiddenByCloak, isSubmerged } from '@/game/cloakVisibility';
 import { StanceType } from "@/game/gameobject/infantry/StanceType";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { LandTargeting } from "@/game/type/LandTargeting";
@@ -63,9 +63,6 @@ interface GameObject {
     mindControllableTrait?: any;
     warpedOutTrait?: {
         isInvulnerable(): boolean;
-    };
-    submergibleTrait?: {
-        isSubmerged(): boolean;
     };
     isUnit(): boolean;
     isInfantry(): boolean;
@@ -147,7 +144,7 @@ export function selectNavalTargeting(shooter: { rules: { navalTargeting: NavalTa
     const underwater = !!rules.underwater;
     switch (shooter.rules.navalTargeting) {
         case NavalTargeting.UnderwaterNever:
-            return underwater && target.submergibleTrait?.isSubmerged() ? -1 : 0;
+            return isSubmerged(target) ? -1 : 0;
         case NavalTargeting.UnderwaterSecondary:
             return underwater ? 1 : 0;
         case NavalTargeting.UnderwaterOnly:

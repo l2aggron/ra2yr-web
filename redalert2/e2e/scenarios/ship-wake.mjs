@@ -19,9 +19,8 @@
 //
 // The scene: two parallel water lanes three rows apart, near the MCV, every
 // cell free, floatable and bridgeless. The DEST sails its lane first while
-// the SUB waits; then the SUB sails its lane. The SUB's submerge cooldown is
-// pushed out so it stays surfaced (SubmergibleTrait would dive it after
-// CloakDelay=.02 min, 18 ticks). Both lanes are revealed and framed before the
+// the SUB waits; then the SUB sails its lane. The SUB has an extended CloakDelay
+// so it stays surfaced. Both lanes are revealed and framed before the
 // action.
 //
 // Evidence, all in the page:
@@ -42,6 +41,7 @@ import {
     ObjectType, LandType, OrderType, spawnCast, revealCast, frameCast,
     markAction, caption, orderUnitsAtTile,
 } from '../lib/game.mjs';
+import { keepSurfaced } from '../lib/selectWeapon.mjs';
 import { gameSpeedState } from '../lib/browser.mjs';
 
 export const description =
@@ -115,7 +115,7 @@ const installRecorder = (page) => page.evaluate(([ZONE_W, WATER]) => {
         moving: !!unit.moveTrait.isMoving(),
         water: unit.zone === ZONE_W && unit.tile.landType === WATER,
         onBridge: !!unit.onBridge,
-        submerged: !!unit.submergibleTrait?.isSubmerged(),
+        submerged: !!unit.rules.underwater && !!unit.cloakableTrait?.getCloakState(),
         rx: unit.tile.rx,
         ry: unit.tile.ry,
     });
@@ -200,13 +200,7 @@ export async function run({ page, config, expect, table, section, log }) {
     }, { anchor: lanes.dest.from });
     log(`  cast ${JSON.stringify(cast)}`);
     // Keep the SUB surfaced for the whole run.
-    const surfaced = await page.evaluate(() => {
-        const game = window.__ra2debug.game;
-        const sub = window.__e2eCast.sub;
-        sub.submergibleTrait.emerge(sub, game);
-        sub.submergibleTrait.setCooldown(1e9);
-        return !sub.submergibleTrait.isSubmerged();
-    });
+    const [{ surfaced }] = await keepSurfaced(page, ['sub']);
     expect(cast.dest[2] === lanes.dest.from.rx && cast.dest[3] === lanes.dest.from.ry
         && cast.sub[2] === lanes.sub.from.rx && cast.sub[3] === lanes.sub.from.ry,
     'both actors stand on the start cells of their lanes', { cast, lanes });

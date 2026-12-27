@@ -50,7 +50,6 @@ import { FactoryTrait, FactoryStatus, FactoryDoorStage } from '@/game/gameobject
 import { FactoryType } from '@/game/rules/TechnoRules';
 import { CloakableTrait, CloakState } from '@/game/gameobject/trait/CloakableTrait';
 import { DisguiseTrait } from '@/game/gameobject/trait/DisguiseTrait';
-import { SubmergibleTrait } from '@/game/gameobject/trait/SubmergibleTrait';
 import { AutoRepairTrait } from '@/game/gameobject/trait/AutoRepairTrait';
 import { BerserkTrait } from '@/game/gameobject/trait/BerserkTrait';
 import { WarpedOutTrait } from '@/game/gameobject/trait/WarpedOutTrait';
@@ -542,6 +541,7 @@ const TABLE: TraitCase[] = [
             });
         },
         fields: [
+            { field: 'paralyzedUntil', stateKey: 'paralyzedUntil', mutate: (t) => t.paralyzedUntil = 42 },
             { field: 'orders length', stateKey: 'orders', mutate: (t) => t.orders.push({ orderType: OrderType.Move }) },
             { field: 'orders orderType', stateKey: 'orders', mutate: (t) => (t.orders[0].orderType = OrderType.Attack) },
             { field: 'queuedOrders size', stateKey: 'queuedOrders', mutate: (t) => t.queuedOrders.add(t.orders[0]) },
@@ -865,15 +865,6 @@ const TABLE_REST: TraitCase[] = [
             { field: 'fakeBlinkStartTick', stateKey: 'fakeBlinkStartTick', mutate: (t) => bump(t, 'fakeBlinkStartTick') },
             { field: 'fakeBlinkTime', stateKey: 'fakeBlinkTime', mutate: (t) => bump(t, 'fakeBlinkTime') },
             { field: 'disguisedAtTick', stateKey: 'disguisedAtTick', mutate: (t) => bump(t, 'disguisedAtTick') },
-        ],
-    },
-    {
-        ac: 'AC-2',
-        name: 'SubmergibleTrait',
-        make: () => set(new SubmergibleTrait(), { isActive: false, cooldownTicks: 20 }),
-        fields: [
-            { field: 'isActive', stateKey: 'isActive', mutate: (t) => flip(t, 'isActive') },
-            { field: 'cooldownTicks', stateKey: 'cooldownTicks', mutate: (t) => (t.cooldownTicks = undefined) },
         ],
     },
     {

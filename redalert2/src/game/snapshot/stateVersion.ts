@@ -11,4 +11,5 @@
 // 27: a cloak change event records whether the transition plays CloakSound.
 // 28: IonBlastEvent carries the target tile of the Dominator shockwave.
 // 29: houses count cloak sensors per cell and mobile sensors remember their contribution.
-export const STATE_VERSION = 29;
+// 30: derive submersion from cloak state and store the parasite paralysis deadline.
+export const STATE_VERSION = 30;

@@ -12,7 +12,6 @@ export enum EventType {
     ObjectDisguiseChange = 10,
     ObjectCloakChange = 11,
     ObjectAttacked = 12,
-    ShipSubmergeChange = 13,
     BridgeRepair = 14,
     BuildStatusChange = 15,
     BuildingPlace = 16,

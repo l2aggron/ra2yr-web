@@ -4,6 +4,8 @@ import { describe, expect, test } from 'bun:test';
 import { ParasiteableTrait } from '@/game/gameobject/trait/ParasiteableTrait';
 import { NotifyTeleport } from '@/game/gameobject/trait/interface/NotifyTeleport';
 import { NotifyAttack } from '@/game/gameobject/trait/interface/NotifyAttack';
+import { CloakableTrait, CloakState } from '@/game/gameobject/trait/CloakableTrait';
+import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 import { NotifyHeal } from '@/game/gameobject/trait/interface/NotifyHeal';
 
 // Task yr-drone-eject-stun-duration: retail's ParasiteClass::ExitUnit
@@ -25,10 +27,9 @@ function countTicks(task: any): number {
     return ticks;
 }
 
-function setup(rof: number, options: { submergible?: boolean; rofGetter?: number; route?: 'teleport' | 'sonic' | 'navalHeal' } = {}) {
+function setup(rof: number, options: { rofGetter?: number; route?: 'teleport' | 'sonic' | 'navalHeal' } = {}) {
     const route = options.route ?? 'teleport';
     const tasks: any[] = [];
-    const cooldowns: number[] = [];
     const parasite: any = {
         rules: { organic: false, naval: route === 'navalHeal', speedType: 'Track' },
         isDestroyed: false,
@@ -40,12 +41,6 @@ function setup(rof: number, options: { submergible?: boolean; rofGetter?: number
         resetGuardModeToIdle: () => undefined,
         unitOrderTrait: { addTaskToFront: (task: any) => tasks.push(task) },
     };
-    if (options.submergible) {
-        parasite.submergibleTrait = {
-            emerge: () => undefined,
-            setCooldown: (ticks: number) => cooldowns.push(ticks),
-        };
-    }
     // A tile-shaped object rather than a bare string, since every route here
     // (teleport, sonic, naval heal) runs evictOrDestroyParasite's search
     // (ParasiteableTrait.findExitTile).
@@ -58,6 +53,9 @@ function setup(rof: number, options: { submergible?: boolean; rofGetter?: number
         isAircraft: () => false,
     };
     const gameState: any = {
+        currentTick: 7,
+        rules: { audioVisual: { conditionRed: 0.25 } },
+        events: { dispatch: () => {} },
         map: {
             terrain: {
                 getPassableSpeed: () => 1,
@@ -78,6 +76,18 @@ function setup(rof: number, options: { submergible?: boolean; rofGetter?: number
     };
     if (options.rofGetter !== undefined) {
         Object.defineProperty(weapon, 'rof', { get: () => options.rofGetter });
+    }
+    Object.assign(parasite, {
+        isBuilding: () => false, healthTrait: { health: 100 }, tileElevation: 0,
+        temporalTrait: { getTarget: () => undefined },
+    });
+    Object.assign(parasite.rules, { underwater: true, cloakingSpeed: 1 });
+    const cloak = parasite.cloakableTrait = new CloakableTrait(parasite, 0, 9);
+    cloak.cloak(gameState);
+    gameState.currentTick = 12;
+    for (let i = 0; i < 5; i++) {
+        cloak[NotifyTick.onTick](parasite, gameState);
+        gameState.currentTick++;
     }
     const trait = new ParasiteableTrait(host);
     trait.infest(parasite, weapon);
@@ -105,7 +115,7 @@ function setup(rof: number, options: { submergible?: boolean; rofGetter?: number
         default:
             trait[NotifyTeleport.onBeforeTeleport](host, gameState, 'fromTile', 'toTile');
     }
-    return { tasks, cooldowns };
+    return { tasks, parasite, cloak, gameState };
 }
 
 describe('ParasiteableTrait stuns an evicted parasite for 3 x the infesting weapon ROF', () => {
@@ -127,11 +137,14 @@ describe('ParasiteableTrait stuns an evicted parasite for 3 x the infesting weap
         expect(ticks).not.toBe(150);
     });
 
-    test('AC-3: a submergible parasite has its dive cooldown set to the same 3 x ROF ticks, not 10 * GameSpeed.BASE_TICKS_PER_SECOND', () => {
-        const { cooldowns } = setup(60, { submergible: true });
-        expect(cooldowns.length).toBe(1);
-        expect(cooldowns[0]).toBe(180);
-        expect(cooldowns[0]).not.toBe(150);
+    test('AC-3: exit paralysis surfaces a cloaked parasite on update and lasts exactly 3 x ROF', () => {
+        const { parasite, cloak, gameState } = setup(60, { route: 'navalHeal' });
+        expect(cloak.isCloaked()).toBe(true);
+        for (let i = 0; i <= 180; i++, gameState.currentTick++) {
+            cloak[NotifyTick.onTick](parasite, gameState);
+            expect(cloak.getCloakState()).toBe(i < 8 ? CloakState.Uncloaking :
+                i < 180 ? CloakState.Uncloaked : CloakState.Cloaking);
+        }
     });
 
     test('AC-2 sonic route: a sonic warhead hit that evicts a parasite stuns it for 3 x ROF too', () => {
@@ -150,8 +163,8 @@ describe('ParasiteableTrait stuns an evicted parasite for 3 x the infesting weap
         // Simulates an elite Terror Drone whose DroneJump fires twice as fast:
         // weapon.rof (TechnoClass::GetROF-equivalent) reads 30, but the raw
         // rules value the trait must key on is still 60.
-        const { tasks, cooldowns } = setup(60, { rofGetter: 30, submergible: true });
+        const { tasks, parasite, gameState } = setup(60, { rofGetter: 30 });
         expect(countTicks(tasks[0])).toBe(180);
-        expect(cooldowns[0]).toBe(180);
+        expect(parasite.unitOrderTrait.paralyzedUntil - gameState.currentTick).toBe(180);
     });
 });
