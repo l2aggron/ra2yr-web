@@ -8,6 +8,8 @@ import { WarheadRules } from '@/game/rules/WarheadRules';
 import { PowerupsRules } from '@/game/rules/PowerupsRules';
 import { PowerupType } from '@/game/type/PowerupType';
 import { CrateGeneratorTrait } from '@/game/trait/CrateGeneratorTrait';
+import { mergeMapIni } from '@/game/MapHouses';
+import { locateGameRes, loadHeadlessEngine, loadMapFile } from '@/test/support/headlessGame';
 import { CreateCrateExecutor } from '@/game/trigger/executor/CreateCrateExecutor';
 
 // Task yr-verses-atof-doubles (yr-port 5.5cb).
@@ -189,5 +191,37 @@ describe('crate consumers read the number', () => {
         expect(spawned.type).toBe(PowerupType.Money);
         expect(spawned.data).toBe(2000);
         expect(spawned.solo).toBe(true);
+    });
+});
+
+describe('5.5da: the map pass reads a warhead section again', () => {
+    const verses = (map: string) => {
+        const rules = new IniFile('[Oil]\nVerses=150%,50%\nCellSpread=1\n');
+        mergeMapIni(rules, new IniFile(map));
+        const section = rules.getSection('Oil')!;
+        return [section.getRetailVerses('Verses').slice(0, 2), section.getString('CellSpread')];
+    };
+
+    test('AC-1: a section without Verses resets the table and keeps the other keys', () => {
+        expect(verses('[Oil]\nWall=yes\n')).toEqual([[1, 1], '1']);
+    });
+
+    test('AC-2: a section with Verses sets them; no section changes nothing', () => {
+        const percent = (n: number) => X87Chop.mul(n, 0.01);
+        expect(verses('[Oil]\nVerses=200%,25%\n')).toEqual([[percent(200), percent(25)], '1']);
+        expect(verses('[Other]\nWall=yes\n')).toEqual([[percent(150), percent(50)], '1']);
+    });
+
+    const gameRes = locateGameRes();
+    test.skipIf(!gameRes.dir)('AC-3: the oil derrick blast of the stock Soviet mission 2 does 100% to every armour', async () => {
+        const engine = await loadHeadlessEngine(gameRes.dir!);
+        const { Engine } = await import('@/engine/Engine');
+        const read = (name?: string) => {
+            const rules = Engine.rules!.clone();
+            if (name) mergeMapIni(rules, loadMapFile(engine, name) as any);
+            return rules.getSection('OilExplosionWH')!.getRetailVerses('Verses');
+        };
+        expect(read()[6]).toBeGreaterThan(1.9);
+        expect(read('sov02smd.map')).toEqual(Array(11).fill(1));
     });
 });

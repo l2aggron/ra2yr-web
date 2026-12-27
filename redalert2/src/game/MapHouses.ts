@@ -35,7 +35,13 @@ export function mergeMapIni(rules: IniFile, map: IniFile): IniFile {
             return;
         }
         else {
-            rules.getOrCreateSection(sectionName).mergeWith(mapSection);
+            const section = rules.getOrCreateSection(sectionName);
+            section.mergeWith(mapSection);
+            // The map pass reads every warhead again (0x679A10, c:525069), and the default of its Verses read is
+            // eleven times 100%, not the value it holds (asm:1481160). Only warheads have the key.
+            if (!mapSection.has('Verses')) {
+                section.entries.delete('Verses');
+            }
         }
     });
     return rules;
