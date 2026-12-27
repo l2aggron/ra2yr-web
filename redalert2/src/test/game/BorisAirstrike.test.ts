@@ -578,7 +578,7 @@ describe('Boris airstrike - retarget in flight (AC-4, AC-5)', () => {
         const planes = trait.getPlanes();
         // Put one plane over the target and leave the other on the map edge.
         planes[0].obj.position.tile = building.centerTile;
-        tick(trait, boris, game);
+        tick(trait, boris, game, 11);
         expect(game.fired.length).toBe(2);
         expect(planes[0].ammo).toBe(0);
         expect(planes[1].ammo).toBe(1);
@@ -1028,8 +1028,10 @@ describe('Boris airstrike - volley and departure (SPEC-AIR-61)', () => {
             flyPlanesTo(trait, game, TARGET_TILE.x, TARGET_TILE.y);
             const planes = [...trait.getPlanes()];
             const calls = recordRandom(game);
-            tick(trait, boris, game);
-            expect(calls).toEqual([[0, 2], [0, 2]]);
+            // The target mark's pulse draws from [-5, 5].
+            const drawn = () => calls.filter(([min]) => min === 0);
+            tick(trait, boris, game, 11);
+            expect(drawn()).toEqual([[0, 2], [0, 2]]);
             if (reason === 'break') trait[NotifyTargetChange.onTargetChange](boris, game, undefined);
             if (reason === 'kill') {
                 building.isDestroyed = true;
@@ -1042,11 +1044,29 @@ describe('Boris airstrike - volley and departure (SPEC-AIR-61)', () => {
                 expect(plane.leaveTick).toBeUndefined();
             }
             if (reason === 'break' || reason === 'kill') tick(trait, boris, game, 30);
-            expect(calls.slice(2)).toEqual([[0, USABLE.width - 1], [0, USABLE.width - 1]]);
+            expect(drawn().slice(2)).toEqual([[0, USABLE.width - 1], [0, USABLE.width - 1]]);
         });
     }
 
-
+    for (const recalled of [false, true]) {
+        test('AC-4 a re-aim inside ROF keeps the team, and nobody fires twice, recalled=' + recalled, () => {
+            const { game, trait, boris, building } = launch(false);
+            const planes = [...trait.getPlanes()];
+            planes[0].obj.position.tile = building.centerTile;
+            tick(trait, boris, game, 5);
+            expect(game.fired.length).toBe(2);
+            if (recalled) trait[NotifyTargetChange.onTargetChange](boris, game, undefined);
+            const other = makeBuilding(game.tileAt(20, 18));
+            trait.startMission(boris, other, game);
+            expect(trait.getTarget()).toBe(other);
+            expect(planes.map((plane: any) => [plane.ammo, plane.retreating])).toEqual([[1, false], [1, false]]);
+            planes[0].obj.position.tile = planes[1].obj.position.tile = other.centerTile;
+            tick(trait, boris, game, 60);
+            const count = (plane: any) => game.fired.filter((shot: any) => shot.plane === plane.obj).length;
+            expect(planes.map(count)).toEqual([2, 2]);
+            for (const plane of planes) expectAcrossTopSide(plane);
+        });
+    }
 
     test('AC-2 the second missile leaves the opposite wing', () => {
         const { game, trait, boris, building } = launch(false);
@@ -1085,10 +1105,10 @@ describe('Boris airstrike - volley and departure (SPEC-AIR-61)', () => {
                 if (min === 0) draws.push(max);
                 return max === 2 ? jitter : min;
             };
-            tick(trait, boris, game);
+            tick(trait, boris, game, 11);
             expect(draws).toEqual([2, 2]);
             if (!jitter) trait.startMission(boris, makeBuilding(game.tileAt(20, 18)), game);
-            tick(trait, boris, game, 24 + jitter);
+            tick(trait, boris, game, 14 + jitter);
             expect(laneTiles(plane.flight)).toEqual(inbound);
             expect(draws).toEqual([2, 2]);
             tick(trait, boris, game);
@@ -1124,6 +1144,9 @@ describe('Boris airstrike - the bombing run is the plane firing (AC-15, SPEC-AIR
         tick(trait, boris, game);
         expect(game.fired.length).toBe(2);
         expect(game.fired.every((shot: any) => shot.plane === planes[0].obj)).toBe(true);
+        tick(trait, boris, game, 9);
+        expect(planes[0].ammo).toBe(1);
+        tick(trait, boris, game);
         expect(planes[0].ammo).toBe(0);
         tick(trait, boris, game, 30);
         expect(game.fired.length).toBe(2);

@@ -1,8 +1,9 @@
 // Boris' MiG airstrike, end to end in the running game, in one scene: a rookie
 // strike (two BPLN from the owner's map edge, the painted building tinted red,
-// two missiles per plane in one tick, a turn home after 25-27 ticks, and
+// two missiles per plane in one tick, the planes recalled by the kill, and
 // recharge from the last departure), an
-// elite strike (four planes), a retarget in flight (the same planes re-pointed,
+// elite strike (four planes over a target that survives: each turns home 25-27
+// ticks after its volley), a retarget in flight (the same planes re-pointed,
 // the mark moved), the designator dying in flight (planes sent home, the abort
 // sound), the channel broken by ordering Boris to walk away (every MiG turns
 // where it is for a cell on the owner's edge -- retail's
@@ -1136,6 +1137,16 @@ export async function run({ page, expect, table, section, log }) {
         health.maxHitPoints = 10000;
         health.health = 100;
     });
+    await page.evaluate(() => {
+        const { boris } = window.__e2eCast;
+        const trait = boris.airstrikeTrait;
+        const retreat = trait.retreatPlane;
+        const turns = window.__e2eAir.turns = [];
+        trait.retreatPlane = function (plane, game) {
+            retreat.call(this, plane, game);
+            turns.push({ id: plane.obj.id, tick: game.currentTick });
+        };
+    });
     const launched2 = await launch(page, 'targetA', log);
     const strike2 = [...launched2, ...(await untilOver(page, 'targetA'))];
     table('  the elite strike on targetA', strike2, COLUMNS);
@@ -1156,6 +1167,21 @@ export async function run({ page, expect, table, section, log }) {
         'the elite strike ends and re-stamps the clock', { dissolve: last2.dissolve, previous: last1.dissolve });
     expect(log2.sounds.some((sound) => sound.soundId === 'MIGMove'), 'MIGMove played again', { sounds: log2.sounds });
     reportTimings('elite strike', log, log2, strike2, ELITE_RECHARGE);
+    // The target outlives this strike, so nothing but the planes' own clock turns them.
+    const home2 = ownerEdge(stage.lanes.targetA);
+    const turns2 = (await page.evaluate(() => {
+        delete window.__e2eCast.boris.airstrikeTrait.retreatPlane;
+        return window.__e2eAir.turns;
+    })).map(({ id, tick }) => {
+        const row = strike2.find((row) => row.retreating[row.planeIds.indexOf(id)]);
+        return { id, after: tick - log2.fires.find((fire) => fire.shooter === id)?.tick,
+            destination: row?.destinations[row.planeIds.indexOf(id)] };
+    });
+    log(`  turn home, ticks after the volley: ${JSON.stringify(turns2)}`);
+    expect(turns2.length === 4 && turns2.every(({ after }) => after >= 25 && after <= 27),
+        '5.5ay AC-3 every MiG turns home 25-27 ticks after its volley', turns2);
+    expect(turns2.every(({ destination }) => destination && home2.acrossSide(destination)),
+        "5.5ay AC-5 and heads for a cell just outside the owner's edge", turns2);
 
     await caption(page, 'Designation AC-4: all four MiGs spent their ammo, the beam stays');
     const held = await page.evaluate(beamFrame);

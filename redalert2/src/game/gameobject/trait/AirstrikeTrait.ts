@@ -36,7 +36,13 @@ interface StrikePlane {
     obj: any;
     /** Attack runs left, from the plane type's `Ammo` ([BPLN] Ammo=1). */
     ammo: number;
-    /** Absolute tick of the turn home after the volley (SPEC-AIR-61). */
+    /**
+     * Set by a volley: the absolute tick its ammo is spent, raw ROF later
+     * (ShouldLoseAmmo +0x6C8, cleared by state 1). A recalled plane keeps it, so
+     * a re-aim spends the ammo instead of buying a second volley.
+     */
+    spendTick?: number;
+    /** Absolute tick of the turn home of a dry plane (SPEC-AIR-61). */
     leaveTick?: number;
     /** True once the plane has been told to leave; it drops nothing more. */
     retreating: boolean;
@@ -208,25 +214,32 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
                 this.removeAircraft(plane, game);
                 continue;
             }
+            // ceiling: retail planes run their own mission; ours wait for the designator's
+            // tick, so a volley's turn home is late while Boris is warped out.
+            if (plane.spendTick !== undefined && !plane.retreating && game.currentTick >= plane.spendTick) {
+                plane.spendTick = undefined;
+                plane.ammo--;
+                if (plane.ammo <= 0) {
+                    // State 1 returns the mission delay, state 10 and Mission_Retreat follow.
+                    const rate = game.rules.missionControl(Mission.Attack).rate;
+                    plane.leaveTick = game.currentTick + Math.trunc(rate * 900) + game.generateRandomInt(0, 2) + 1;
+                }
+            }
             if (plane.leaveTick !== undefined) {
                 if (game.currentTick >= plane.leaveTick) {
                     this.retreatPlane(plane, game);
                 }
                 continue;
             }
-            if (!this.weaponRules || plane.retreating || !targetTile || plane.ammo <= 0) {
+            if (!this.weaponRules || plane.spendTick !== undefined || plane.retreating || !targetTile || plane.ammo <= 0) {
                 continue;
             }
             if (!this.isInReleaseRange(plane, targetTile, releaseRange)) {
                 continue;
             }
             this.dropBombs(plane, target, game);
-            plane.ammo--;
-            // Mission_Attack @0x417FE0 returns raw ROF, then the mission delay.
-            // Mission_Retreat @0x415A50 picks the cell on the following tick.
-            const rate = game.rules.missionControl(Mission.Attack).rate;
-            plane.leaveTick = game.currentTick + this.weaponRules.rof
-                + Math.round(rate * 900) + game.generateRandomInt(0, 2) + 1;
+            // Mission_Attack @0x417FE0 state 4 returns raw ROF.
+            plane.spendTick = game.currentTick + this.weaponRules.rof;
         }
     }
 
@@ -707,7 +720,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
      */
     private dropBombs(plane: StrikePlane, target: any, game: any): void {
         const targetTile = target.centerTile ?? target.tile;
-        const burst = Math.max(1, this.weaponRules.burst ?? 1);
+        const burst = Math.max(1, this.weaponRules?.burst ?? 1);
         for (let shot = 0; shot < burst; shot++) {
             plane.obj.primaryWeapon?.fire(game.createTarget(target, targetTile), game, 1, shot);
         }
@@ -811,6 +824,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
             out.push(
                 plane.obj?.id ?? -1,
                 plane.ammo,
+                plane.spendTick ?? -1,
                 plane.leaveTick ?? -1,
                 plane.retreating ? 1 : 0,
                 plane.flight ? 1 : 0,
@@ -834,6 +848,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
             planes: this.planes.map((plane) => ({
                 obj: plane.obj?.id ?? -1,
                 ammo: plane.ammo,
+                spendTick: plane.spendTick ?? -1,
                 leaveTick: plane.leaveTick ?? -1,
                 retreating: plane.retreating,
                 flight: !!plane.flight,

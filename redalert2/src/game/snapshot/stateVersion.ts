@@ -12,5 +12,5 @@
 // 28: IonBlastEvent carries the target tile of the Dominator shockwave.
 // 29: houses count cloak sensors per cell and mobile sensors remember their contribution.
 // 30: derive submersion from cloak state and store the parasite paralysis deadline.
-// 31: replace airstrike burst counters with the absolute turn-home tick.
+// 31: replace airstrike burst counters with the absolute spend and turn-home ticks.
 export const STATE_VERSION = 31;
