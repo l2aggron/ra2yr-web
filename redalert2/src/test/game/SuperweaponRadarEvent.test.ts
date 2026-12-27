@@ -25,12 +25,12 @@ import { advancePingTimer } from '@/gui/screen/game/component/MinimapPing';
 // Task yr-superweapon-radar-event: retail raises SuperweaponActivated (type 13) from
 // SuperClass::Launch 0x6CC390, LightningStorm::Start 0x539F89 and BulletClass::Update 0x467EA7.
 
-// Retail rulesmd.ini arrays hold six entries only.
+// Conflicting ini entries for BaseUnderAttack.
 const iniRules = () => {
     const arrays: Record<string, number[]> = {
-        RadarEventSuppressionDistances: [8, 8, 8, 8, 8, 6],
-        RadarEventVisibilityDurations: [200, 200, 200, 200, 200, 200],
-        RadarEventDurations: [400, 400, 400, 600, 400, 400],
+        RadarEventSuppressionDistances: [8, 8, 8, 1, 8, 6],
+        RadarEventVisibilityDurations: [200, 200, 200, 1, 200, 200],
+        RadarEventDurations: [400, 400, 400, 400, 400, 400],
     };
     const rules = new RadarRules();
     rules.readIni({
@@ -56,12 +56,13 @@ function stubGame(extra: any = {}) {
 const owner: any = { name: 'us' };
 
 describe('SuperweaponActivated radar rules', () => {
-    test('AC-7 falls back to the retail table where the ini has no entry', () => {
+    test('AC-7 uses the retail table regardless of ini entries', () => {
         const r = iniRules();
         expect(r.getEventDuration(RadarEventType.SuperweaponActivated)).toBe(5);
         expect(r.getEventSuppresionDistance(RadarEventType.UnitProduced)).toBe(2);
         expect(r.getEventVisibilityDuration(RadarEventType.BeaconPlaced)).toBe(200);
-        // the ini still wins where it has an entry
+        expect(r.getEventSuppresionDistance(RadarEventType.BaseUnderAttack)).toBe(8);
+        expect(r.getEventVisibilityDuration(RadarEventType.BaseUnderAttack)).toBe(200);
         expect(r.getEventDuration(RadarEventType.BaseUnderAttack)).toBe(600);
         expect(() => r.getEventDuration(99 as any)).toThrow(RangeError);
     });
@@ -94,6 +95,25 @@ describe('RadarTrait.addSuperweaponActivatedEvent', () => {
         for (const p of players) {
             expect(p.radarTrait.activeEvents).toEqual([{ startTick: 100, tile: tileA, type: RadarEventType.SuperweaponActivated }]);
         }
+    });
+    for (const type of [RadarEventType.GenericNonCombat, RadarEventType.DropZone]) {
+        test(`type ${type} allows two events on the same cell`, () => {
+            const { game, players } = world();
+            const trait = new RadarTrait();
+            trait.addEventForPlayer(type, players[0], tileA, game, false);
+            trait.addEventForPlayer(type, players[0], tileA, game, false);
+            expect(players[0].radarTrait.activeEvents).toHaveLength(2);
+        });
+    }
+    test('BaseUnderAttack suppresses repeats for 600 ticks', () => {
+        const { game, players } = world();
+        const trait = new RadarTrait();
+        const add = () => trait.addEventForPlayer(RadarEventType.BaseUnderAttack, players[0], tileA, game, false);
+        expect(add()).toBe(true);
+        game.currentTick += 599;
+        expect(add()).toBe(false);
+        game.currentTick++;
+        expect(add()).toBe(true);
     });
     test('AC-6 a second event inside the suppression distance is raised anyway', () => {
         const { game, players } = world();

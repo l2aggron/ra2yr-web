@@ -8,13 +8,8 @@ import { AgentTrait, InfiltrationBranch } from '@/game/gameobject/trait/AgentTra
 // Task spy-cash-steal-rounding (yr-port 1.8n-4): BuildingClass::Infiltrate 0x4571E0 branch C takes
 // Math::RoundToInt(money x float32 p) under x87 control word 0x0E7F, so the exact product is cut toward zero.
 
-const arrays: Record<string, number[]> = {
-    RadarEventSuppressionDistances: [8, 8, 8, 8, 8, 6],
-    RadarEventVisibilityDurations: [200, 200, 200, 200, 200, 200],
-    RadarEventDurations: [400, 400, 400, 600, 400, 400],
-};
 const radarRules = new RadarRules();
-radarRules.readIni({ getNumberArray: (k: string) => arrays[k], getNumber: () => 1, getDouble: () => 1 });
+radarRules.readIni({ getNumber: () => 1, getDouble: () => 1 });
 const radar = new RadarTrait();
 
 const house = (name: string, credits: number): any => ({

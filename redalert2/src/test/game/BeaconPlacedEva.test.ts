@@ -19,13 +19,8 @@ function rig(opts: { network?: boolean; player?: any } = {}) {
     const plays: string[] = [];
     const eva: any = { play: (n: string) => plays.push(n), silence: () => undefined };
     const listeners: Array<(e: any) => void> = [];
-    const arrays: Record<string, number[]> = {
-        RadarEventSuppressionDistances: [8, 8, 8, 8, 8, 6],
-        RadarEventVisibilityDurations: [200, 200, 200, 200, 200, 200],
-        RadarEventDurations: [400, 400, 400, 600, 400, 400],
-    };
     const radarRules = new RadarRules();
-    radarRules.readIni({ getNumberArray: (k: string) => arrays[k], getNumber: () => 1, getDouble: () => 1 });
+    radarRules.readIni({ getNumber: () => 1, getDouble: () => 1 });
     const radar = new RadarTrait();
     const game: any = {
         currentTick: 100,

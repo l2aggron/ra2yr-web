@@ -20,8 +20,6 @@ export enum RadarEventType {
 }
 // Retail's hardcoded event table (gamemd 0x7F0998, 16 bytes per type):
 // [suppressionDistance, visibilityDuration, duration, suppressible].
-// ceiling: retail ignores the rulesmd.ini RadarEvent* arrays and reads only this table;
-// we still prefer the ini value where it has an entry (types 0..5). Follow-up: yr-radar-event-static-table.
 const RETAIL_EVENT_TABLE: ReadonlyArray<readonly [number, number, number, number]> = [
     [8, 200, 400, 1], [8, 200, 400, 0], [8, 200, 400, 0], [8, 200, 600, 1],
     [8, 200, 400, 1], [6, 200, 400, 1], [2, 0, 200, 1], [8, 0, 200, 1],
@@ -37,9 +35,6 @@ function retailEntry(eventType: RadarEventType): readonly [number, number, numbe
     return entry;
 }
 export class RadarRules {
-    private eventSuppressionDistances: number[] = [];
-    private eventVisibilityDurations: number[] = [];
-    private eventDurations: number[] = [];
     private flashFrameTime: number = 0;
     private combatFlashTime: number = 0;
     private eventMinRadius: number = 0;
@@ -47,9 +42,6 @@ export class RadarRules {
     private eventRotationSpeed: number = 0;
     private eventColorSpeed: number = 0;
     readIni(ini: any): RadarRules {
-        this.eventSuppressionDistances = ini.getNumberArray("RadarEventSuppressionDistances");
-        this.eventVisibilityDurations = ini.getNumberArray("RadarEventVisibilityDurations");
-        this.eventDurations = ini.getNumberArray("RadarEventDurations");
         this.flashFrameTime = ini.getNumber("FlashFrameTime");
         this.combatFlashTime = ini.getNumber("RadarCombatFlashTime");
         this.eventMinRadius = ini.getNumber("RadarEventMinRadius");
@@ -59,13 +51,13 @@ export class RadarRules {
         return this;
     }
     getEventSuppresionDistance(eventType: RadarEventType): number {
-        return this.eventSuppressionDistances[eventType] ?? retailEntry(eventType)[0];
+        return retailEntry(eventType)[0];
     }
     getEventVisibilityDuration(eventType: RadarEventType): number {
-        return this.eventVisibilityDurations[eventType] ?? retailEntry(eventType)[1];
+        return retailEntry(eventType)[1];
     }
     getEventDuration(eventType: RadarEventType): number {
-        return this.eventDurations[eventType] ?? retailEntry(eventType)[2];
+        return retailEntry(eventType)[2];
     }
     isEventSuppressible(eventType: RadarEventType): boolean {
         return retailEntry(eventType)[3] === 1;

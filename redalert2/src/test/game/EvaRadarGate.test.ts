@@ -14,15 +14,9 @@ import { LastRadarEventCmd } from '@/gui/screen/game/worldInteraction/keyboard/c
 // Task eva-radar-gate (yr-port 1.8j): retail FootClass::Destroyed 0x4D98C0 and CompleteProduction raise
 // radar events 7 and 6 through RadarEventClass::Create 0x65FA70; EVA plays only when Create made one.
 
-// Retail rulesmd.ini arrays hold six entries only; types 6 and 7 come from the table.
 const iniRules = () => {
-    const arrays: Record<string, number[]> = {
-        RadarEventSuppressionDistances: [8, 8, 8, 8, 8, 6],
-        RadarEventVisibilityDurations: [200, 200, 200, 200, 200, 200],
-        RadarEventDurations: [400, 400, 400, 600, 400, 400],
-    };
     const rules = new RadarRules();
-    rules.readIni({ getNumberArray: (k: string) => arrays[k], getNumber: () => 1, getDouble: () => 1 });
+    rules.readIni({ getNumber: () => 1, getDouble: () => 1 });
     return rules;
 };
 
@@ -87,18 +81,18 @@ describe('RadarTrait unit events', () => {
         produce(trait, unit(owner, at(30, 30)), game, factoryAt(20, 10, 4, 3));
         expect(dispatched.filter((e: any) => e instanceof RadarEvent).length).toBe(2);
     });
-    test('1.8j AC-5 a UnitLost at offset (7,2) (rounded distance 7 < 8) suppresses a second', () => {
-        const { game, owner, dispatched, trait } = world();
-        lose(trait, unit(owner, at(20, 20)), game);
-        dispatched.length = 0;
-        lose(trait, unit(owner, at(27, 22)), game);
-        expect(dispatched.length).toBe(0);
-    });
-    test('1.8j AC-6 a UnitLost at offset (7,3) (rounded distance 8) does not suppress', () => {
+    test('1.8j AC-5 a UnitLost at offset (7,3) (truncated distance 7 < 8) suppresses a second', () => {
         const { game, owner, dispatched, trait } = world();
         lose(trait, unit(owner, at(20, 20)), game);
         dispatched.length = 0;
         lose(trait, unit(owner, at(27, 23)), game);
+        expect(dispatched.length).toBe(0);
+    });
+    test('1.8j AC-6 a UnitLost at offset (8,0) (distance 8) does not suppress', () => {
+        const { game, owner, dispatched, trait } = world();
+        lose(trait, unit(owner, at(20, 20)), game);
+        dispatched.length = 0;
+        lose(trait, unit(owner, at(28, 20)), game);
         expect(dispatched.length).toBe(1);
         expect(dispatched[0]).toBeInstanceOf(RadarEvent);
     });

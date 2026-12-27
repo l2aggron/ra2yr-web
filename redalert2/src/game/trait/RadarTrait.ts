@@ -165,13 +165,11 @@ export class RadarTrait {
             return false;
         const radarRules = game.rules.general.radar;
         radarTrait.activeEvents = radarTrait.activeEvents.filter((event: any) => game.currentTick - event.startTick < radarRules.getEventDuration(event.type));
-        // Retail skips the suppression loop for non-suppressible types (0x65FA8A). ceiling: applied to
-        // types >= 6 only, so 0..5 keep their ini-driven behaviour (see RadarRules table, yr-radar-event-static-table).
-        const checkSuppression = eventType < RadarEventType.UnitProduced || radarRules.isEventSuppressible(eventType);
-        // RadarEventClass::Create 0x65FA70: suppressed when RoundToInt(sqrt(dx^2+dy^2)) < distance, no time or radar test.
-        // ceiling: the lifetime is 200 ticks from creation; retail counts the client-side intro first (RadarClass::Draw).
+        // Retail (0x65FA70) checks the table flag and truncates the distance via 0x7C5F00.
+        const checkSuppression = radarRules.isEventSuppressible(eventType);
+        // ceiling: retail counts the client-side intro first (RadarClass::Draw).
         const hasExistingEvent = checkSuppression && radarTrait.activeEvents.find((event: any) => event.type === eventType &&
-            Math.round(Math.sqrt((tile.rx - event.tile.rx) ** 2 + (tile.ry - event.tile.ry) ** 2)) < radarRules.getEventSuppresionDistance(event.type));
+            Math.trunc(Math.sqrt((tile.rx - event.tile.rx) ** 2 + (tile.ry - event.tile.ry) ** 2)) < radarRules.getEventSuppresionDistance(event.type));
         if (!hasExistingEvent) {
             radarTrait.activeEvents.push({
                 startTick: game.currentTick,

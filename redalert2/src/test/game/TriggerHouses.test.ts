@@ -331,6 +331,17 @@ describe('AC-6 a destroyed-all or low-power value that names a HouseType with no
     });
 });
 
+test('CreditsExceed fires at P2 and stays false one credit below', () => {
+    const player = house('Ru', 2, 'Russians', { credits: 999 });
+    const t = trigger('T1', 'Russians', mapEvent(TriggerEventType.CreditsExceed, 1000), mapAction(TriggerActionType.NoAction, 0));
+    const h = harness([t], [player], { recordOnly: true });
+    h.manager.update(h.context);
+    expect(h.fired).toHaveLength(0);
+    player.credits = 1000;
+    h.manager.update(h.context);
+    expect(h.fired).toHaveLength(1);
+});
+
 describe('AC-7 with no trigger house the own-house kinds 12, 15, 16 and 52 are true', () => {
     const kinds: Array<[string, number, number]> = [
         ['CreditsExceed (12)', TriggerEventType.CreditsExceed, 1000],

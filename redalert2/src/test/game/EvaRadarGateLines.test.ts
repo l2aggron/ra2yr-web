@@ -23,13 +23,8 @@ import { LastRadarEventCmd } from '@/gui/screen/game/worldInteraction/keyboard/c
 // each site through RadarTrait.addEventForPlayer (the 1.8j machinery) and SoundHandler plays the line.
 
 const iniRules = () => {
-    const arrays: Record<string, number[]> = {
-        RadarEventSuppressionDistances: [8, 8, 8, 8, 8, 6],
-        RadarEventVisibilityDurations: [200, 200, 200, 200, 200, 200],
-        RadarEventDurations: [400, 400, 400, 600, 400, 400],
-    };
     const rules = new RadarRules();
-    rules.readIni({ getNumberArray: (k: string) => arrays[k], getNumber: () => 1, getDouble: () => 1 });
+    rules.readIni({ getNumber: () => 1, getDouble: () => 1 });
     return rules;
 };
 const at = (rx: number, ry: number, z = 0): any => ({ rx, ry, z });

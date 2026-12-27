@@ -14,13 +14,8 @@ import { SoundHandler } from '@/gui/screen/game/SoundHandler';
 // the EVA line of the first matching branch (R, P, T, S, C, F) to the victim and the spy.
 
 const iniRules = () => {
-    const arrays: Record<string, number[]> = {
-        RadarEventSuppressionDistances: [8, 8, 8, 8, 8, 6],
-        RadarEventVisibilityDurations: [200, 200, 200, 200, 200, 200],
-        RadarEventDurations: [400, 400, 400, 600, 400, 400],
-    };
     const rules = new RadarRules();
-    rules.readIni({ getNumberArray: (k: string) => arrays[k], getNumber: () => 1, getDouble: () => 1 });
+    rules.readIni({ getNumber: () => 1, getDouble: () => 1 });
     return rules;
 };
 const at = (rx: number, ry: number): any => ({ rx, ry, z: 0 });
