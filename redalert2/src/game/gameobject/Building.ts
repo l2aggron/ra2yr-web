@@ -271,7 +271,7 @@ export class Building extends Techno {
         super.onOwnerChange(oldOwner, game);
     }
     /**
-     * SPEC-NET-HASHCOV-7, after the Techno fields: the raw `_buildStatus`, the direction as a
+     * SPEC-NET-HASHCOV-7, after the Techno fields: the raw `_buildStatus`, hasChangedOwner, the direction as a
      * double, the secret lab's type by name (-1 for none).
      * Skipped: showWeaponRange (the placement UI writes it); lastBuildStatus (equal to
      * `_buildStatus` outside one setBuildStatus call).

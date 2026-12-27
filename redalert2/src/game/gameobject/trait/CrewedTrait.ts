@@ -25,7 +25,6 @@ export class CrewedTrait {
     }
     private spawnSurvivors(target: any, game: any, sold = false): void {
         const { owner, rules } = target;
-        if (owner.defeated) return;
         const { crew, engineer, technician } = game.rules.general;
         const side = owner.country.side;
         const vehicle = target.isVehicle();
@@ -48,6 +47,8 @@ export class CrewedTrait {
             this.place(target, game, rollType(), target.tile, false);
             return;
         }
+        // EjectCrew tests the defeat (0x442D90); the vehicle path does not (c:679020).
+        if (owner.defeated) return;
         const divisor = side === SideType.GDI ? crew.alliedSurvivorDivisor :
             side === SideType.Nod ? crew.sovietSurvivorDivisor :
             side === SideType.Yuri ? crew.thirdSurvivorDivisor : 0;
@@ -60,6 +61,8 @@ export class CrewedTrait {
         if (!cells.length) return;
         if (sold) {
             const types: string[] = [];
+            // ceiling: never ends when the side's own crew type is the engineer, as in retail
+            // (c:63965). Upgrade path: accept the second engineer when no other type can come.
             while (types.length < count) {
                 const type = rollType();
                 if (type !== engineer || !types.includes(engineer)) types.push(type);
@@ -86,9 +89,10 @@ export class CrewedTrait {
         const building = target.isBuilding();
         const unit = game.createUnitForPlayer(rules, target.owner);
         const terrain = game.map.terrain;
-        const onBridge = !building && target.onBridge;
+        const bridge = !building && target.onBridge ? game.map.tileOccupation.getBridgeOnTile(tile) : undefined;
+        const onBridge = !!bridge;
         unit.onBridge = onBridge;
-        unit.position.tileElevation = onBridge ? game.map.tileOccupation.getBridgeOnTile(tile).tileElevation : 0;
+        unit.position.tileElevation = bridge?.tileElevation ?? 0;
         unit.position.subCell = Infantry.SUB_CELLS[0];
         if (!terrain.getPassableSpeed(tile, rules.speedType, onBridge, onBridge, undefined, true) ||
             (!sold && !Infantry.SUB_CELLS.some(cell => {

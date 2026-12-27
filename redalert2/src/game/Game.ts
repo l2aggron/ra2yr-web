@@ -1656,8 +1656,7 @@ function hitPlacedAsset(game: Game, obj: any, c4Warhead: Warhead | null, damage?
  * none. Rules.getWarhead throws on an unknown section. A mod without the key
  * must still end the defeat and send PlayerDefeatedEvent, so the walk logs
  * and destroys each object silently, as it did before row 5.5ci.
- * ceiling: for such a mod the defeat leaves no crew and fires no death
- * weapon. Upgrade path: a default warhead in CombatDamageRules.
+ * ceiling: for such a mod the defeat fires no death weapon. Upgrade path: a default warhead in CombatDamageRules.
  */
 function defeatWarhead(game: Game, player: any): Warhead | null {
     try {

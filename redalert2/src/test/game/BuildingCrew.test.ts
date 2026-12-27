@@ -29,7 +29,8 @@ async function scene(name = 'YAPOWR', vehicle = false, recapture = false, placed
     game.map.tiles.getInRectangle = () => cells;
     game.map.isWithinBounds = () => true;
     game.map.terrain.getPassableSpeed = () => 1;
-    game.map.terrain.findObstacles = () => [];
+    // A dying building still occupies its own foundation.
+    game.map.terrain.findObstacles = () => [{ obj: target }];
     game.sellTrait.computeRefundValue = () => 1500;
     const men: any[] = [];
     game.spawnObject = (man: any, tile: any) => {
@@ -215,6 +216,23 @@ test('AC-10 a moving tank leaves its man in a free sub-cell', async () => {
     s.rolls.push(0, 15, 10);
     s.destroy();
     expect(s.men.map(({ man }) => man.position.desiredSubCell)).toEqual([SUB_CELLS[1]]);
+});
+
+test('AC-10 a vehicle of a defeated house still rolls for its man', async () => {
+    const s = await scene('MTNK', true);
+    s.owner.defeated = true;
+    s.rolls.push(0, 15, 10);
+    s.destroy();
+    expect(s.men).toHaveLength(1);
+});
+
+test('AC-10 a vehicle marked on a bridge that is gone leaves its man on the ground', async () => {
+    const s = await scene('MTNK', true);
+    s.target.onBridge = true;
+    s.game.map.tileOccupation.getBridgeOnTile = () => undefined;
+    s.rolls.push(0, 15, 10);
+    s.destroy();
+    expect(s.men.map(({ man }) => [man.onBridge, man.position.tileElevation])).toEqual([[false, 0]]);
 });
 
 test('AC-10 a bridge crewman stands on the deck', async () => {
