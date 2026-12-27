@@ -51,6 +51,8 @@ export function hostPairing(mesh: PairingMesh, channel: PairingChannel, hooks: P
     let guest = 0;
     channel.onPeerJoined(() => {
         // A new guest in the room: the joiner of the last invite (a guest who left) no longer ends the pairing.
+        // ceiling: an invite already on the wire when the guest changes reaches the new guest, whose answer to it
+        // fails the pairing (about one round trip). Upgrade: the server tags each signal with its guest.
         // ceiling: `stop()` only removes the mesh listener; a dispose during `createRoomInvite` below still
         // leaves a pending invite in the mesh. Upgrade: a `stopped` flag checked after the await, before `send`.
         watch.reset();

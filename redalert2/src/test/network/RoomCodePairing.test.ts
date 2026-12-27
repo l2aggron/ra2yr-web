@@ -109,6 +109,27 @@ describe('RoomCodePairing', () => {
         expect(channel.closedWith).toEqual([]);
     });
 
+    test.each(['fails', 'finishes'])('an answer step that %s after its guest left does not touch the next guest', async (end) => {
+        const mesh = new FakeMesh(await invite());
+        let finish!: () => void;
+        mesh.importPayload = () => new Promise((resolve, reject) => {
+            finish = () => (end === 'fails' ? reject(new Error('closed connection')) : resolve());
+        });
+        const channel = new FakeChannel();
+        const errors: string[] = [];
+        hostPairing(mesh, channel, { onError: (error) => errors.push(error.message) });
+        channel.emitPeerJoined();
+        await tick();
+        channel.emitPacket(await response('first'));
+        await tick();
+        channel.emitPeerJoined();
+        finish();
+        await tick();
+        expect(errors).toEqual([]);
+        expect(channel.closedWith).toEqual([]);
+        expect(mesh.listenerCount()).toBe(0);
+    });
+
     test('the host imports the guest response to its invite into the mesh', async () => {
         const { mesh, errors } = await pairedHost();
         expect(mesh.imported).toEqual([await response()]);
