@@ -1,4 +1,4 @@
-import { Vector2 } from "@/game/math/Vector2";
+import { GameMath } from "@/game/math/GameMath";
 import { Prng } from "@/game/Prng";
 import { mpAllowedColors } from "@/game/rules/mpAllowedColors";
 import { isNotNullOrUndefined } from "@/util/typeGuard";
@@ -54,78 +54,48 @@ export class GameOptRandomGen {
     generateStartLocations(players: {
         humanPlayers: any[];
         aiPlayers: any[];
-    }, locations: Map<number, {
-        x: number;
-        y: number;
-    }>): Map<any, number> {
-        const allPlayers = [...players.humanPlayers, ...players.aiPlayers].filter(isNotNullOrUndefined);
-        const fixedPositions = allPlayers
-            .filter(player => player.startPos !== RANDOM_START_POS)
-            .map(player => player.startPos);
-        const availablePositions = [...locations.keys()].filter(pos => !fixedPositions.includes(pos));
-        const shuffledPositions: number[] = [];
-        while (availablePositions.length) {
-            const randomIndex = availablePositions.length ?
-                this.prng.generateRandomInt(0, availablePositions.length - 1) : 0;
-            shuffledPositions.push(...availablePositions.splice(randomIndex, 1));
+    }, locations: Map<number, Start> | Start[]): Map<any, number> {
+        const houses = [...players.humanPlayers, ...players.aiPlayers]
+            .filter(player => player && player.countryId !== OBS_COUNTRY_ID);
+        const starts = new Map(locations.entries());
+        if (starts.size < houses.length) {
+            throw new RangeError("Map has fewer starting locations than players");
         }
-        shuffledPositions.unshift(...fixedPositions);
-        if (shuffledPositions.length >= 3) {
-            for (const offset of [1, 2]) {
-                if (!(fixedPositions.length - 1 >= offset)) {
-                    const positions = shuffledPositions.map(pos => locations[pos]);
-                    const farthestPoint = this.findFarthestPointFrom(positions.slice(0, offset), positions.slice(offset));
-                    const index = positions.findIndex(pos => pos.x === farthestPoint.x && pos.y === farthestPoint.y);
-                    shuffledPositions.splice(offset, 0, ...shuffledPositions.splice(index, 1));
+        const taken = new Set<number>(houses.filter(h => h.startPos !== RANDOM_START_POS).map(h => h.startPos));
+        const free = [...starts.keys()].filter(pos => !taken.has(pos)).sort((a, b) => a - b);
+        const result = new Map();
+        for (const house of houses) {
+            if (house.startPos !== RANDOM_START_POS)
+                continue;
+            let index = 0;
+            if (!taken.size) {
+                index = this.prng.generateRandomInt(0, free.length - 1);
+            } else {
+                let best = -1;
+                for (const [i, pos] of free.entries()) {
+                    const point = starts.get(pos)!;
+                    let sum = 0;
+                    for (const occupied of taken) {
+                        const other = starts.get(occupied)!;
+                        const dx = point.x - other.x;
+                        const dy = point.y - other.y;
+                        sum += Math.trunc(GameMath.sqrt(dx * dx + dy * dy));
+                    }
+                    if (sum > best) {
+                        best = sum;
+                        index = i;
+                    }
                 }
             }
+            const [pos] = free.splice(index, 1);
+            taken.add(pos);
+            result.set(house, pos);
         }
-        if (shuffledPositions.length >= 4 && fixedPositions.length - 1 < 3) {
-            const positions = shuffledPositions.map(pos => locations[pos]);
-            const farthestPoint = this.findFarthestPointFrom(positions.slice(2, 3), positions.slice(3));
-            const index = positions.findIndex(pos => pos.x === farthestPoint.x && pos.y === farthestPoint.y);
-            shuffledPositions.splice(3, 0, ...shuffledPositions.splice(index, 1));
-        }
-        shuffledPositions.splice(0, fixedPositions.length);
-        const locationMap = new Map();
-        let currentIndex = -1;
-        allPlayers.forEach(player => {
-            if (player.countryId !== OBS_COUNTRY_ID && player.startPos === RANDOM_START_POS) {
-                if (currentIndex >= shuffledPositions.length - 1) {
-                    throw new RangeError("Map has fewer starting locations than players");
-                }
-                locationMap.set(player, shuffledPositions[++currentIndex]);
-            }
-        });
-        return locationMap;
+        return result;
     }
-    private findFarthestPointFrom(points: {
-        x: number;
-        y: number;
-    }[], searchPoints: {
-        x: number;
-        y: number;
-    }[]): {
-        x: number;
-        y: number;
-    } {
-        const vectors = points.map(point => new Vector2(point.x, point.y));
-        let farthestPoint: {
-            x: number;
-            y: number;
-        } | undefined;
-        let maxDistance = 0;
-        if (!searchPoints.length) {
-            throw new Error("Search array must have at least one element");
-        }
-        for (const point of searchPoints) {
-            const vector = new Vector2(point.x, point.y);
-            const totalDistance = vectors.reduce((sum, vec) => sum + vector.distanceTo(vec), 0);
-            if (totalDistance >= maxDistance) {
-                farthestPoint = point;
-                maxDistance = totalDistance;
-            }
-        }
-        return farthestPoint!;
-    }
+}
+
+interface Start {
+    x: number;
+    y: number;
 }

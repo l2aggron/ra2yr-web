@@ -7,14 +7,12 @@ import { GameOpts, isHumanPlayerInfo } from "./gameopts/GameOpts";
 import { ObjectType } from "../engine/type/ObjectType";
 import { EventDispatcher } from "../util/event";
 import { OreSpread } from "./map/OreSpread";
-import { Infantry } from "./gameobject/Infantry";
+import { findStartCell, startCellAt } from "./startPlacement";
 import type { Player } from "./Player";
 import { HouseAngerTrait } from "./trait/HouseAngerTrait";
 import { AllianceStatus } from "./Alliances";
 import { BoxedVar } from "../util/BoxedVar";
 import { StartingUnitsGenerator } from "./StartingUnitsGenerator";
-import { CardinalTileFinder } from "./map/tileFinder/CardinalTileFinder";
-import { SpeedType } from "./type/SpeedType";
 import { Target, TargetBridgeMode } from "./Target";
 import { BridgeOverlayTypes } from "./map/BridgeOverlayTypes";
 import { fnv32a, isBetween, pushHashString } from "../util/math";
@@ -567,85 +565,38 @@ export class Game {
             countries.some((country: any) => unit.isAvailableTo(country) && unit.hasOwner(country)));
         for (const player of this.playerList.getCombatants()) {
             const startLoc = this.map.startingLocations[player.startLocation];
-            const startTile = this.map.tiles.getByMapCoords(startLoc.x, startLoc.y);
-            const mcvName = this.rules.general.baseUnit.find((unitName: string) => {
-                const unit = this.rules.getObject(unitName, ObjectType.Vehicle);
-                return unit.isAvailableTo(player.country) && unit.hasOwner(player.country);
-            });
-            if (!mcvName) {
-                throw new Error("No suitable MCV found for player country " + player.country?.name);
-            }
-            const mcvRules = this.rules.getObject(mcvName, ObjectType.Vehicle);
-            const mcv = this.createUnitForPlayer(mcvRules, player);
-            this.spawnObject(mcv, startTile);
-            const startingUnits = StartingUnitsGenerator.generate(this.gameOpts.unitCount, [...this.rules.vehicleRules.keys()], availableUnits, player.country);
+            const bases = this.rules.general.baseUnit;
+            const spawnBase = (name: string, radius: number, offset = false) => {
+                const rules = this.rules.getObject(name, ObjectType.Vehicle);
+                const preferred = offset ? startCellAt(this, rules, startLoc.x + 3, startLoc.y + 3) : undefined;
+                const hit = preferred ?? findStartCell(this, rules, startLoc, radius);
+                if (hit)
+                    this.spawnObject(this.createUnitForPlayer(rules, player), hit.tile);
+            };
             if (this.gameModeType === GameModeType.Unholy) {
-                startingUnits.push(...this.rules.general.baseUnit
-                    .filter((unitName: string) => unitName !== mcvName)
-                    .map((unitName: string) => ({
-                    name: unitName,
-                    type: ObjectType.Vehicle,
-                    count: 1,
-                })));
+                for (let i = bases.length - 1; i >= 0; i--)
+                    spawnBase(bases[i], 3, i === 0);
+            } else {
+                const mcvName = bases.find((name: string) => {
+                    const unit = this.rules.getObject(name, ObjectType.Vehicle);
+                    return unit.isAvailableTo(player.country) && unit.hasOwner(player.country);
+                });
+                if (!mcvName)
+                    throw new Error("No suitable MCV found for player country " + player.country?.name);
+                spawnBase(mcvName, 1);
             }
-            const spawnTiles: any[] = [];
-            let useSpawnTiles = false;
-            const tileFinder = new CardinalTileFinder(this.map.tiles, this.map.mapBounds, startTile, 4, 4, (tile: any) => !this.map
-                .getGroundObjectsOnTile(tile)
-                .find((obj: any) => !(obj.isSmudge() || (obj.isOverlay() && obj.isTiberium()))) &&
-                this.map.terrain.getPassableSpeed(tile, SpeedType.Foot, false, false) > 0);
-            const tileFinderMap = new Map<any, any>();
-            let tileIndex = 0;
+            const startingUnits = StartingUnitsGenerator.generate(this.gameOpts.unitCount, [...this.rules.vehicleRules.keys()], availableUnits, player.country);
             for (const { name, type, count } of startingUnits) {
-                let remaining = count;
-                while (remaining > 0) {
-                    let tile;
-                    if (!useSpawnTiles) {
-                        tile = tileFinder.getNextTile();
-                        if (tile) {
-                            spawnTiles.push(tile);
-                        }
-                        else {
-                            useSpawnTiles = true;
-                        }
-                    }
-                    if (useSpawnTiles && spawnTiles.length) {
-                        const baseTile = spawnTiles[tileIndex];
-                        let finder = tileFinderMap.get(baseTile);
-                        if (!finder) {
-                            finder = new CardinalTileFinder(this.map.tiles, this.map.mapBounds, baseTile, 1, 0, (tile: any) => !this.map
-                                .getGroundObjectsOnTile(tile)
-                                .find((obj: any) => !(obj.isSmudge() || (obj.isOverlay() && obj.isTiberium()))) &&
-                                this.map.terrain.getPassableSpeed(tile, SpeedType.Foot, false, false) > 0);
-                            tileFinderMap.set(baseTile, finder);
-                        }
-                        tileIndex = (tileIndex + 1) % spawnTiles.length;
-                        tile = finder.getNextTile();
-                    }
-                    if (tile) {
-                        const unitRules = this.rules.getObject(name, type);
-                        if (type === ObjectType.Vehicle) {
-                            const unit = this.createUnitForPlayer(unitRules, player);
-                            this.applyInitialVeteran(unit, player);
-                            this.spawnObject(unit, tile);
-                            remaining--;
-                        }
-                        else if (type === ObjectType.Infantry) {
-                            for (const subCell of Infantry.SUB_CELLS.slice(0, remaining)) {
-                                const unit = this.createUnitForPlayer(unitRules, player);
-                                unit.position.subCell = subCell;
-                                this.applyInitialVeteran(unit, player);
-                                this.spawnObject(unit, tile);
-                                remaining--;
-                            }
-                        }
-                        else {
-                            throw new Error("Should not reach this line");
-                        }
-                    }
-                    else {
-                        remaining--;
-                    }
+                const rules = this.rules.getObject(name, type);
+                for (let i = 0; i < count; i++) {
+                    const hit = findStartCell(this, rules, startLoc, 4);
+                    if (!hit)
+                        continue;
+                    const unit = this.createUnitForPlayer(rules, player);
+                    if (hit.subCell !== undefined)
+                        unit.position.subCell = hit.subCell;
+                    this.applyInitialVeteran(unit, player);
+                    this.spawnObject(unit, hit.tile);
                 }
             }
         }
