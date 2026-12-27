@@ -11,14 +11,18 @@ DENIED = [
     r"""ls; powershell -NoProfile -Command 'Start-Process -FilePath "D:\my\repos\ra2yr-web\scripts\play.cmd" -WindowStyle Minimized'; echo ok""",
     r"scripts\play.cmd", r"& 'D:\my\repos\ra2yr-web\scripts\play.cmd' shell", "cd /d/x && ./scripts/play.sh",
     "bash scripts/play.sh", "cmd //c scripts/play.cmd", "Start-Process http://localhost:4000/",
-    'start "" "http://127.0.0.1:4000/"', "cd redalert2 && bun run dev", "RA2_HTTP=1 bun --bun vite",
-    "python ~/.claude/hooks/lowprio.py -- bun --bun vite",
+    'start "" "http://127.0.0.1:4000/"', "bun --bun vite --port 4137 --open",
+    'Start-Process cmd.exe -ArgumentList "/c","bun --bun vite --port 4137"',
+    'Start-Process cmd.exe -ArgumentList "/c","bun run dev" -WindowStyle Minimized',
 ]
 ALLOWED = [
     "cat scripts/play.cmd", 'grep -rnE "vite|play.cmd" kflow', "git log -- scripts/play.cmd",
     "git commit -F - <<'E'\nplay.cmd is for the player\nE", "curl -s http://localhost:4000/",
     "RA2_OWNER_PLAY=1 cmd //c scripts/play.cmd", r"$env:RA2_OWNER_PLAY='1'; Start-Process scripts\play.cmd",
-    "bun --bun vite --port 4137 --strictPort", "bun --bun vite build", "bun test",
+    "bun --bun vite --port 4137 --strictPort", "cd redalert2 && bun run dev", "RA2_HTTP=1 bun --bun vite",
+    "python ~/.claude/hooks/lowprio.py -- bun --bun vite",
+    'Start-Process cmd.exe -ArgumentList "/c","bun --bun vite" -PassThru -WindowStyle Hidden',
+    "bun --bun vite build", "bun test",
     "python scripts/e2e/e2e-run.py s -- bun run e2e mind-control-ring",
     "python scripts/e2e/e2e-laptop.py s -- bun run e2e mind-control-ring",
 ]

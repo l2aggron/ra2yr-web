@@ -6,8 +6,9 @@ owner's own browser. On 2026-12-27 a session ran it after its work was done, and
 to have it stopped. A check runs through scripts/e2e/e2e-run.py or e2e-laptop.py: they own their
 server and browser and stop both.
 
-Denied: a launch of play.cmd / play.sh, the default browser on a local URL, and the dev server
-on its default port (no `--port`). When the owner asks to play, put RA2_OWNER_PLAY=1 in the command.
+Denied: a launch of play.cmd / play.sh, the default browser on a local URL, and a dev server in a
+window of its own. A server without a window is allowed (owner, 2026-12-27: a needed server is fine,
+with no visible window and no ordinary browser). When the owner asks to play, put RA2_OWNER_PLAY=1 in the command.
 A command that only reads or names these files passes. A command this parser cannot read passes.
 ceiling: a launch from inside a script file or an encoded command is not seen.
 """
@@ -19,10 +20,13 @@ TOKEN = re.compile(r'"[^"]*"|\'[^\']*\'|[;|&(){}\n]+|[^\s;|&(){}"\']+')
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?^\s*\2\s*$", re.S | re.M)
 PLAY = re.compile(r"(?:^|[\\/])play\.(?:cmd|sh)$", re.I)
 LOCAL_URL = re.compile(r"https?://(?:localhost|127\.0\.0\.1)\b", re.I)
+SERVER = re.compile(r"\b(?:vite|(?:bun|npm|pnpm|yarn) (?:run )?dev(?::bun)?)\b", re.I)
+HIDDEN = re.compile(r"-windowstyle hidden\b|-nonewwindow\b|(?:^| )//?b(?: |$)", re.I)
 SHELLS = {"bash", "sh", "cmd", "powershell", "pwsh"}
 OPENERS = {"start", "start-process", "saps", "invoke-item", "ii", "explorer", "msedge", "chrome", "xdg-open", "open"}
 PREFIXES = {"call", "nohup", "time", "exec", "env", "timeout"}
-DENY = ("This starts the player's game: a server on port 4000 that stays, or the owner's own browser. "
+DENY = ("This opens a visible window or the owner's own browser. A server you need runs hidden: from the tool "
+        "itself, or Start-Process with -WindowStyle Hidden; stop it when you are done. "
         "For a check use scripts/e2e/e2e-run.py or scripts/e2e/e2e-laptop.py, which stop what they start. "
         "Only when the owner asked in this chat to play, put RA2_OWNER_PLAY=1 in the command.")
 
@@ -57,9 +61,10 @@ def starts_game(words):
         return True
     if head in SHELLS:
         return any(PLAY.search(w) for w in rest) or any(launches(w) for w in rest if " " in w)
-    dev = head in {"bun", "npm", "pnpm", "yarn"} and any(w in {"dev", "dev:bun"} for w in rest[:2])
-    vite = "vite" in [head, *(name(w) for w in rest[:2])] and head in {"bun", "bunx", "npx", "vite"}
-    return (dev or vite) and not {"build", "--port", "--help"} & set(rest)
+    line = " ".join(rest)
+    if head in OPENERS and SERVER.search(line):
+        return not HIDDEN.search(line)
+    return bool(SERVER.search(" ".join(words))) and "--open" in rest
 
 
 def main():
