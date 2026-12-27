@@ -199,6 +199,15 @@ for (const building of [false, true]) {
         expect(hit.target).toBe(wall);
     });
 }
+test('SPEC-PASS-52 a shot names the building wall it hits on open ground', () => {
+    const { occupation, at, wall } = wallScene(true);
+    const open = at(5, 5);
+    occupation.occupySingleTile(open, wall);
+    expect(open.landType).toBe(L.Wall);
+    const hit = new CollisionHelper(occupation).checkCollisions(
+        { tile: open, tileElevation: 1 }, { tile: at(2, 4), tileElevation: 1 }, { walls: true });
+    expect(hit.target).toBe(wall);
+});
 test('AC-11 linked damage reaches a neighbouring wall below a cliff', () => {
     const { tiles, occupation, at, wall } = wallScene();
     const healthTrait = { health: 20, inflictDamage(n: number) { this.health -= n; } };
