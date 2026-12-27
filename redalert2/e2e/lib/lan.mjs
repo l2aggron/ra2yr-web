@@ -1,4 +1,4 @@
-// Two browsers, one LAN match (yr-port 8.4a, task two-browser-e2e).
+// Two or three browsers, one LAN match (yr-port 8.4a, task two-browser-e2e).
 //
 // Pairing goes through the same text the QR codes carry: the host's invite is read
 // from its page and pasted into the guest's join dialog, the guest's join response
@@ -27,8 +27,10 @@ import { StorageKey } from '../../src/LocalPrefs.ts';
 
 /** The two persistent profiles of a LAN run: one OPFS seed each, never shared. */
 export const LAN_PROFILES = ['lan-host', 'lan-guest'];
-/** LAN player names: `assignment.name` maps every turn to its player, so the two must differ. */
-export const LAN_NAMES = { host: 'LanHost', guest: 'LanGuest' };
+export const LAN_PROFILES_3 = [...LAN_PROFILES, 'lan-third'];
+const sidesOf = (pair) => [pair?.host, pair?.guest, pair?.third].filter(Boolean);
+/** LAN player names: `assignment.name` maps every turn to its player, so they must differ. */
+export const LAN_NAMES = { host: 'LanHost', guest: 'LanGuest', third: 'LanThird' };
 /** River Rampage: 2 slots, 48x49 cells of play (the official 2-player map skirmish-full-match runs on). */
 export const LAN_MAP = 'riverram.map';
 
@@ -41,10 +43,10 @@ const settle = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  * (`KEEP_RUNNING_ARGS`). Both reach the main menu in parallel. `holder.pair` is set
  * before the first launch and filled side by side as each browser opens.
  */
-export async function openLanPair(launch, log, holder = {}, { prepare } = {}) {
+export async function openLanPair(launch, log, holder = {}, { prepare, third = false } = {}) {
     const area = screenArea(config.windowPos, log);
     const [envWidth, envHeight] = config.window.split(',').map(Number);
-    const width = area ? Math.floor(area.width / 2) : envWidth;
+    const width = area ? Math.floor(area.width / (third ? 3 : 2)) : envWidth;
     const height = area ? Math.min(area.height, envHeight) : envHeight;
     const window = `${width},${height}`;
     const open = async (role, profile, offset) => {
@@ -60,8 +62,9 @@ export async function openLanPair(launch, log, holder = {}, { prepare } = {}) {
     const pair = (holder.pair = {});
     pair.host = await open('host', LAN_PROFILES[0], [0, 0]);
     pair.guest = await open('guest', LAN_PROFILES[1], [width, 0]);
+    if (third) pair.third = await open('third', LAN_PROFILES_3[2], [2 * width, 0]);
     log(`  windows ${window} side by side${area ? ` on ${area.width}x${area.height} at ${area.x},${area.y}` : ''}`);
-    await Promise.all([pair.host, pair.guest].map(async (side) => {
+    await Promise.all(sidesOf(pair).map(async (side) => {
         // Before the app loads: the LAN screen reads the saved name when the menu builds it.
         // `launch` left the page on a same-origin page with a fresh localStorage.
         await side.page.evaluate(([key, name]) => localStorage.setItem(key, name), [StorageKey.LanPlayerName, side.name]);
@@ -73,11 +76,11 @@ export async function openLanPair(launch, log, holder = {}, { prepare } = {}) {
 }
 
 /**
- * Close both browsers, then save each one's recording as `<name>-host` /
- * `<name>-guest`, cut from `markAt` (ms) to `endAt` (ms). Called from a `finally`.
+ * Close the open browsers and save each recording as `<name>-<role>`. A side
+ * closed and saved early is skipped by the final cleanup.
  */
 export async function closeLanPair(pair, name, { markAt = null, endAt = null, log = console.log } = {}) {
-    const sides = [pair?.host, pair?.guest].filter(Boolean);
+    const sides = sidesOf(pair).filter((side) => !side.page.isClosed());
     // Both at once: the cut counts back from each recording's end, which is its close.
     const closed = await Promise.all(sides.map(async (side) => {
         const inner = await side.page.evaluate(() => [window.innerWidth, window.innerHeight, window.devicePixelRatio]).catch(() => null);
@@ -88,6 +91,7 @@ export async function closeLanPair(pair, name, { markAt = null, endAt = null, lo
     for (const { side, inner, closedAt } of closed) {
         const recording = await saveVideo(side.video, `${name}-${side.role}`, {
             log, inner, size: side.windowSize,
+            ...(pair.third && { actionAt: markAt, endAt, closedAt }),
             tail: markAt ? (closedAt - markAt) / 1000 : 0,
             keep: markAt ? ((endAt ?? closedAt) - markAt) / 1000 : 0,
         });
@@ -239,12 +243,14 @@ export async function hostRoom(page, { map = LAN_MAP, speed = config.gameSpeed, 
 
 /**
  * Pair the guest into the host's open room by the pasted invite and join response,
- * and wait until the host may start. Returns the three leg times (ms) and both
- * pages' member lists. The guest is on the main menu when this starts.
+ * and wait for every mesh, including earlier guests in `previous`, and the host's
+ * start button. The new guest is on the main menu when this starts.
  */
-export async function pairPages(host, guest, log) {
+export async function pairPages(host, guest, log, count = 2, previous = []) {
     const started = now();
-    await clickLabel(host.page, 'Invite Player');
+    const regenerate = host.page.locator('[data-lan-action="create-or-invite"]');
+    if (count > 2 && await regenerate.isVisible()) await regenerate.click();
+    else await clickLabel(host.page, 'Invite Player');
     await waitFor(host.page, () => {
         const mesh = window.__ra2debug?.lan?.meshSnapshot;
         return mesh?.activeQrPayloadKind === 'invite' && !!mesh.activeQrPayloadText;
@@ -274,22 +280,25 @@ export async function pairPages(host, guest, log) {
     log(`  join response: ${response.length} chars in ${joinMs} ms`);
 
     const connectStarted = now();
-    await host.page.locator('[data-lan-action="toggle-invite-manual"]').dispatchEvent('click');
+    if (!await host.page.locator('textarea[data-lan-input="invite-response-payload"]').isVisible()) {
+        await host.page.locator('[data-lan-action="toggle-invite-manual"]').dispatchEvent('click');
+    }
     await host.page.fill('textarea[data-lan-input="invite-response-payload"]', response);
     await host.page.locator('[data-lan-action="import-invite-response"]').dispatchEvent('click');
-    const connected = () => {
+    const connected = (expected) => {
         const lan = window.__ra2debug?.lan;
         const members = lan?.meshSnapshot?.members ?? [];
-        return members.length === 2 && members.every((member) => member.isSelf || member.status === 'connected');
+        return members.length === expected && members.every((member) => member.isSelf || member.status === 'connected');
     };
+    const sides = [host, ...previous, guest];
+    await Promise.all(sides.map((side) => waitFor(side.page, connected, count, 30_000,
+        `the ${side.role} mesh did not list ${count} connected members`)));
     await waitFor(host.page, () => window.__ra2debug?.lan?.roomSnapshot?.canStart === true,
         null, 30_000, 'the host room never allowed the start');
-    await Promise.all([host, guest].map((side) => waitFor(side.page, connected, null, 30_000,
-        `the ${side.role} mesh did not list two connected members`)));
     const connectMs = now() - connectStarted;
     return {
         inviteMs, joinMs, connectMs, totalMs: now() - started,
-        host: await lanSnapshot(host.page), guest: await lanSnapshot(guest.page),
+        ...Object.fromEntries(await Promise.all(sides.map(async (side) => [side.role, await lanSnapshot(side.page)]))),
     };
 }
 
@@ -443,6 +452,7 @@ export const armLanTap = (page, { revealAt = null, perturbAt = null, watchEvery 
                     update.call(game);
                     const tick = game.currentTick - 1; // the tick this update ran
                     rec.lastTick = game.currentTick;
+                    rec.observeTick?.(tick);
                     if (rec.firstTickAtMs === null) rec.firstTickAtMs = Date.now();
                     if (opts.revealAt !== null && tick === opts.revealAt && !rec.revealed) {
                         // Every player in the simulation's own player order, the whole map: both
@@ -560,14 +570,15 @@ export const lanLive = (page) => page.evaluate(() => {
  * Host clicks Start Game; both pages reach a running game with the tap installed
  * and their first tick run. Returns the wall clock of the click.
  */
-export async function startLanGame(host, guest) {
+export async function startLanGame(host, guest, third) {
+    const sides = sidesOf({ host, guest, third });
     const clickedAt = now();
     await clickLabel(host.page, 'Start Game');
-    await Promise.all([host, guest].map((side) => waitFor(side.page, () => {
+    await Promise.all(sides.map((side) => waitFor(side.page, () => {
         const debug = window.__ra2debug;
         return !!(debug?.worldScene && debug?.game && window.__e2eLan?.installed && debug.game.currentTick > 0);
     }, null, config.bootTimeoutMs, `the ${side.role} page did not start the LAN game`)));
-    for (const side of [host, guest]) {
+    for (const side of sides) {
         const errors = await side.page.evaluate(() => window.__e2eLan?.errors ?? []);
         if (errors.length) throw new Error(`the ${side.role} tap failed to install: ${errors.join(' | ')}`);
     }
@@ -588,6 +599,7 @@ export const lanMatchFacts = (page) => page.evaluate(() => {
         speed: game.speed.value,
         ticksPerSecond: game.speed.value * 15,
         map: game.gameOpts?.mapName ?? null,
+        mapOfficial: game.gameOpts?.mapOfficial,
         shortGame: game.gameOpts?.shortGame ?? null,
         unitCount: game.gameOpts?.unitCount ?? null,
         aiPlayers: (game.gameOpts?.aiPlayers ?? []).filter(Boolean).length,
@@ -606,9 +618,9 @@ export const lanMatchFacts = (page) => page.evaluate(() => {
 export const expectedMultiplier = (speed = config.gameSpeed) => GameSpeed.computeGameSpeed(speed);
 
 /** Both pages' `lanLive`, read at once. */
-export async function lanLiveBoth(host, guest) {
-    const [a, b] = await Promise.all([lanLive(host.page), lanLive(guest.page)]);
-    return { host: a, guest: b };
+export async function lanLiveBoth(host, guest, third) {
+    const sides = sidesOf({ host, guest, third });
+    return Object.fromEntries(await Promise.all(sides.map(async (side) => [side.role, await lanLive(side.page)])));
 }
 
 /**
@@ -626,11 +638,11 @@ export function lanGuard(what, { stallMs = 15_000, timeoutMs = 600_000 } = {}) {
     let last = null;
     let movedAt = now();
     return (live) => {
-        const state = () => `host ${JSON.stringify(live.host)} guest ${JSON.stringify(live.guest)}`;
-        for (const role of ['host', 'guest']) {
+        const state = () => JSON.stringify(live);
+        for (const role of Object.keys(live)) {
             if (live[role].errorState && !live[role].ended) throw new Error(`${what}: the ${role} turn manager is in its error state: ${state()}`);
         }
-        const key = `${live.host.tick}/${live.guest.tick}`;
+        const key = Object.values(live).map((side) => side.tick).join('/');
         if (key !== last) {
             last = key;
             movedAt = now();
@@ -642,11 +654,11 @@ export function lanGuard(what, { stallMs = 15_000, timeoutMs = 600_000 } = {}) {
 }
 
 /** Wait until both pages have run at least `tick`; returns their ticks. Fails by `lanGuard`. */
-export async function waitBothTick(host, guest, tick, { stallMs = 15_000, timeoutMs = 600_000 } = {}) {
+export async function waitBothTick(host, guest, tick, { third, stallMs = 15_000, timeoutMs = 600_000 } = {}) {
     const guard = lanGuard(`waiting for tick ${tick}`, { stallMs, timeoutMs });
     for (;;) {
-        const live = await lanLiveBoth(host, guest);
-        if ((live.host.tick ?? 0) >= tick && (live.guest.tick ?? 0) >= tick) return live;
+        const live = await lanLiveBoth(host, guest, third);
+        if (Object.values(live).every((side) => (side.tick ?? 0) >= tick)) return live;
         guard(live);
         await settle(250);
     }
@@ -704,18 +716,22 @@ export function runOutDir(name) {
  * `holder.pair` gets each browser as soon as it launches, so the caller's
  * `finally` closes whatever opened, whatever fails after.
  */
-export async function pairedRoom({ launch, log }, name, holder, { room = {}, taps = {} } = {}) {
-    const pair = await openLanPair(launch, log, holder);
+export async function pairedRoom({ launch, log }, name, holder, { room = {}, taps = {}, third = false } = {}) {
+    const pair = await openLanPair(launch, log, holder, { third });
     const roomState = await hostRoom(pair.host.page, room);
     log(`  room: ${JSON.stringify(roomState.gameOpts)}`);
-    await armLanTap(pair.host.page, taps.host ?? {});
-    await armLanTap(pair.guest.page, taps.guest ?? {});
-    const line = 'AC-1: pairing by the pasted invite and join response';
-    await domCaption(pair.host.page, `${name} [host]\n${line}`);
-    await domCaption(pair.guest.page, `${name} [guest]\n${line}`);
+    for (const side of sidesOf(pair)) await armLanTap(side.page, taps[side.role]);
+    await captionBoth(pair, name, `${third ? 'AC-4' : 'AC-1'}: pairing by the pasted invite and join response`);
     const markAt = now();
     await settle(1500);
-    const pairing = await pairPages(pair.host, pair.guest, log);
+    let pairing = await pairPages(pair.host, pair.guest, log);
+    if (third) {
+        await captionBoth(pair, name, 'AC-4: second invite, connecting all three players');
+        pairing = await pairPages(pair.host, pair.third, log, 3, [pair.guest]);
+        if (await pair.host.page.locator('[data-lan-action="create-or-invite"]').isVisible()) {
+            await pair.host.page.locator('.lan-dialog-close').click();
+        }
+    }
     return { pair, room: roomState, pairing, markAt };
 }
 
@@ -726,5 +742,5 @@ export async function pairedRoom({ launch, log }, name, holder, { room = {}, tap
  * every page repainting (see `domCaption`).
  */
 export async function captionBoth(pair, name, line) {
-    await Promise.all([pair.host, pair.guest].map((side) => domCaption(side.page, `${name} [${side.role}]\n${line}`)));
+    await Promise.all(sidesOf(pair).map((side) => domCaption(side.page, `${name} [${side.role}]\n${line}`)));
 }

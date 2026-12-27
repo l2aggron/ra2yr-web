@@ -428,7 +428,7 @@ ticks the run re-checks every object of every bot against the frame
 (`botsOnScreen`), zooming out when one has left it (`recheckFrame`). AC-14
 expects that no re-check left an object off the frame.
 
-## Two browsers, one LAN match: `lan-*`
+## Two or three browsers, one LAN match: `lan-*`
 
 Task `two-browser-e2e` (yr-port 8.4a; spec `kflow/specs/netplay-lockstep.md`). Two
 persistent profiles, `lan-host` and `lan-guest`, in two windows side by side on the
@@ -449,12 +449,13 @@ the clock keeps the page repainting, which an idle page's recording needs for it
 | `lan-hash-exchange` | atomic: 600 idle ticks, every checkpoint compared | AC-2..AC-4, AC-9 |
 | `lan-forced-desync` | atomic: the guest's tap adds 1 credit at tick 300; both stop, both write `desync/…json`, `scripts/desync-diff.ts` names the credits | AC-7..AC-8a, AC-9 |
 | `lan-two-browser-match` | grouped: River Rampage, 10 start units, short game; the guest moves its units, both deploy, the host's units destroy the guest's yard, score screen | AC-1..AC-6, AC-9..AC-9b |
+| `lan-three-browser-delay` | grouped: three players move on xeb5.map at speed 6 with 5-tick turns and 15 ticks of delay, then two compare hashes for another 600 ticks after the third leaves | delay-3plus AC-4, AC-5 |
 
 ```
 python ../scripts/e2e/e2e-run.py two-browser-e2e -- bun run e2e lan-two-browser-match
 ```
 
-Each scenario saves two recordings, `<name>-host-…webm` and `<name>-guest-…webm`.
+Each scenario saves `<name>-host-…webm` and `<name>-guest-…webm`. The three-browser run adds profile `lan-third` and saves `<name>-third-…webm` when that browser closes.
 
 ## Adding a scenario
 
