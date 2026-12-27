@@ -55,11 +55,11 @@ const SHADOW_CASTER_MARGIN = 1600;
  * pixels (pan x zoom = logical px, x pixelRatio = device px). Fractional camera
  * positions -- touch centroids, zoomed pan deltas, clamped limits -- otherwise
  * cause tile seams in the shroud while scrolling.
+ *
+ * The camera looks at the centre of the viewport. With an odd number of device pixels that
+ * centre is the middle of a pixel, so the pan has to end on half a pixel, or every tile edge
+ * crosses pixel centres and the ground shows through the shroud as rows of dim dots.
  */
-//
-// The camera looks at the centre of the viewport. With an odd number of device pixels that
-// centre is the middle of a pixel, so the pan has to end on half a pixel, or every tile edge
-// crosses pixel centres and the ground shows through the shroud as rows of dim dots.
 export function snapPanToDevicePixels(pan: {
     x: number;
     y: number;
@@ -208,6 +208,8 @@ export class WorldScene extends RenderableContainer {
     }): void {
         viewport = WorldScene.snapViewport(viewport);
         this.viewport = viewport;
+        // The pan snap depends on the viewport's size, so the next update() places the camera again.
+        this.lastCameraPan = undefined;
         const { d, aspect } = WorldScene.getCameraParams(viewport);
         const camera = this.camera;
         camera.left = -d * aspect;

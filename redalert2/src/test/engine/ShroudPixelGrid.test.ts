@@ -332,4 +332,28 @@ describe('snapPanToDevicePixels', () => {
             Renderer.activePixelRatio = before;
         }
     });
+
+    test('a resize from an even to an odd height moves the camera, with pan and zoom unchanged', async () => {
+        const { WorldScene } = await import('@/engine/renderable/WorldScene');
+        const { ShadowQuality } = await import('@/engine/renderable/entity/unit/ShadowQuality');
+        const { BoxedVar } = await import('@/util/BoxedVar');
+        const { Renderer } = await import('@/engine/gfx/Renderer');
+        const before = Renderer.activePixelRatio;
+        try {
+            Renderer.activePixelRatio = 1;
+            const scene = WorldScene.factory({ x: 0, y: 0, width: 1184, height: 642 },
+                new BoxedVar(false), new BoxedVar(ShadowQuality.Off));
+            scene.create3DObject();
+            scene.update(0);
+            const even = scene.camera.position.clone();
+            scene.updateViewport({ x: 0, y: 0, width: 1184, height: 641 });
+            scene.update(0);
+            const odd = scene.camera.position.clone();
+            // Half a device pixel along the camera's up axis, in world units.
+            const pixel = (scene.camera.top - scene.camera.bottom) / 641;
+            expect(odd.distanceTo(even)).toBeCloseTo(pixel / 2, 4);
+        } finally {
+            Renderer.activePixelRatio = before;
+        }
+    });
 });

@@ -266,6 +266,11 @@ const panPhaseProbe = (key) => {
         ratio: debug.renderer.constructor.activePixelRatio,
         pan: scene.cameraPan.getPan(),
         snapped: scene.getSnappedPan(),
+        // The drawn pan ends on half a device pixel where the view has an odd size.
+        centre: {
+            x: (Math.round(viewport.width * debug.renderer.constructor.activePixelRatio) % 2) / 2,
+            y: (Math.round(viewport.height * debug.renderer.constructor.activePixelRatio) % 2) / 2,
+        },
         drawn: {
             x: (alongRight * viewport.width) / (camera.right - camera.left),
             y: -(alongUp * viewport.height) / (camera.top - camera.bottom),
@@ -531,6 +536,7 @@ export async function run({ page, config, expect, table, section, log }) {
             await page.waitForTimeout(STEP_SETTLE_MS);
             steps.push(await page.evaluate(panPhaseProbe, 'anchorTank'));
         }
+        const offGrid = (value) => Math.abs(value - Math.round(value));
         const rows = steps.map((step, index) => {
             const snap = step.zoom * step.ratio;
             const deviceX = step.screen.x * step.ratio;
@@ -553,8 +559,8 @@ export async function run({ page, config, expect, table, section, log }) {
                 storedOffGridY: round(Math.abs(step.pan.y * snap - Math.round(step.pan.y * snap)), 6),
                 // Is the drawn pan on the device-pixel grid at all? This is the
                 // number that goes non-zero the moment the camera stops snapping.
-                drawnOffGridX: round(Math.abs(step.drawn.x * snap - Math.round(step.drawn.x * snap)), 6),
-                drawnOffGridY: round(Math.abs(step.drawn.y * snap - Math.round(step.drawn.y * snap)), 6),
+                drawnOffGridX: round(offGrid(step.drawn.x * snap - step.centre.x), 6),
+                drawnOffGridY: round(offGrid(step.drawn.y * snap - step.centre.y), 6),
                 // And does the pan the pointer inverse maps with (getSnappedPan)
                 // equal the pan the camera drew with?
                 helperOffDeviceX: round((step.snapped.x - step.drawn.x) * snap, 6),
@@ -628,7 +634,7 @@ export async function run({ page, config, expect, table, section, log }) {
             `${label}: the drawn pan is within half a device pixel of the stored pan (AC-3)`,
             { maxPanDiffDeviceX: round(maxSnapX, 4), maxPanDiffDeviceY: round(maxSnapY, 4) });
         expect(maxOffGrid <= DEVICE_GRID_BOUND,
-            `${label}: the camera is drawn at a whole number of device pixels (AC-3)`,
+            `${label}: the tile lattice is drawn on whole device pixels (AC-3)`,
             { maxDrawnOffGrid: round(maxOffGrid, 6), bound: DEVICE_GRID_BOUND });
         expect(maxHelperOff <= DEVICE_GRID_BOUND,
             `${label}: getSnappedPan() is the pan the camera was drawn with (AC-3)`,
