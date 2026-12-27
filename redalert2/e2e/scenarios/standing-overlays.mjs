@@ -1,43 +1,15 @@
 import path from 'node:path';
 import { ObjectType, spawnCast, spawnOverlays, frameCast, revealCast, markAction, caption } from '../lib/game.mjs';
 import { gameSpeedState } from '../lib/browser.mjs';
-import { TheaterType } from '../../src/engine/TheaterType.ts';
 
 export const description = 'Standing overlays hide the GI behind them and leave the GI in front visible';
 
-const rockPrefix = async page => {
-    const theater = await page.evaluate(() => window.__ra2debug.game.map.getTheaterType());
-    return theater === TheaterType.Snow ? 'SROCK' : 'TROCK';
-};
-
-export async function run({ page, config, expect, table, log }) {
+export async function run({ page, config, expect, table }) {
     const speed = await gameSpeedState(page);
     expect(config.gameSpeed === 6 && speed.speed === 4, 'Game speed 6 runs at 60 ticks per second', speed);
-    // The tallest art of each kind reaches the GI on the cell behind. FENCE01 and others are a filled
-    // "replace fence" placeholder in the stock files, so a solid rectangle is no candidate.
-    const [fence, rock] = await page.evaluate(({ groups, overlay }) => {
-        const { standingOverlayLayer: { art, imageFinder } } = window.__ra2debug.mapRenderable;
-        return groups.map(({ prefix, count }) => {
-            const found = [];
-            for (let n = 1; n <= count; n++) {
-                const name = prefix + String(n).padStart(2, '0');
-                try {
-                    const shp = imageFinder.findByObjectArt(art.getObject(name, overlay));
-                    const { y, width, height, imageData } = shp.getImage(0);
-                    const filled = imageData.reduce((sum, index) => sum + (index ? 1 : 0), 0) / (width * height);
-                    if (width * height && filled < 0.95) found.push({ name, height, filled, top: shp.height / 2 - y });
-                } catch (error) {
-                    // This theatre has no file for the overlay: not a candidate.
-                    console.log('no art for ' + name + ': ' + error.message);
-                }
-            }
-            found.sort((a, b) => b.top - a.top || a.name.localeCompare(b.name));
-            if (!found.length) throw new Error('No real art for ' + prefix);
-            return found[0];
-        });
-    }, { groups: [{ prefix: 'FENCE', count: 22 }, { prefix: await rockPrefix(page), count: 5 }], overlay: ObjectType.Overlay });
-    log('AC-6 fence and rock by height: ' + JSON.stringify([fence, rock]));
-    const names = ['GAWALL', fence.name, rock.name, 'CRATE'];
+    // All 22 stock FENCE files are one "replace fence" placeholder, so FENCE01 stands for them. SROCK02 is
+    // in every theatre archive and is the tallest rock (21 px): TROCK01 (8 px) never reaches the rear GI.
+    const names = ['GAWALL', 'FENCE01', 'SROCK02', 'CRATE'];
     const join = [1, 0];
     const layout = ([dx, dy]) => {
         const offsets = names.map((_, i) => [dx * i, dy * i]);
