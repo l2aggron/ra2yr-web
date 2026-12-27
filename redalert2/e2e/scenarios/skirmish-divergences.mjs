@@ -36,7 +36,7 @@ export async function run({ page, config, expect, log }) {
     expect(config.gameSpeed === 6 && speed.speed === 4, 'AC-14 speed 6', speed);
     const anchor = await findStage(page);
     const at = (x, y) => ({ rx: anchor.rx + x, ry: anchor.ry + y });
-    const ore = [5, 6, 7, 8, 9].map(y => at(5, y));
+    const ore = [5, 6, 7, 8, 9].map(y => ({ ...at(5, y), dx: 5, dy: y }));
     const planted = await plantOre(page, withOreIds(ore), ObjectType.Overlay);
     expect(planted.ore === ore.length, 'Ore by the refinery', planted);
     const { Building, Vehicle, Infantry } = ObjectType;
