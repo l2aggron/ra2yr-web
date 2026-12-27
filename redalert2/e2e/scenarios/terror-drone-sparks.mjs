@@ -162,6 +162,12 @@ export async function run({ page, expect, table, section, log }) {
         const game = window.__ra2debug.game;
         window.__sparkPixels = {};
         window.__e2eCast = { game, drone: game.getObjectById(droneId), tank: game.getObjectById(tankId) };
+        // A Terror Drone attacks on its own. Hold it, or most hits land before the recording opens.
+        const { drone, tank } = window.__e2eCast;
+        drone.unitOrderTrait.cancelAllTasks();
+        drone.moveTrait.setDisabled(true);
+        drone.attackTrait.setDisabled(true);
+        tank.healthTrait.setHitPoints(tank.healthTrait.maxHitPoints);
     }, [setup.ownId, setup.enemyId]);
     const reveal = await revealCast(page);
     const framed = await frameCast(page, null, { maxZoom: 6 });
@@ -170,8 +176,12 @@ export async function run({ page, expect, table, section, log }) {
     expect(framed.zoom.got > 2, 'zoom in on the spark pixels (AC-11)', framed.zoom);
     await markAction(page, { caption: 'Terror Drone — one burst per hit, coloured sparks and ground light — AC-1 AC-4 AC-7 AC-8 AC-10 AC-11 AC-12' });
 
-    await page.evaluate(([ids, order, target]) =>
-        window.__ra2debug.actionsApi.orderUnits(ids, order, target),
+    await page.evaluate(([ids, order, target]) => {
+        const { drone } = window.__e2eCast;
+        drone.moveTrait.setDisabled(false);
+        drone.attackTrait.setDisabled(false);
+        window.__ra2debug.actionsApi.orderUnits(ids, order, target);
+    },
     [[setup.ownId], OrderType.Attack, setup.enemyId]);
 
     // Time is counted in game ticks: a poll takes longer than POLL_MS on a loaded machine.
