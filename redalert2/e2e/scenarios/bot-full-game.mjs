@@ -50,7 +50,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { GameSpeed, caption, markAction } from '../lib/game.mjs';
 import { breakEngine, scoreScreenState } from '../lib/match.mjs';
-import { toBotMatch, frameBots, recheckFrame, installBotTap, botTapState, botMatchTick, botBuildProbe, botAttackProbe } from '../lib/botMatch.mjs';
+import { toBotMatch, frameBots, recheckFrame, installBotTap, pollBotState, botTapState, botMatchTick, botBuildProbe, botAttackProbe } from '../lib/botMatch.mjs';
 import { judgeBot, judgeEnd, judgeAllies, lateFor, LIMITS, PASS, FAIL, UNJUDGED } from '../lib/botVerdicts.mjs';
 import { AiDifficulty } from '../../src/game/gameopts/GameOpts.ts';
 import { NO_TEAM_ID } from '../../src/game/gameopts/constants.ts';
@@ -205,8 +205,7 @@ export async function run({ page, config, expect, table, section, log }) {
         }
     };
     for (;;) {
-        const s = await pollState(page);
-        if (!s) break;
+        const s = await pollBotState(() => pollState(page), lastTick);
         last = s;
         if (s.tick !== lastTick) {
             lastTick = s.tick;

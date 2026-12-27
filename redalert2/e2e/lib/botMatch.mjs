@@ -578,6 +578,16 @@ export const installBotTap = (page, { every = 30, radius = 15, timelineEvery = 6
     damage: EventType.InflictDamage, defeated: EventType.PlayerDefeated, fire: EventType.WeaponFire,
 }, every, radius, timelineEvery]);
 
+export async function pollBotState(read, lastTick) {
+    try {
+        const state = await read();
+        if (state != null) return state;
+    } catch (error) {
+        if (!String(error).includes('Execution context was destroyed')) throw error;
+    }
+    throw new Error(`Bot match page reloaded, last observed tick ${lastTick}`);
+}
+
 /** A plain copy of the tap's record (it survives the bridge and the game screen). */
 export const botTapState = (page) => page.evaluate(() => JSON.parse(JSON.stringify(window.__e2eBots ?? null)));
 

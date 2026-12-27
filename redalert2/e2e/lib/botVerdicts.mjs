@@ -233,6 +233,7 @@ export function judgeBot(bot, { lastTick, budget = LIMITS.match, enemyYard = tru
 
 /** AC-11: one bot defeated and `onEnd` fired within the budget. */
 export function judgeEnd(state, budget, judgeLate) {
+    if (!state?.defeats) return { verdict: UNJUDGED, detail: 'No bot tap state at match end' };
     const defeats = state.defeats.map((d) => `${d.player}@${d.tick}`).join(', ') || 'none';
     if (state.ended && state.endTick <= budget && state.defeats.length > 0) {
         const lastDefeat = Math.max(...state.defeats.map((d) => d.tick));
@@ -244,6 +245,7 @@ export function judgeEnd(state, budget, judgeLate) {
 
 /** AC-13: no aimed damage between allied bots. UNJUDGED when no two bots are allied. */
 export function judgeAllies(state, hasAlliance) {
+    if (!state?.bots) return { verdict: UNJUDGED, detail: 'No bot tap state at match end' };
     const bots = Object.entries(state.bots);
     const aimed = bots.reduce((n, [, b]) => n + b.allyAimed.count, 0);
     const aimedHp = bots.reduce((n, [, b]) => n + b.allyAimed.hp, 0);

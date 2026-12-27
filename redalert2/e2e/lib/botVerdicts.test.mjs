@@ -249,3 +249,12 @@ describe(`AC-18 (task bot-superweapon-tech, AC-6): a main superweapon within LIM
         expect(v.detail).toContain(`GATECH@9000 (window to ${9000 + W})`);
     });
 });
+
+test('missing tap leaves match verdicts unjudged even after the budget', () => {
+    for (const state of [null, undefined, {}]) {
+        for (const result of [judgeEnd(state, 5400, true), judgeAllies(state, true)]) {
+            expect(result.verdict).toBe(UNJUDGED);
+            expect(result.detail).toMatch(/tap/i);
+        }
+    }
+});
