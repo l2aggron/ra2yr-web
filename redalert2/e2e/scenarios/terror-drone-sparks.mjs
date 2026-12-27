@@ -14,7 +14,7 @@ export const description =
 
 export const consoleFilter = /Parasite|parasite|spark/;
 
-const POST_DEATH_SECONDS = 3;
+const POST_DEATH_TICKS = 180;
 const DRONE_GAP = 6;
 // A system lasts about 20 game ticks. Poll at frame intervals to catch
 // the ten-tick light and count each root just once by uuid.
@@ -38,14 +38,12 @@ const probe = ([droneId, tankId]) => {
     const tank = world.hasObjectId(tankId) ? game.getObjectById(tankId) : null;
     const drone = world.hasObjectId(droneId) ? game.getObjectById(droneId) : null;
     // AC-8/10/11/12. Read one burst in the same page task as the poll.
-    // Use the last quiet ground sample and a second draw without the light
-    // to distinguish lighting from hull motion. See lib/buildingPixels.mjs.
+    // A second draw of the same frame without the light tells the light from hull motion.
     const scene = debug.worldScene;
     const state = window.__sparkPixels;
     const fx = root?.getObjectByName('fx_spark');
     const age = fx?.userData.age;
-    const measure = fx && age > 0 && (age <= 6 || state.id === fx.uuid) && (!state.id || state.id === fx.uuid);
-    if (tank && root && !state.complete && (measure || (!fx && !state.id && !state.before))) {
+    if (tank && fx && age > 0 && !state.complete) {
         const renderer = debug.renderer.renderer;
         const gl = renderer.getContext();
         const camera = scene.camera;
@@ -79,41 +77,38 @@ const probe = ([droneId, tankId]) => {
             renderer.setScissorTest(true);
             draw();
             const [cx, cy] = project(camera.position.clone().copy(tank.position.worldPosition));
-            const ground = [cx + 22 * pixel, cy - 4 * pixel];
-            if (!fx) state.before = read(ground);
-            else {
-                state.id = fx.uuid;
-                state.count ??= count;
-                const lit = read(ground);
-                light.visible = false;
-                draw();
-                const unlit = read(ground);
-                const sum = rgb => rgb.reduce((a, b) => a + b, 0);
-                if (age <= 6 && state.before && sum(lit) > sum(state.before) && sum(lit) > sum(unlit)) {
-                    state.bright = { age, lit, unlit };
-                }
-                const { position, color } = fx.geometry.attributes;
-                const samples = Array.from({ length: count }, (_, i) => {
-                    const at = project(fx.position.clone().fromBufferAttribute(position, i).applyMatrix4(fx.matrixWorld));
-                    return { at, rgb: read(at), expected: [color.getX(i), color.getY(i), color.getZ(i)].map(c => c * 255) };
-                });
-                fx.geometry.setDrawRange(0, 0);
-                draw();
-                const rules = game.rules;
-                const ramp = rules.getParticle(rules.getParticleSystem(rules.combatDamage.defaultSparkSystem).holdsWhat).colorList;
-                for (const { at, rgb, expected } of samples) {
-                    const behind = read(at);
-                    const onRamp = ramp.slice(1).some((b, j) => {
-                        const a = ramp[j], d = b.map((v, k) => v - a[k]);
-                        const dot = v => v.reduce((n, c, k) => n + c * d[k], 0);
-                        const t = Math.min(1, Math.max(0, dot(rgb.map((v,k) => v - a[k])) / (dot(d) || 1)));
-                        return rgb.every((v, k) => Math.abs(v - a[k] - t * d[k]) <= 2);
-                    });
-                    if (onRamp && rgb.some((v,k) => v !== behind[k]) &&
-                        rgb.every((v,k) => Math.abs(v - expected[k]) <= 2)) state.spark = { age, rgb, expected };
-                }
-                state.complete = !!(state.bright && state.spark);
+            // Inside the light of ticks 2..6 (radius 19 px and more).
+            const ground = [cx + 14 * pixel, cy];
+            state.count = Math.max(state.count ?? 0, count);
+            const lit = read(ground);
+            light.visible = false;
+            draw();
+            const unlit = read(ground);
+            const sum = rgb => rgb.reduce((a, b) => a + b, 0);
+            if (age <= 6 && sum(lit) > sum(unlit)) {
+                state.bright = { age, lit, unlit };
             }
+            const { position, color } = fx.geometry.attributes;
+            const samples = Array.from({ length: count }, (_, i) => {
+                const at = project(fx.position.clone().fromBufferAttribute(position, i).applyMatrix4(fx.matrixWorld));
+                return { at, rgb: read(at), expected: [color.getX(i), color.getY(i), color.getZ(i)].map(c => c * 255) };
+            });
+            fx.geometry.setDrawRange(0, 0);
+            draw();
+            const rules = game.rules;
+            const ramp = rules.getParticle(rules.getParticleSystem(rules.combatDamage.defaultSparkSystem).holdsWhat).colorList;
+            for (const { at, rgb, expected } of samples) {
+                const behind = read(at);
+                const onRamp = ramp.slice(1).some((b, j) => {
+                    const a = ramp[j], d = b.map((v, k) => v - a[k]);
+                    const dot = v => v.reduce((n, c, k) => n + c * d[k], 0);
+                    const t = Math.min(1, Math.max(0, dot(rgb.map((v,k) => v - a[k])) / (dot(d) || 1)));
+                    return rgb.every((v, k) => Math.abs(v - a[k] - t * d[k]) <= 2);
+                });
+                if (onRamp && rgb.some((v,k) => v !== behind[k]) &&
+                    rgb.every((v,k) => Math.abs(v - expected[k]) <= 2)) state.spark = { age, rgb, expected };
+            }
+            state.complete = !!(state.bright && state.spark);
         } finally {
             if (fx) fx.geometry.setDrawRange(0, count);
             if (light) light.visible = visible;
@@ -136,48 +131,21 @@ const probe = ([droneId, tankId]) => {
     };
 };
 
-/**
- * Fold the sub-second polls into one row per reported second: the health at
- * the end of the second, and how many spark bursts were first seen in it.
- */
-function foldIntoSeconds(polls, pollsPerSecond, startHp) {
+/** Per poll: how many spark bursts it shows first, and whether the health went down. */
+function markHits(polls, startHp) {
     const seen = new Set();
-    const rows = [];
-    let previousHp = startHp;
-    for (let start = 0; start < polls.length; start += pollsPerSecond) {
-        const bucket = polls.slice(start, start + pollsPerSecond);
-        const last = bucket.at(-1);
-        let sparks = 0;
-        let drops = 0;
-        for (const [offset, poll] of bucket.entries()) {
-            const before = polls[start + offset - 1];
-            if (before?.alive && poll.alive && poll.hp < before.hp) drops++;
-            for (const id of poll.sparkIds) {
-                if (seen.has(id)) continue;
-                seen.add(id);
-                sparks++;
-            }
-        }
-        const row = {
-            t: Number((start / pollsPerSecond + 1).toFixed(2)),
-            tick: last.tick,
-            hp: last.hp,
-            alive: last.alive,
-            infested: last.infested,
-            parasite: last.parasite,
-            damaged: last.alive ? last.hp < previousHp : null,
-            sparks,
-            drops,
-            polls: bucket.length,
-            sceneObjects: last.sceneObjects,
-        };
-        if (last.alive) previousHp = last.hp;
-        rows.push(row);
-    }
-    return rows;
+    let hp = startHp;
+    return polls.map((poll) => {
+        const fresh = poll.sparkIds.filter(id => !seen.has(id));
+        fresh.forEach(id => seen.add(id));
+        const drop = poll.alive && poll.hp < hp;
+        if (poll.alive) hp = poll.hp;
+        return { tick: poll.tick, hp: poll.hp, alive: poll.alive, infested: poll.infested,
+            parasite: poll.parasite, drop, sparks: fresh.length };
+    });
 }
 
-export async function run({ page, expect, table, section, log, config }) {
+export async function run({ page, expect, table, section, log }) {
     // Six tiles apart, so the drone's run to the tank is watchable.
     const setup = orFail(
         await spawnAdjacentPair(page, { gap: DRONE_GAP, own: 'DRON', enemy: 'HTNK', objectType: ObjectType.Vehicle }),
@@ -200,67 +168,55 @@ export async function run({ page, expect, table, section, log, config }) {
     expect(reveal.clear, 'every actor is out of the shroud', { shrouded: reveal.shrouded });
     expect(framed.visible, 'every actor is on screen', framed);
     expect(framed.zoom.got > 2, 'zoom in on the spark pixels (AC-11)', framed.zoom);
-    await page.evaluate(probe, [setup.ownId, setup.enemyId]);
     await markAction(page, { caption: 'Terror Drone — one burst per hit, coloured sparks and ground light — AC-1 AC-4 AC-7 AC-8 AC-10 AC-11 AC-12' });
 
     await page.evaluate(([ids, order, target]) =>
         window.__ra2debug.actionsApi.orderUnits(ids, order, target),
     [[setup.ownId], OrderType.Attack, setup.enemyId]);
 
-    const pollsPerSecond = Math.max(1, Math.round(config.sampleMs / POLL_MS));
-    let deadPolls = 0;
+    // Time is counted in game ticks: a poll takes longer than POLL_MS on a loaded machine.
+    let deathTick = null;
     const polls = await sample(page, probe, {
         every: POLL_MS,
-        times: 30 * pollsPerSecond,
+        times: 3000,
         arg: [setup.ownId, setup.enemyId],
-        until: (row) => (row.alive ? false : ++deadPolls > POST_DEATH_SECONDS * pollsPerSecond),
+        until: (row) => {
+            if (!row.alive) deathTick ??= row.tick;
+            return deathTick !== null && row.tick - deathTick > POST_DEATH_TICKS;
+        },
     });
-    const rows = foldIntoSeconds(polls, pollsPerSecond, setup.enemyHp);
+    const rows = markHits(polls, setup.enemyHp);
     const deathIndex = rows.findIndex((row) => !row.alive);
-
-    table(`  seconds (${pollsPerSecond} polls of ${POLL_MS} ms each)`, rows,
-        ['t', 'tick', 'hp', 'alive', 'infested', 'parasite', 'damaged', 'sparks', 'drops', 'polls', 'sceneObjects']);
+    table('  polls with a hit or a new burst', rows.filter((row, i) => row.drop || row.sparks || i === deathIndex),
+        ['tick', 'hp', 'alive', 'infested', 'parasite', 'drop', 'sparks']);
 
     section('expectations');
     const pixels = polls.at(-1).pixels;
     expect(pixels.count >= 3 && pixels.count <= 5, '3..5 live points in one burst (AC-8)', pixels);
     expect(!!pixels.spark, 'a visible point matches the ColorList ramp (AC-10)', pixels);
-    expect(!!pixels.bright, 'ground beside the tank brightens in ticks 1..6 (AC-12)', pixels);
-    const alive = rows.filter((row) => row.alive);
+    expect(!!pixels.bright, 'the picture beside the burst brightens in ticks 1..6 (AC-12)', pixels);
 
     expect(rows.some((row) => row.infested), 'the drone infested the tank',
         { parasite: rows.find((row) => row.infested)?.parasite ?? null });
-    expect(rows.some((row) => row.damaged), 'the tank took damage',
-        { from: setup.enemyHp, to: alive.at(-1)?.hp ?? null });
+    expect(deathIndex >= 0, 'the tank died within the sampling window', { polls: rows.length, lastHp: rows.at(-1).hp });
+    const alive = rows.slice(0, deathIndex);
+    const hits = alive.filter((row) => row.drop);
+    // The leap's own impact damage is the first drop and draws no burst (SPEC-DRON-3).
+    // A burst can show one poll before or after the health it belongs to.
+    const burstAt = (index) => [index - 1, index, index + 1].reduce((n, k) => n + (rows[k]?.sparks ?? 0), 0);
+    const settled = alive.map((row, index) => ({ ...row, index })).filter((row) => row.drop).slice(1);
+    const wrong = settled.filter((row) => burstAt(row.index) !== 1).map(({ tick, hp, index }) => ({ tick, hp, bursts: burstAt(index) }));
+    expect(settled.length >= 4 && wrong.length === 0, 'exactly one spark burst on every damage tick once infested (AC-1)',
+        { hits: hits.length, settled: settled.length, wrong });
+    const stray = alive.filter((row, index) => row.sparks && !settled.some((hit) => Math.abs(hit.index - index) <= 1)
+        && row.tick > (hits[0]?.tick ?? 0) + 30);
+    expect(stray.length === 0, 'no burst away from a damage tick (AC-1)', { stray });
 
-    const missing = alive.filter((row) => row.damaged && row.sparks === 0).map((row) => row.t);
-    expect(missing.length === 0, 'a spark burst on every second the health dropped',
-        missing.length
-            ? { secondsWithoutSparks: missing }
-            : { damageTicks: alive.filter((row) => row.damaged).length });
-
-    // Exact, not per-second: at speed 6 every reported second carries a damage
-    // tick, so a per-second "quiet" test is vacuous. One burst per damage tick
-    // means no tick-less burst can hide in the totals.
-    // The first damaged second also carries the leap's own impact damage (no
-    // burst, SPEC-DRON-3), so exactness is asserted from the second after it.
-    const firstHit = alive.findIndex((row) => row.damaged);
-    const settled = alive.slice(firstHit + 1);
-    const mismatched = settled.filter((row) => row.sparks !== row.drops).map((row) => ({ t: row.t, sparks: row.sparks, drops: row.drops }));
-    expect(settled.length >= 2 && mismatched.length === 0,
-        'exactly one spark burst per damage tick once infested (AC-1)',
-        mismatched.length ? { mismatched } : { settledSeconds: settled.length });
-
-    expect(deathIndex >= 0, 'the tank died within the sampling window',
-        { samples: rows.length, lastHp: alive.at(-1)?.hp ?? null });
-    const afterDeath = rows.slice(deathIndex);
-    expect(afterDeath.length >= POST_DEATH_SECONDS, 'sampling continued past the death',
-        { samplesFromDeath: afterDeath.length });
-
-    const lingering = afterDeath.filter((row) => row.sparks > 0)
-        .map((row) => ({ t: row.t, sparks: row.sparks }));
-    expect(lingering.length === 0, 'no spark burst once the tank is dead',
-        lingering.length ? { lingering } : { checked: afterDeath.map((row) => row.t) });
-    expect(afterDeath.every((row) => !row.infested), 'the infestation ended with the victim',
-        { infested: afterDeath.map((row) => row.infested) });
+    // The killing tick may show its own burst on the first poll without the tank.
+    const afterDeath = rows.slice(deathIndex + 1);
+    expect(afterDeath.length > 0 && afterDeath.at(-1).tick - deathTick > POST_DEATH_TICKS, 'sampling continued past the death',
+        { ticks: rows.at(-1).tick - deathTick });
+    const lingering = afterDeath.filter((row) => row.sparks > 0);
+    expect(lingering.length === 0, 'no spark burst once the tank is dead (AC-4)', { lingering });
+    expect(afterDeath.every((row) => !row.infested), 'the infestation ended with the victim');
 }

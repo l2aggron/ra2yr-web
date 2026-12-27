@@ -474,15 +474,14 @@ export async function run({ page, expect, table, section, log, config }) {
     // the returned count is the number primed, which is not evidence.
     attributeSparks([await page.evaluate(probe, probeArg)], seen);
     let drops = 0;
-    let sinceDrop = 0;
+    let lastDrop = 0;
     const phase1 = await sample(page, probe, {
         every: POLL_MS, times: Math.ceil(15000 / POLL_MS), arg: probeArg,
         until: (row, rows) => {
-            if (rows.length > 1 && row.hp !== null && row.hp < rows.at(-2).hp) { drops++; sinceDrop = 0; }
-            else sinceDrop++;
-            // Enough hits, plus a rock's worth of polls after the last one so
-            // its decay is in the series.
-            return !row.alive || (drops >= PHASE1_DROPS && sinceDrop * POLL_MS > 700);
+            if (rows.length > 1 && row.hp !== null && row.hp < rows.at(-2).hp) { drops++; lastDrop = row.tick; }
+            // Enough hits, plus a rock's worth of ticks after the last one so its decay is in the
+            // series. In ticks: a poll takes longer than POLL_MS, and the next hit comes at 60.
+            return !row.alive || (drops >= PHASE1_DROPS && row.tick - lastDrop > 40);
         },
     });
     const sparks1 = attributeSparks(phase1, seen);
