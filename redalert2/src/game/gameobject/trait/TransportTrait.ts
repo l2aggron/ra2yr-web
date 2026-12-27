@@ -88,6 +88,8 @@ export class TransportTrait {
         if (unit.armedTrait) {
             unit.armedTrait.deathWeapon = undefined;
         }
+        // UnInit drops an attached Ivan bomb without a blast (0x5F65F0 -> 0x4389B0).
+        unit.tntChargeTrait?.removeCharge();
         unit.limboData.destroyedByUnInit = true;
         if (unit.transportTrait) {
             for (const nested of unit.transportTrait.units) {

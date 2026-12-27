@@ -3,6 +3,7 @@ import { Game } from '@/game/Game';
 import { EventType } from '@/game/event/EventType';
 import { UnitSelection } from '@/game/gameobject/selection/UnitSelection';
 import { ArmedTrait } from '@/game/gameobject/trait/ArmedTrait';
+import { TntChargeTrait } from '@/game/gameobject/trait/TntChargeTrait';
 import { TransportTrait } from '@/game/gameobject/trait/TransportTrait';
 import { UnitOrderTrait } from '@/game/gameobject/trait/UnitOrderTrait';
 import { NotifyDestroy } from '@/game/gameobject/trait/interface/NotifyDestroy';
@@ -130,4 +131,26 @@ test('AC-6 a non-selectable survivor stays out of the selection', () => {
     game.destroyObject(transport);
     expect(selection.isSelected(first)).toBe(true);
     expect(selection.isSelected(second)).toBe(false);
+});
+
+test('SPEC-OT-33 the Ivan bomb of a passenger removed with his transport goes away without a blast', () => {
+    for (const cause of ['air', 'blocked']) {
+        const { game, transport, first, second, attacker, deaths } = scene(cause !== 'blocked');
+        if (cause === 'air') transport.zone = ZoneType.Air;
+        const blasts: number[] = [];
+        for (const unit of [first, second]) {
+            unit.tntChargeTrait = new TntChargeTrait();
+            unit.tntChargeTrait.setCharge(450, 0, { player: attacker });
+            unit.tntChargeTrait.detonateIvanWarhead = () => blasts.push(unit.id);
+            const onDestroy = unit.onDestroy;
+            unit.onDestroy = function (world: any, killer: any, silent: boolean) {
+                onDestroy.call(this, world, killer, silent);
+                this.tntChargeTrait[NotifyDestroy.onDestroy](this, world, killer);
+            };
+        }
+        Game.prototype.destroyObject.call(game, transport, { player: attacker } as any);
+        expect(deaths.sort()).toEqual([1, 2]);
+        expect(blasts).toEqual([]);
+        expect(first.tntChargeTrait.hasCharge()).toBe(false);
+    }
 });
