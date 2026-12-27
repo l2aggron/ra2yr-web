@@ -43,6 +43,8 @@
 //                          HealthTrait.inflictDamage on the tick the move runs). It stops to
 //                          attack the Grizzly with the crush move saved second, and drives
 //                          at the GI again once the Grizzly is dead
+//   stage 9  5.4zp AC-1/4  attack orders alone send the AI Rhino and the human Fortress
+//                          onto their respective targets, a GI and a Rhino
 //
 // Everything is read per TICK: the page wraps game.update, so a tile crossing
 // that lasts ~15 ticks cannot slip between two 200 ms polls. Ticks are reported
@@ -69,7 +71,7 @@ export const description =
     + '(walking, Fraidycat, standing, own house, SCATTER veteran, elite cellmate), the crush sound, '
     + 'a Demolition Truck, a loaded IFV, the AI auto-crush and its per-hit override '
     + '(AC-1, AC-7, AC-8, AC-10, AC-11, AC-13, AC-17; 5.3g AC-1, 2, 7, 8, 9, 11, 12; 5.3o AC-4, 5, 6; 5.4f AC-14, 14b; '
-    + '5.4zf AC-14, 15, 16, 17)';
+    + '5.4zf AC-14, 15, 16, 17; 5.4zp AC-1, 4)';
 
 const POLL_MS = Number(process.env.E2E_POLL_MS ?? 200);
 const TICKS_PER_SECOND = 60;
@@ -1076,6 +1078,58 @@ export async function run({ page, expect, section, log, table }) {
             '5.4zf AC-16: the live crush move is the resumed copy, not the original', resumedRow);
         await page.evaluate((was) => { window.__e2eCast.htnkC.owner.aiDifficulty = was; return true; }, difficulty.was);
         await end('autocrush-perhit');
+    }
+
+    // ------------------------------------------------------------ stage 9
+    if (want('approach')) {
+        const keys = ['tank', 'gi', 'fort', 'victim'];
+        await begin('approach', '5.4zp AC-1 / 5.4zp AC-4',
+            'AI Rhino attacks a GI one diagonal away and crushes it. '
+            + 'The player orders a Battle Fortress to attack a Rhino five cells away and it drives over it.',
+            {
+                tank: ['HTNK', ObjectType.Vehicle, 3, 1, 'enemy'],
+                gi: ['E1', ObjectType.Infantry, 4, 2],
+                fort: ['BFRT', ObjectType.Vehicle, 2, 9],
+                victim: ['HTNK', ObjectType.Vehicle, 7, 9, 'enemy'],
+            }, keys);
+        await reset(page, keys);
+        // The targets stay frozen so no hit can start an auto-crush. ActionsApi orders
+        // only the local house. Give the bot the task AttackOrder.process would create.
+        const input = await page.evaluate((order) => {
+            const { game, tank, gi, fort, victim } = window.__e2eCast;
+            for (const unit of [tank, fort]) {
+                unit.moveTrait.setDisabled(false);
+                unit.attackTrait.setDisabled(false);
+            }
+            const target = game.createTarget(gi, gi.tile);
+            const weapon = tank.attackTrait.selectWeaponVersus(tank, target, game, false);
+            tank.unitOrderTrait.addTask(tank.attackTrait.createAttackTask(game, gi, gi.tile, weapon, {}));
+            window.__ra2debug.actionsApi.orderUnits([fort.id], order, victim.id);
+            return {
+                start: game.currentTick, ai: tank.owner.isAi, human: fort.owner === window.__ra2debug.localPlayer,
+                tank: tank.id, gi: gi.id, fort: fort.id, victim: victim.id,
+                near: Math.trunc(tank.position.worldPosition.distanceTo(gi.position.worldPosition)),
+                far: fort.position.worldPosition.distanceTo(victim.position.worldPosition),
+                crush: game.rules.combatDamage.crush,
+            };
+        }, OrderType.Attack);
+        expect(input.ai && input.human && input.near < input.crush && input.far === 5 * 256,
+            '5.4zp AC-1 / 5.4zp AC-4 input: AI inside Crush, human at five cells', input);
+        const snap = await waitUntil(page, input.start, 600, s =>
+            [input.gi, input.victim].every(id => s.destroys.some(d => d.id === id)));
+        for (const [ac, key, target] of [['5.4zp AC-1', 'tank', 'gi'], ['5.4zp AC-4', 'fort', 'victim']]) {
+            const rows = snap.trace[key] ?? [];
+            const attack = rows.find(r => r.attackOn === input[target]);
+            const kill = snap.destroys.find(d => d.id === input[target]);
+            const entered = kill && arrival(snap.trace, key, kill.rx, kill.ry);
+            const elapsed = tick => tick == null ? 'missing' : '+' + (tick - input.start);
+            log(`  ${ac} ticks from order: attack ${elapsed(attack?.tick)}, entry ${elapsed(entered)}, crush ${elapsed(kill?.tick)}`);
+            expect(!!attack && !rows.some(r => r.crushOn === input[target]),
+                ac + ': the attack drives the vehicle without a hit response', { attack, kill });
+            expect(entered != null && kill?.crush && kill.deathType === DeathType.Crush && kill.crusherId === input[key],
+                ac + ': the vehicle enters the target cell and crushes its target', { entered, kill });
+        }
+        await end('approach');
     }
 
     log(`  stages run: ${stages.join(', ')}`);

@@ -6,6 +6,8 @@ import { StanceType } from "@/game/gameobject/infantry/StanceType";
 import { weaponShooter } from "@/game/Weapon";
 import { WeaponType } from "@/game/WeaponType";
 import { MoveInWeaponRangeTask } from "@/game/gameobject/task/move/MoveInWeaponRangeTask";
+import { MoveTargetTask } from "@/game/gameobject/task/move/MoveTargetTask";
+import { drivesOntoTarget, isCrushableBy } from "@/game/gameobject/unit/crush";
 import { FacingUtil } from "@/game/gameobject/unit/FacingUtil";
 import { TurnTask } from "@/game/gameobject/task/TurnTask";
 import { WaitTicksTask } from "@/game/gameobject/task/system/WaitTicksTask";
@@ -58,6 +60,10 @@ export class AttackTask extends Task {
     public options: AttackOptions;
     private moveExecuted: boolean = false;
     private moveAttempts: number = 0;
+    // Range checks reset moveAttempts on every shot. Keep the same retry limit
+    // independently for drives so exhausting it still allows a range approach.
+    private driveAttempts = 0;
+    private drive?: MoveTargetTask;
     private rangeCheckCooldown: number = 0;
     private lastInRangeTargetPosition: Vector3 = new Vector3();
     private lastInRangeSelfPosition: Vector3 = new Vector3();
@@ -102,6 +108,8 @@ export class AttackTask extends Task {
         }
     }
     public onTargetChange(obj: any): void {
+        this.drive?.cancel();
+        this.driveAttempts = 0;
         const attackTrait = obj.attackTrait;
         const target = this.target;
         attackTrait.setCurrentTarget(obj, target, this.game);
@@ -252,6 +260,13 @@ export class AttackTask extends Task {
             this.weapon.resetBursts();
         }
     }
+    cancel(): void {
+        super.cancel();
+        // Task.cancel skips unstarted children. Do not plan a first step after Stop.
+        if (this.isCancelling() && this.drive?.status === TaskStatus.NotStarted) {
+            this.drive.status = TaskStatus.Cancelled;
+        }
+    }
     forceCancel(obj: any): boolean {
         if (obj.rules.movementZone !== MovementZone.Fly) {
             return false;
@@ -280,7 +295,7 @@ export class AttackTask extends Task {
             obj.isFiring = false;
         }
         let targetObj = this.target.obj;
-        const moveTask = this.children.find((task) => task instanceof MoveInWeaponRangeTask) as MoveInWeaponRangeTask | undefined;
+        let moveTask = this.children.find((task) => task instanceof MoveInWeaponRangeTask) as MoveInWeaponRangeTask | undefined;
         // A charging Master's FireUp (a prism master or an IsAnimDelayedFire
         // building) is the countdown of its PrismTrait, which fires the shot
         // itself (releaseChargedShot). Unlike the FireUp
@@ -447,6 +462,17 @@ export class AttackTask extends Task {
         if (!isValidTarget) {
             this.targetLinesConfig.isAttack = false;
         }
+        if (this.drive && !this.children.includes(this.drive)) {
+            this.drive = undefined;
+            // A blocked drive may have ended without either coordinate changing.
+            attackTrait.attackState = AttackState.CheckRange;
+        }
+        if (this.drive && (!isValidTarget || this.drive.isCancelling() ||
+            !isCrushableBy(targetObj, obj, this.game))) {
+            this.drive.cancel();
+            attackTrait.attackState = AttackState.CheckRange;
+            return !isValidTarget;
+        }
         // ceiling: a modded dug-in Magnetron drops its victim next tick.
         // Read the vehicle's victim here and the bunker's order in MagnetizedTrait.shouldLetGo.
         if (isValidTarget && targetObj && obj.magnetronVictim === targetObj) {
@@ -463,6 +489,24 @@ export class AttackTask extends Task {
             return false;
         }
         if (attackTrait.attackState === AttackState.CheckRange) {
+            if (!this.drive && this.driveAttempts <= MAX_MOVE_ATTEMPTS && isValidTarget &&
+                // ceiling: MoveTargetTask tracks a moving object. A modded Crushable
+                // building needs a move to its fixed cell instead.
+                obj.isVehicle() && targetObj?.isTechno() && targetObj.moveTrait &&
+                obj.moveTrait && !obj.moveTrait.isDisabled() &&
+                !this.options.holdGround && !this.options.disallowTurning &&
+                drivesOntoTarget(obj, targetObj, this.game, this.rangeHelper, {
+                    hasDestination: !!moveTask, selfAcquired: !!this.options.passive,
+                })) {
+                if (moveTask && !moveTask.forceCancel(obj)) {
+                    return false;
+                }
+                moveTask = undefined;
+                this.rangeCheckCooldown = 0;
+                this.driveAttempts++;
+                this.drive = new MoveTargetTask(this.game, targetObj).setBlocking(false);
+                this.children.push(this.drive);
+            }
             if (this.rangeCheckCooldown > 0) {
                 this.rangeCheckCooldown--;
                 return false;
@@ -534,6 +578,9 @@ export class AttackTask extends Task {
                     this.weapon.projectileRules.iniRot <= 1 &&
                     !moveTask);
             if (needsMove) {
+                if (this.drive) {
+                    return false;
+                }
                 if (obj.isUnit() && !this.options.holdGround && this.game.map.isWithinBounds(targetTile)) {
                     if (moveTask) {
                         if (moveTask.target !== this.target.obj || isValidTarget) {
@@ -682,7 +729,7 @@ export class AttackTask extends Task {
                     obj.direction = FacingUtil.tick(obj.direction, desiredFacing, obj.rules.rot).facing;
                     return false;
                 }
-                if (moveTask) {
+                if (moveTask || this.drive) {
                     return false;
                 }
                 if (this.options.disallowTurning) {

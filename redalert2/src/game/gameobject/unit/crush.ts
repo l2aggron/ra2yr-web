@@ -612,6 +612,22 @@ export function isHumanHouse(owner: { isAi?: boolean; isNeutral?: boolean }): bo
     return !owner.isAi && !owner.isNeutral;
 }
 
+/** Retail UnitClass::ApproachTarget (0x7414E0). The hit response has its own gates. */
+export function drivesOntoTarget(unit: any, target: CrushObject, game: {
+    areFriendly(a: any, b: any): boolean;
+    rules: { combatDamage: { crush: number } };
+}, rangeHelper: { distance3(source: any, target: any): number },
+{ hasDestination, selfAcquired }: { hasDestination: boolean; selfAcquired: boolean }): boolean {
+    const human = isHumanHouse(unit.owner);
+    if (unit.rules.omniCrusher && !(human && selfAcquired)) {
+        return isCrushableBy(target, unit, game);
+    }
+    return !human && !hasDestination &&
+        (unit.crusher || !!unit.veteranTrait?.hasVeteranAbility(VeteranAbility.CRUSHER)) &&
+        isCrushableBy(target, unit, game) &&
+        Math.trunc(rangeHelper.distance3(target, unit)) < game.rules.combatDamage.crush;
+}
+
 /**
  * Retail TechnoClass::IsDisguisedAs(house), vtable +0xC8 (InfantryClass
  * 0x5227F0, UnitClass 0x746750): true while the techno is disguised, is not
