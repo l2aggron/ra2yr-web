@@ -94,6 +94,7 @@ function world(opts: WorldOpts = {}) {
         art: {
             hasObject: () => false,
             getAnimation: (name: string) => ({
+                imageName: name,
                 art: { getNumber: (key: string, fallback: number) => artKeys[name]?.[key] ?? fallback },
             }),
         },
@@ -229,6 +230,10 @@ describe('AC-2 the effect always terminates', () => {
     test('AC-2 DominatorFireAtPercentage=150 fires when the 50-frame first anim runs out (50th tick)', () => {
         const w = world({ general: { dominatorFireAtPercentage: 150 } });
         expect(w.ticksUntilFire()).toBe(50);
+    });
+    test('PDFXLOC without End finishes on frame 20 of 21 at Rate=300', () => {
+        const w = world({ art: { PDFXCLD: { End: 49 }, PDFXLOC: { Rate: 300 } } });
+        expect(w.run(500)).toBe(10 + 20 * 3);
     });
     test('AC-2 Rate=0 falls back to the default rate: still fires and finishes', () => {
         const w = world({ art: { PDFXCLD: { End: 49, Rate: 0 }, PDFXLOC: { End: 49, Rate: 0 } } });

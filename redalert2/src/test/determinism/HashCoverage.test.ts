@@ -1259,7 +1259,7 @@ const TABLE_REST: TraitCase[] = [
             const trait = new GasCloudTrait(house('Neutral'));
             set(trait.system, { particles: [makeGasParticle(0), makeGasParticle(1)], nextId: 2 });
             return set(trait, {
-                tracked: [{ anim: { spawnsParticle: { name: 'GASPART', image: 'GASPART' }, numParticles: 2, durationTicks: 20, tile: tile(5, 6), location: { x: 0, y: 0 } }, middleTick: 30, emitted: false }],
+                tracked: [{ anim: { spawnsParticle: { name: 'GASPART', image: 'GASPART' }, numParticles: 2, middleOffsetTicks: 20, tile: tile(5, 6), location: { x: 0, y: 0 } }, middleTick: 30, emitted: false }],
             });
         },
         fields: [
@@ -1281,7 +1281,7 @@ const TABLE_REST: TraitCase[] = [
             { field: 'tracked length', stateKey: 'tracked', mutate: (t) => t.tracked.pop() },
             { field: 'tracked spawnsParticle.name', stateKey: 'tracked.0.particleType', mutate: (t) => (t.tracked[0].anim = { ...t.tracked[0].anim, spawnsParticle: { name: 'OTHER', image: 'GASPART' } }) },
             { field: 'tracked numParticles', stateKey: 'tracked.0.numParticles', mutate: (t) => bump(t.tracked[0].anim, 'numParticles') },
-            { field: 'tracked durationTicks', stateKey: 'tracked.0.durationTicks', mutate: (t) => bump(t.tracked[0].anim, 'durationTicks') },
+            { field: 'tracked middleOffsetTicks', stateKey: 'tracked.0.middleOffsetTicks', mutate: (t) => bump(t.tracked[0].anim, 'middleOffsetTicks') },
             { field: 'tracked tile.rx', stateKey: 'tracked.0.tileRx', mutate: (t) => (t.tracked[0].anim.tile = tile(4, 6)) },
             { field: 'tracked tile.ry', stateKey: 'tracked.0.tileRy', mutate: (t) => (t.tracked[0].anim.tile = tile(5, 4)) },
             { field: 'tracked middleTick', stateKey: 'tracked.0.middleTick', mutate: (t) => bump(t.tracked[0], 'middleTick') },

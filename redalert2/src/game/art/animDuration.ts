@@ -3,13 +3,15 @@ import { GameSpeed } from '@/game/GameSpeed';
 /**
  * Retail steps an animation through the frame count of its SHP at the art's
  * `Rate=` (a 1/60 unit: Rate=900 is one frame per tick at the base 15 ticks/s).
- * The simulation has no SHP loaded - images belong to the renderer - so the
- * frame count is the 60 this engine already assumed for the Weather Control
- * clouds. `Rate=` is the part that varies between animations and is read.
+ * The simulation loads no SHPs. These stock images differ from the 60 frames
+ * measured for the other animations the simulation waits on.
+ * ceiling: mods replacing images or adding new lengths need their own counts.
  */
 export const ASSUMED_ANIM_FRAMES = 60;
+const STOCK_ANIM_FRAMES: Record<string, number> = { VIRUSD: 35, PDFXLOC: 21, WCCLOUD1: 59 };
 
 interface AnimArt {
+    imageName?: string;
     art: {
         getNumber(key: string, defaultValue: number): number;
     };
@@ -36,15 +38,20 @@ const ticksPerAnimFrame = (anim: AnimArt): number => {
     return 1;
 };
 
+const animFrames = (anim: AnimArt): number =>
+    STOCK_ANIM_FRAMES[anim.imageName?.toUpperCase() ?? ""] ?? ASSUMED_ANIM_FRAMES;
+
+// AnimTypeClass::Load2DArt (0x427C62-0x427C6B) stores frames / 2 at +0x298.
+export const getAnimMiddleTicks = (anim: AnimArt): number => Math.floor(animFrames(anim) / 2) * ticksPerAnimFrame(anim);
+
 /** How long an animation runs, in simulation ticks. */
-export const getAnimDurationTicks = (anim: AnimArt): number => ticksPerAnimFrame(anim) * ASSUMED_ANIM_FRAMES;
+export const getAnimDurationTicks = (anim: AnimArt): number => ticksPerAnimFrame(anim) * animFrames(anim);
 
 /**
  * A sim-side frame counter for one animation: the counterpart of retail's
  * AnimClass current frame / frame count, which effects such as the Psychic
- * Dominator poll to pace themselves. The frame count is an approximation
- * (D-pd3): the simulation loads no SHP, so it is `End - Start + 1` from the art
- * when the art says so, and ASSUMED_ANIM_FRAMES from `Start` otherwise.
+ * Dominator poll to pace themselves. An explicit End sets the last
+ * frame, otherwise the clock counts the stock image length from Start.
  */
 export class AnimFrameClock {
     readonly frameCount: number;
@@ -53,7 +60,7 @@ export class AnimFrameClock {
 
     constructor(anim: AnimArt) {
         const start = anim.art.getNumber("Start", 0);
-        const end = anim.art.getNumber("End", start + ASSUMED_ANIM_FRAMES - 1);
+        const end = anim.art.getNumber("End", start + animFrames(anim) - 1);
         this.frameCount = Math.max(1, end - start + 1);
         const defaultRate = 60 * GameSpeed.BASE_TICKS_PER_SECOND;
         let rate = anim.art.getNumber("Rate", defaultRate);

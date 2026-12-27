@@ -35,7 +35,7 @@
 // [General] DominatorFirstAnim (PDFXCLD, 60 frames) and DominatorSecondAnim
 // (PDFXLOC, 21 frames), firing at DominatorFireAtPercentage=20 of the first.
 // Both carry Rate=300 in artmd.ini -> 5 frames per base second, x4 at game
-// speed 6 = 20 frames/s: the head runs ~3 s, the ring ~1 s. A once-a-second
+// speed 6 = 20 frames/s: the head runs ~3 s, the ring 63 ticks (~1 s). A once-a-second
 // sample would miss the ring outright, so this polls every 150 ms.
 //
 // A scene-graph reading is NOT a reading of the screen: `useSpriteBatching` is

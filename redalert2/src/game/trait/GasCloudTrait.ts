@@ -3,12 +3,12 @@ import { GasParticleType } from "@/game/gas/GasParticle";
 import { NotifyTick } from "@/game/trait/interface/NotifyTick";
 import { Warhead } from "@/game/Warhead";
 import { Coords } from "@/game/Coords";
-import { getAnimDurationTicks } from "@/game/art/animDuration";
+import { getAnimMiddleTicks } from "@/game/art/animDuration";
 import { fnv32a, pushHashString } from '@/util/math';
 interface TrackedAnimation {
     spawnsParticle: GasParticleType;
     numParticles: number;
-    durationTicks: number;
+    middleOffsetTicks: number;
     tile: any;
     location: {
         x: number;
@@ -40,7 +40,7 @@ export class GasCloudTrait {
         this.system = new GasParticleSystem(house);
     }
     trackAnimation(anim: TrackedAnimation, game: any): void {
-        this.tracked.push({ anim, middleTick: game.currentTick + Math.floor(anim.durationTicks / 2), emitted: false });
+        this.tracked.push({ anim, middleTick: game.currentTick + anim.middleOffsetTicks, emitted: false });
     }
     /**
      * The entry point a caller reaches whenever it plays an animation in the
@@ -63,7 +63,8 @@ export class GasCloudTrait {
         this.trackAnimation({
             spawnsParticle: this.resolveParticleType(art.spawnsParticle, game),
             numParticles: art.numParticles,
-            durationTicks: getAnimDurationTicks(art),
+            // The first AnimClass::Update only clears the flag at +0x19C.
+            middleOffsetTicks: getAnimMiddleTicks(art) + 1,
             tile,
             location: Coords.tileToWorld(tile.rx + 0.5, tile.ry + 0.5),
             owner,
@@ -88,7 +89,7 @@ export class GasCloudTrait {
         this.trackAnimation({
             spawnsParticle: this.resolveParticleType(art.spawnsParticle, game),
             numParticles: 1,
-            durationTicks: 0,
+            middleOffsetTicks: 0,
             tile,
             location: Coords.tileToWorld(tile.rx + 0.5, tile.ry + 0.5),
         }, game);
@@ -141,7 +142,7 @@ export class GasCloudTrait {
     /**
      * SPEC-NET-HASHCOV-6, in debugGetState key order. The particle system first
      * (GasParticleSystem.getHash), then each tracked animation: particle type ([Particles] section name),
-     * numParticles, durationTicks, tile rx, ry, middleTick, emitted. Skipped: anim.location
+     * numParticles, middleOffsetTicks, tile rx, ry, middleTick, emitted. Skipped: anim.location
      * (the tile centre); anim.owner (nothing reads it, see TrackedAnimation).
      */
     getHash(): number {
@@ -149,7 +150,7 @@ export class GasCloudTrait {
         for (const entry of this.tracked) {
             const anim = entry.anim;
             pushHashString(out, anim.spawnsParticle?.name);
-            out.push(anim.numParticles, anim.durationTicks, anim.tile?.rx ?? -1, anim.tile?.ry ?? -1, entry.middleTick, entry.emitted ? 1 : 0);
+            out.push(anim.numParticles, anim.middleOffsetTicks, anim.tile?.rx ?? -1, anim.tile?.ry ?? -1, entry.middleTick, entry.emitted ? 1 : 0);
         }
         return fnv32a(out);
     }
@@ -159,7 +160,7 @@ export class GasCloudTrait {
             tracked: this.tracked.map((entry) => ({
                 particleType: entry.anim.spawnsParticle?.name ?? null,
                 numParticles: entry.anim.numParticles,
-                durationTicks: entry.anim.durationTicks,
+                middleOffsetTicks: entry.anim.middleOffsetTicks,
                 tileRx: entry.anim.tile?.rx ?? -1,
                 tileRy: entry.anim.tile?.ry ?? -1,
                 middleTick: entry.middleTick,

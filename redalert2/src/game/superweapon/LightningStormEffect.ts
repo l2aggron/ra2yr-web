@@ -4,7 +4,7 @@ import { LightningStormCloudEvent } from "@/game/event/LightningStormCloudEvent"
 import { LightningStormManifestEvent } from "@/game/event/LightningStormManifestEvent";
 import { CollisionType } from "@/game/gameobject/unit/CollisionType";
 import { RangeHelper } from "@/game/gameobject/unit/RangeHelper";
-import { getAnimDurationTicks } from "@/game/art/animDuration";
+import { getAnimDurationTicks, getAnimMiddleTicks } from "@/game/art/animDuration";
 import { RandomTileFinder } from "@/game/map/tileFinder/RandomTileFinder";
 import { Warhead } from "@/game/Warhead";
 import { SuperWeaponEffect, TileCoord } from "@/game/superweapon/SuperWeaponEffect";
@@ -17,6 +17,7 @@ enum LightningStormState {
 interface Cloud {
     tile: TileCoord;
     durationTicks: number;
+    middleTicks: number;
     ticksLeft: number;
 }
 export class LightningStormEffect extends SuperWeaponEffect {
@@ -74,7 +75,7 @@ export class LightningStormEffect extends SuperWeaponEffect {
             for (const cloud of this.clouds.slice()) {
                 if (cloud.ticksLeft > 0) {
                     cloud.ticksLeft--;
-                    if (cloud.ticksLeft === Math.floor(cloud.durationTicks / 2)) {
+                    if (cloud.durationTicks - cloud.ticksLeft === cloud.middleTicks) {
                         const warheadName = lightningStorm.warhead;
                         const warhead = new Warhead(game.rules.getWarhead(warheadName));
                         const tile = cloud.tile;
@@ -98,10 +99,12 @@ export class LightningStormEffect extends SuperWeaponEffect {
         const clouds = game.rules.audioVisual.weatherConClouds;
         const cloudIndex = game.generateRandomInt(0, clouds.length - 1);
         const animName = clouds[cloudIndex];
-        const durationTicks = getAnimDurationTicks(game.art.getAnimation(animName));
+        const anim = game.art.getAnimation(animName);
+        const durationTicks = getAnimDurationTicks(anim);
         this.clouds.push({
             tile,
             durationTicks,
+            middleTicks: getAnimMiddleTicks(anim),
             ticksLeft: durationTicks
         });
         const elevation = (game.map.tileOccupation.getBridgeOnTile(tile)?.tileElevation ?? 0) +

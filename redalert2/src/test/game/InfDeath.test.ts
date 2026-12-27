@@ -180,6 +180,7 @@ function world(opts: WorldOpts = {}) {
             // [GENDEATH] is the one stock section that sets MakeInfantry, to 0.
             // [VIRUSD] (artmd.ini:15458) is the one stock anim with SpawnsParticle.
             getAnimation: (name: string) => ({
+                imageName: name,
                 art: { getNumber: (_key: string, fallback: number) => fallback },
                 makeInfantry: name === 'GENDEATH' ? 0 : -1,
                 spawnsParticle: name === 'VIRUSD' ? 'VirusCloud1' : undefined,
@@ -640,8 +641,8 @@ describe('AC-7 an InfDeath=8 kill plays VIRUSD in the simulation, so its cloud i
         expect(plays[0][1]).toBe(home);
         expect(plays[0][3]).toBe(killer);
         // [VIRUSD] SpawnsParticle=VirusCloud1, NumParticles=3, at its middle frame
-        // (AnimClass::Middle 0x424F00): frame 30 of 60.
-        tick(29);
+        // (AnimClass::Middle 0x424F00): frame 17 of 35 after one initial update.
+        tick(17);
         expect(gasCloudTrait.system.particles).toHaveLength(0);
         tick(1);
         expect(gasCloudTrait.system.particles).toHaveLength(3);
@@ -654,7 +655,7 @@ describe('AC-7 an InfDeath=8 kill plays VIRUSD in the simulation, so its cloud i
         const victim = infantryAt(tiles.get('4,4'));
 
         kill(game, 'VirusGas', victim, undefined);
-        tick(30);
+        tick(18);
 
         expect(plays).toHaveLength(1);
         expect(plays[0][3]).toBeUndefined();

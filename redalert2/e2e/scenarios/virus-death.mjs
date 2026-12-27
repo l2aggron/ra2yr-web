@@ -18,7 +18,7 @@
 // One flat open area, speed 6 = 60 ticks/s. Three stages, left to right:
 //   a) a VIRUS (own house) shoots an enemy GI that shares its cell with an enemy
 //      bystander GI: VIRUSD is played in the simulation on that cell, its three
-//      particles appear at +30 ticks, and the bystander loses HP to the cloud;
+//      particles appear at +18 ticks and the first pulse lands at +48;
 //      the renderer draws VIRUSD once, unremapped.
 //   b) a BRUTE (own house) punches an enemy GI: BRUTDIE is drawn.
 //   c) the Genetic Mutator is fired at a lone enemy GI with an own IFV parked
@@ -294,8 +294,8 @@ export async function run({ page, expect, section, log, table }) {
     const emittedAfter = firstParticles ? firstParticles.tick - death.tick : null;
     log(`  first particles on the victim's cell at +${emittedAfter === null ? '-' : at(emittedAfter)}: ${JSON.stringify(firstParticles)}`);
     expect(firstParticles?.onCell === 3, 'AC-7: the cloud is three particles on the victim\'s cell ([VIRUSD] NumParticles=3)', firstParticles);
-    // Middle frame 30 of 60 (GasCloudTrait: start + floor(60 / 2)).
-    expect(emittedAfter === 30, 'AC-7: they appear at VIRUSD\'s middle frame, 30 ticks (0.50 s) after the death', { emittedAfter });
+    // Frame 17 of 35 follows one initial update.
+    expect(emittedAfter === 18, 'AC-7: they appear at VIRUSD\'s middle frame, 18 ticks (0.30 s) after the death', { emittedAfter });
     const bystanderAfter = await hp(page, 'bystander');
     // A gas pulse is the only hit with no attacking object and no weapon
     // (GasParticle.applyDamageTick passes `{ player: house }`).

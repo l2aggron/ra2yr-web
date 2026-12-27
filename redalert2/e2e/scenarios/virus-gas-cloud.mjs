@@ -3,12 +3,12 @@
 //
 // Retail: [VirusCloud1] draws as Image=TXGASG (20 frames), frame = particle
 // state (ParticleClass draw 0x62CEC0, BehavesLike Gas 0x62D830), ANIM.PAL,
-// ZAdjust -15. [VIRUSD] spawns NumParticles=3 at its middle frame, 30 ticks
+// ZAdjust -15. [VIRUSD] spawns NumParticles=3 at its middle frame, 18 ticks
 // after the death (virus-death.mjs asserts that half; this scenario asserts
 // that the three particles reach the screen).
 //
 // One flat open area at speed 6 (60 ticks/s): a VIRUS (own house) shoots an
-// enemy GI. At death +45 ticks the GasCloudRenderable must hold one visible
+// enemy GI. At death +33 ticks the GasCloudRenderable must hold one visible
 // sprite per particle, inside the frame (AC-12); across the next 30 ticks every
 // sprite's own draw counter keeps rising (AC-13) and the drawn frames follow the
 // particle states (AC-14).
@@ -34,8 +34,8 @@ const POLL_MS = 100;
 const TICKS_PER_SECOND = 60;
 const W = 8;
 const H = 8;
-/** AC-12 probe: the particles appear 30 ticks after the death, so +45 is 15 ticks into their life. */
-const PROBE_AFTER_DEATH = 45;
+/** AC-12 probe: the particles appear 18 ticks after the death, so +33 is 15 ticks into their life. */
+const PROBE_AFTER_DEATH = 33;
 /** AC-13 / AC-14 window. */
 const WINDOW_TICKS = 30;
 /** Per sprite: its own onAfterRender count must rise by at least this across the window. */
@@ -148,10 +148,10 @@ export async function run({ page, expect, section, log, table }) {
     expect(framed.visible, 'every actor is inside the viewport', framed);
     const before = await probe(page);
     expect(before.particles === 0 && before.sprites === 0, 'before the kill the renderable holds no particle and no sprite', before);
-    await markAction(page, { caption: 'virus-gas-cloud AC-12\nthe Virus shoots a GI; 3 gas particles appear 30 ticks after the death' });
+    await markAction(page, { caption: 'virus-gas-cloud AC-12\nthe Virus shoots a GI; 3 gas particles appear 18 ticks after the death' });
 
     section('AC-12 - the three particles are drawn');
-    await caption(page, 'virus-gas-cloud AC-12\nat death +45 ticks: one visible sprite per gas particle, inside the frame');
+    await caption(page, 'virus-gas-cloud AC-12\nat death +33 ticks: one visible sprite per gas particle, inside the frame');
     await page.evaluate(() => {
         window.__e2eCast.virus.attackTrait.setDisabled(false);
         return true;

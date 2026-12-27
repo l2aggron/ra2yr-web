@@ -84,12 +84,12 @@ describe('GasParticle start state', () => {
             getParticle: () => particleRules,
             getWarhead: () => new WarheadRules(new IniFile(VIRUS_GAS_INI).getSection('VirusGas') as any),
         };
-        const art = { spawnsParticle: 'VirusCloud1', numParticles: 1, art: { getNumber: (_k: string, d: number) => d } };
+        const art = { imageName: 'VIRUSD', spawnsParticle: 'VirusCloud1', numParticles: 1, art: { getNumber: (_k: string, d: number) => d } };
         const game: any = { rules, art: { getAnimation: () => art }, currentTick: 0, generateRandomInt: (min: number) => min };
         const trait = new GasCloudTrait({ name: 'GasHouse' });
 
         trait.playAnimation('VIRUSD', tile, game);
-        for (let i = 0; i < 30; i++) {
+        for (let i = 0; i < 18; i++) {
             game.currentTick++;
             trait[NotifyTick.onTick](game);
         }

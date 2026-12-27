@@ -286,7 +286,7 @@ describe('AC-7: exactly one gas particle system holds every emitted particle', (
         const game = makeGame();
         const type = dummyType({ maxDC: 9999 });
 
-        trait.trackAnimation({ spawnsParticle: type, numParticles: 3, durationTicks: 4, tile: tileOf(), location: { x: 0, y: 0 } }, game);
+        trait.trackAnimation({ spawnsParticle: type, numParticles: 3, middleOffsetTicks: 2, tile: tileOf(), location: { x: 0, y: 0 } }, game);
         for (let i = 0; i < 2; i++) {
             game.currentTick++;
             trait[NotifyTick.onTick](game);
@@ -294,7 +294,7 @@ describe('AC-7: exactly one gas particle system holds every emitted particle', (
         const systemAfterFirst = trait.system;
         expect(systemAfterFirst.particles).toHaveLength(3);
 
-        trait.trackAnimation({ spawnsParticle: type, numParticles: 2, durationTicks: 4, tile: tileOf(), location: { x: 5, y: 5 } }, game);
+        trait.trackAnimation({ spawnsParticle: type, numParticles: 2, middleOffsetTicks: 2, tile: tileOf(), location: { x: 5, y: 5 } }, game);
         for (let i = 0; i < 2; i++) {
             game.currentTick++;
             trait[NotifyTick.onTick](game);
@@ -334,7 +334,7 @@ describe('AC-9: an animation with SpawnsParticle emits NumParticles at its own m
         const type = dummyType({ maxDC: 9999 });
         const tile = tileOf();
 
-        trait.trackAnimation({ spawnsParticle: type, numParticles: 3, durationTicks: 60, tile, location: { x: 7, y: 9 } }, game);
+        trait.trackAnimation({ spawnsParticle: type, numParticles: 3, middleOffsetTicks: 30, tile, location: { x: 7, y: 9 } }, game);
 
         for (let i = 0; i < 29; i++) {
             game.currentTick++;
@@ -360,7 +360,7 @@ describe('AC-10: no further particles are emitted after the middle frame', () =>
         const game = makeGame();
         const type = dummyType({ maxDC: 9999 });
 
-        trait.trackAnimation({ spawnsParticle: type, numParticles: 3, durationTicks: 60, tile: tileOf(), location: { x: 0, y: 0 } }, game);
+        trait.trackAnimation({ spawnsParticle: type, numParticles: 3, middleOffsetTicks: 30, tile: tileOf(), location: { x: 0, y: 0 } }, game);
 
         for (let i = 0; i < 30; i++) {
             game.currentTick++;
@@ -494,17 +494,26 @@ describe('AC-14: the per-cell damage tick fires every MaxDC frames, the first Ma
         expect(victim.healthTrait.health).toBe(95);
     });
 
-    test('through GasCloudTrait the first damage lands MaxDC frames after the emitting tick', () => {
+    test('through GasCloudTrait the first VIRUSD damage lands at tick 48', () => {
         const cell = tileOf();
         const victim = gasVictim(cell);
         cell.objects.push(victim);
-        const type = dummyType({ maxDC: 30, damage: 5 });
-        const { game } = makeTrackedGame({ homeTile: cell });
+        const { game } = makeTrackedGame({
+            homeTile: cell, currentTick: 0,
+            art: { getAnimation: () => ({ imageName: 'VIRUSD', spawnsParticle: 'VirusCloud1', numParticles: 1,
+                art: { getNumber: (_key: string, fallback: number) => fallback } }) },
+            rules: {
+                ...makeGame().rules,
+                getParticle: () => ({ ...dummyType({ maxDC: 30, damage: 5 }), nextParticleOffset: [] }),
+                getWarhead: () => new WarheadRules(new IniFile(VIRUS_GAS_INI).getSection('VirusGas') as any),
+            },
+        });
         const trait = new GasCloudTrait({ name: 'GasHouse' });
-
-        trait.trackAnimation({ spawnsParticle: type, numParticles: 1, durationTicks: 2, tile: cell, location: { x: 0, y: 0 } }, game);
-        game.currentTick++;
-        trait[NotifyTick.onTick](game);
+        trait.playAnimation('VIRUSD', cell, game);
+        for (let tick = 1; tick <= 18; tick++) {
+            game.currentTick++;
+            trait[NotifyTick.onTick](game);
+        }
         expect(trait.system.particles).toHaveLength(1);
 
         for (let i = 0; i < 29; i++) {
@@ -515,6 +524,7 @@ describe('AC-14: the per-cell damage tick fires every MaxDC frames, the first Ma
 
         game.currentTick++;
         trait[NotifyTick.onTick](game);
+        expect(game.currentTick).toBe(48);
         expect(victim.healthTrait.health).toBe(95);
     });
 });
@@ -1003,12 +1013,12 @@ describe('GasCloudTrait.playAnimation: the art SpawnsParticle name resolves thro
             getParticle: (name: string) => name === 'VirusCloud1' ? particleRules : successorRules,
             getWarhead: (name: string) => new WarheadRules(new IniFile(VIRUS_GAS_INI).getSection(name) as any),
         };
-        const art = { spawnsParticle: 'VirusCloud1', numParticles: 3, art: { getNumber: (_key: string, defaultValue: number) => defaultValue } };
+        const art = { imageName: 'VIRUSD', spawnsParticle: 'VirusCloud1', numParticles: 3, art: { getNumber: (_key: string, defaultValue: number) => defaultValue } };
         const game = makeTrackedGame({ rules, art: { getAnimation: () => art }, currentTick: 0 }).game;
         const trait = new GasCloudTrait({ name: 'GasHouse' });
 
         trait.playAnimation('VIRUSD', tileOf(), game);
-        for (let i = 0; i < 30; i++) {
+        for (let i = 0; i < 18; i++) {
             game.currentTick++;
             trait[NotifyTick.onTick](game);
         }

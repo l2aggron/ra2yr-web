@@ -5,7 +5,7 @@
 // an infantryman in the Paradrop stance dies as InfDeath=3 whatever the warhead:
 // [General] InfantryExplode (S_BANG34) is drawn where he hangs, with no death
 // sequence and no corpse. His parachute is detached on the same tick.
-// InfDeath=8 first emits one VirusCloud1 particle and draws no VIRUSD.
+// InfDeath=8 emits one VirusCloud1 particle immediately, without the 18-tick wait, and draws no VIRUSD.
 //
 // One flat open area at speed 6 (60 ticks/s). Two enemy GIs hang on parachutes
 // (Paradrop stance, raised, ParadropTask falling):

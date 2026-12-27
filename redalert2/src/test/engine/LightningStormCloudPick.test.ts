@@ -1,4 +1,4 @@
-import { describe, expect, test, afterEach } from 'bun:test';
+import { describe, expect, test, spyOn, afterEach } from 'bun:test';
 // Settles the MoveTask <-> harvester-task import cycle before the effect's graph loads.
 import '@/game/gameobject/trait/HarvesterTrait';
 import * as THREE from 'three';
@@ -7,6 +7,7 @@ import * as THREE from 'three';
 (globalThis as any).window ??= globalThis;
 (globalThis as any).THREE ??= THREE;
 
+const { Warhead } = await import('@/game/Warhead');
 const { EventType } = await import('@/game/event/EventType');
 const { LightningStormEffect } = await import('@/game/superweapon/LightningStormEffect');
 const { SuperWeaponFxHandler } = await import('@/engine/renderable/fx/handler/SuperWeaponFxHandler');
@@ -26,6 +27,7 @@ const makeSimGame = (pick: number, dispatched: any[]) => ({
     },
     art: {
         getAnimation: (name: string) => ({
+            imageName: name,
             art: { getNumber: (key: string, def: number) => (key === 'Rate' ? RATES[name] : def) },
         }),
     },
@@ -48,6 +50,30 @@ describe('Lightning Storm cloud pick (AC-1)', () => {
         expect(dispatched[0].animName).toBe(CLOUDS[1]);
     });
 });
+
+for (const [name, frame] of [['WCCLOUD1', 29], ['WCCLOUD2', 30]] as const) {
+    test(name + ' strikes on frame ' + frame, () => {
+        const game: any = makeSimGame(0, []);
+        game.rules.audioVisual.weatherConClouds = [name];
+        game.rules.general.lightningStorm = {};
+        game.art.getAnimation = () => ({ imageName: name, art: { getNumber: () => 375 } });
+        game.rules.getWarhead = () => ({});
+        game.map.getTileZone = () => 0;
+        game.createTarget = () => ({});
+        const effect: any = new LightningStormEffect(undefined, undefined as any, { rx: 5, ry: 5, z: 0 });
+        effect.state = 1; // Manifesting, with only the one cloud left.
+        effect.spawnCloudAt(effect.tile, game);
+        const strike = spyOn(Warhead.prototype, 'detonate').mockImplementation(() => undefined);
+        try {
+            for (let tick = 1; tick < frame * 2; tick++) effect.onTick(game);
+            expect(strike).not.toHaveBeenCalled();
+            effect.onTick(game);
+            expect(strike).toHaveBeenCalledTimes(1);
+        } finally {
+            strike.mockRestore();
+        }
+    });
+}
 
 describe('Lightning Storm cloud handler (AC-2)', () => {
     const realRandom = Math.random;
