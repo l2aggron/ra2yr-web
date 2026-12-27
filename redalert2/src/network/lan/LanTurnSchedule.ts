@@ -65,6 +65,9 @@ export const LAN_SINGLE_TICK_SCHEDULE: Readonly<LanTurnSchedule> = { turnTicks: 
  * more peers (LanRoomSession.canStart).
  * ceiling: the round trip between two guests is not measured here. If it is slower than
  * the host's links, the match waits for that link, but it does not split.
+ * ceiling: a leaver is voted out at the first missing turn, up to k + 5 ticks after it
+ * left. If the only other opponent also leaves before it answers that vote, the last
+ * peer is alone in the round and its match ends as "Connection lost" (SPEC-NET-DROP-5).
  */
 export function decideLanTurnSchedule(gameSpeed: number, worstRoundTripMillis: number): LanTurnSchedule {
     return {
@@ -74,8 +77,8 @@ export function decideLanTurnSchedule(gameSpeed: number, worstRoundTripMillis: n
 }
 
 /**
- * A schedule received from the network is untrusted: it is accepted only as one the host can
- * decide, the single-tick schedule (1, 0) or turns of `LAN_TURN_TICKS` with a delay that is a
+ * A schedule received from the network is untrusted: it is accepted only as
+ * the single-tick schedule (1, 0), which no host sends any more, or as turns of `LAN_TURN_TICKS` with a delay that is a
  * whole number of turns between the retail floor (3 turns) and the ceiling (250 ticks).
  */
 export function isValidTurnSchedule(value: unknown): value is LanTurnSchedule {
