@@ -4,7 +4,7 @@ import path from 'node:path';
 import { ObjectType, LandType, revealCast, frameCast, markAction, caption } from '../lib/game.mjs';
 import { gameSpeedState } from '../lib/browser.mjs';
 
-export const description = 'Voxel shading at speed 6, plain and instanced lookup, eight Grizzly facings (AC-2/3/5/7/8)';
+export const description = 'Voxel shading at speed 6, plain and instanced lookup, eight Grizzly facings (AC-2/3/5/8)';
 export const map = 'bayopigs.map';
 export const startPos = 2;
 
@@ -30,6 +30,8 @@ async function probe() {
     const rotation = new T.Matrix4().makeRotationX(0.63);
     const inverse = rotation.clone().invert();
     const up = new T.Vector3(0, 0, 1).applyMatrix4(rotation);
+    // The camera and the meshes turn together: view space differs from world space.
+    const turn = new T.Matrix4().makeRotationFromEuler(new T.Euler(-0.5, 0.7, 0.3));
     const geometry = new T.BufferGeometry();
     const positions = [], colors = [], directions = [], triangles = [];
     indices.forEach((index, y) => normals.forEach((normal, x) => {
@@ -47,9 +49,11 @@ async function probe() {
     geometry.setIndex(triangles);
     const plain = new T.Mesh(geometry, material);
     plain.applyMatrix4(rotation);
+    plain.applyMatrix4(turn);
     const source = new BatchedMesh(geometry, material);
     source.setExtraLight(extraLight);
     source.applyMatrix4(rotation);
+    source.applyMatrix4(turn);
     source.updateMatrixWorld();
     const batch = new InstancedMesh(geometry, material, 1, true);
     batch.geometry.setAttribute('instancePaletteOffset', new T.InstancedBufferAttribute(new Float32Array(1), 1));
@@ -57,6 +61,7 @@ async function probe() {
     batch.updateFromMeshes([source]);
     const camera = new T.OrthographicCamera(0, width, height, 0, 0.1, 10);
     camera.position.z = 2;
+    camera.applyMatrix4(turn);
     const previous = renderer.getRenderTarget();
     const target = new T.WebGLRenderTarget(width, height);
     const results = [];
@@ -211,7 +216,7 @@ export async function run({ page, config, expect, log, table }) {
     const framed = await frameCast(page);
     expect(revealed.clear && framed.shrouded.length === 0, 'All tanks are unshrouded', revealed);
     expect(framed.visible, 'All eight tanks fit on screen', framed);
-    const label = 'Voxel shading AC-7/8: Grizzly shadows and brightness at eight facings';
+    const label = 'Voxel shading AC-8: Grizzly brightness at eight facings';
     await markAction(page, { caption: before ? label : 'Voxel shading AC-2/3/5: plain and batched palette lookup' });
     const results = before ? [] : await page.evaluate(probe);
     for (const row of results) log('Probe mismatches ' + JSON.stringify(row));
@@ -220,7 +225,7 @@ export async function run({ page, config, expect, log, table }) {
     const { png, tick, facings, means } = await page.evaluate(capture);
     const file = path.join(config.outDir, before ? 'voxel-shade-before.png' : 'voxel-shade.png');
     fs.writeFileSync(file, Buffer.from(png, 'base64'));
-    log(`AC-7/8 tick ${tick} (${(tick / 60).toFixed(2)} s), facings ${facings}, crop ${file}`);
+    log(`AC-8 tick ${tick} (${(tick / 60).toFixed(2)} s), facings ${facings}, crop ${file}`);
     table('AC-8 brightness by normal', means, ['side', 'pixels', 'mean']);
     for (const row of results) expect(row.count === 0, 'AC-2/3/5 zero mismatches for ' + row.mode, row);
     expect(facings.length === 8 && facings.every((angle, i) => angle === i * 45), 'AC-8 eight facings', facings);

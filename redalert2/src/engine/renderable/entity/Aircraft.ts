@@ -176,7 +176,7 @@ export class Aircraft {
     }
     private updateBaseLight(): void {
         // Voxel cell light (see paletteFullLightFragment): full per-tile
-        // multiplier; the shader applies retail's (0.8 + 1.3*dotNL) on top.
+        // multiplier of the colour that voxels.vpl gives.
         this.baseExtraLight = this.lighting
             .compute(this.objectArt.lightingType as any, this.gameObject.tile)
             .addScalar(this.rules.audioVisual.extraAircraftLight);

@@ -300,8 +300,8 @@ export class Vehicle {
             .addScalar(-1)
             .addScalar(this.rules.audioVisual.extraUnitLight)),
             // Voxel cell light: the full per-tile multiplier (ambient + level +
-            // lamps, tinted). The shader applies retail's (0.8 + 1.3*dotNL) on
-            // top — see paletteFullLightFragment.
+            // lamps, tinted) of the colour that voxels.vpl gives, see
+            // paletteFullLightFragment.
             (this.baseVxlExtraLight = this.lighting
                 .compute(this.objectArt.lightingType, this.gameObject.tile, this.gameObject.tileElevation)
                 .addScalar(this.rules.audioVisual.extraUnitLight));

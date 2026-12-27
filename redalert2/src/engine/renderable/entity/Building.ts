@@ -323,8 +323,8 @@ export class Building {
         (this.baseShpExtraLight = this.lighting
             .compute(this.objectArt.lightingType, this.gameObject.tile)
             .addScalar(-1)),
-            // Voxel cell light (turrets): full per-tile multiplier; the shader
-            // applies retail's (0.8 + 1.3*dotNL) on top.
+            // Voxel cell light (turrets): full per-tile multiplier
+            // of the colour that voxels.vpl gives.
             (this.baseVxlExtraLight = this.lighting
                 .compute(this.objectArt.lightingType, this.gameObject.tile));
     }
