@@ -116,7 +116,7 @@ test('AC-4 truncated 3D distance and half-cell edge', () => {
     const { a, b, c, rad } = fixture();
     rad.createRadSite(a, 384, 1);
     expect(rad.getRadLevel(b)).toBe(127);
-    expect(rad.getRadLevel(c)).toBe(8);
+    expect(rad.getRadLevel(c)).toBe(7); // 8 / 384 under the chop, times 384
 });
 
 for (const spread of [0, 1.9]) test('AC-4 detonation with CellSpread ' + spread, () => {
