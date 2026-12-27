@@ -378,10 +378,16 @@ export class SlaveMinerTrait {
 
     private restartGather(slave: any, game: any): void {
         const order = slave.unitOrderTrait;
+        // A rest cut short still ends at full strength (0x6AFCE5).
+        const resting = order.getTasks().some((task: any) =>
+            task instanceof GatherOreTask && task.afterDelivery && task.status === TaskStatus.NotStarted);
         order.clearOrders();
         order.cancelAllTasks();
-        const Task = slave.harvesterTrait.isEmpty() ? GatherOreTask :
-            slave.slaveOwnerMiner.isVehicle?.() ? ReturnToMinerTask : ReturnOreTask;
+        if (slave.harvesterTrait.isEmpty()) {
+            order.addTask(new GatherOreTask(game, undefined, false, resting));
+            return;
+        }
+        const Task = slave.slaveOwnerMiner.isVehicle?.() ? ReturnToMinerTask : ReturnOreTask;
         order.addTask(new Task(game));
     }
 

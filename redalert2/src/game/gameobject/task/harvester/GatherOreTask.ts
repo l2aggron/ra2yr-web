@@ -47,7 +47,7 @@ export class GatherOreTask extends Task {
     private target?: any;
     public useChildTargetLines: boolean = true;
     public preventOpportunityFire: boolean = false;
-    constructor(game: any, initialTarget?: any, explicitOrder: boolean = false, private readonly afterDelivery = false) {
+    constructor(game: any, initialTarget?: any, explicitOrder: boolean = false, readonly afterDelivery = false) {
         super();
         this.game = game;
         this.initialTarget = initialTarget;

@@ -277,7 +277,10 @@ describe('SlaveReloadRate: the rest after payment', () => {
         expect(tasksOf(slave).map((t: any) => t.constructor)).toEqual([WaitTicksTask, GatherOreTask]);
         expect(world.currentTick - log.payTick).toBe(3);
         (new SlaveMinerTrait() as any).restartGather(slave, world);
-        expect(tasksOf(slave).filter((t: any) => t instanceof GatherOreTask)).toHaveLength(1);
+        const gathers = tasksOf(slave).filter((t: any) => t instanceof GatherOreTask);
+        expect(gathers).toHaveLength(1);
+        // 9.13 AC-7: the rest was cut short, the slave still comes out healed.
+        expect((gathers[0] as any).afterDelivery).toBe(true);
     });
 
     test('AC-10 a freed slave cannot deposit its old load', () => {

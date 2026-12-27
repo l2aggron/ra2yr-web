@@ -394,13 +394,8 @@ export class SoundHandler {
             // GattlingRateUp 0x70DE70 starts Report[Random % n] of the ground
             // weapon GetWeapon(2*stage) whenever flag +0x4B8 is clear, whatever
             // the sound's control, and sets the flag in GattlingTrait.
-            if (this.weaponLoopHandles.has(gameObject)) {
-                return;
-            }
-            const groundWeapon = gameObject.armedTrait?.primaryWeapon ?? weapon;
-            if (groundWeapon.rules.report?.length) {
-                this.startGattlingReport(gameObject, groundWeapon);
-            }
+            // ceiling: a gun restored from a snapshot in mid-engagement stays
+            // silent up to its next stage or target.
             return;
         }
         const volume = weapon.warhead.rules.electricAssault ? 0.25 : 1;

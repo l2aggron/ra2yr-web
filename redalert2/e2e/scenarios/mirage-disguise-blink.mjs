@@ -91,7 +91,8 @@ const installRecorder = (page, redMode) => page.evaluate((mode) => {
         const start = trait.startFakeBlink.bind(trait);
         trait.startFakeBlink = (time, tick) => {
             start(time, tick);
-            trait.revealDisguise(unit, game);
+            trait.startHoldOff(game.rules.general.infantryBlinkDisguiseTime, tick);
+            trait.clearDisguise(unit, game);
         };
     }
     const pluginOf = (renderable) => renderable?.plugins?.find((p) =>
