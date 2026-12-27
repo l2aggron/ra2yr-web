@@ -837,7 +837,10 @@ export class AttackTask extends Task {
         const fireUp = obj.isInfantry() && this.weapon.type === WeaponType.Secondary
             ? obj.art.getSecondaryShotFrame(obj.stance === StanceType.Prone) : obj.art.fireUp;
         if (fireUp) {
-            this.children.push(new WaitTicksTask(fireUp).setCancellable(false));
+            // Retail fires on tick start + FireUp: TechnoClass::Update 0x6F9E50
+            // moves the pose's frame by one before 0x5206B0 compares it. A wait
+            // of n ticks hands control back on tick start + n + 1.
+            this.children.push(new WaitTicksTask(fireUp - 1).setCancellable(false));
             attackTrait.attackState = AttackState.FireUp;
             return false;
         }

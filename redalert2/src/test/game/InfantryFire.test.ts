@@ -84,8 +84,8 @@ test('AC-4 primary, missing art, deployed, flying and swimming keep their poses'
     expect(pose(Stance.Prone)).toBe(S.FireProne);
     expect(pose()).toBe(S.FireUp);
 });
-// The wait ends one tick after its delay for every unit (SPEC-AIR-53); no delay means no wait.
-for (const [name, primary, secondary] of [['Brute', 6 + 1, 7 + 1], ['Boris', 3 + 1, 0]] as const) {
+// The shot leaves on the tick of its art frame (SPEC-AIR-53); no delay means no wait.
+for (const [name, primary, secondary] of [['Brute', 6, 7], ['Boris', 3, 0]] as const) {
     test(`AC-${name === 'Brute' ? 5 : 6} ${name} primary and secondary shot ticks`, () => {
         expect([shot(name, WeaponType.Primary).delay(), shot(name, WeaponType.Secondary).delay()])
             .toEqual([primary, secondary]);
