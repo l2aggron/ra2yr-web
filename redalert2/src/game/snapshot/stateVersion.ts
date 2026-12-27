@@ -8,4 +8,5 @@
 // 24: an undeploy task remembers that its order named an ore cell.
 // 25: campaign attackers carry a base defence deadline and responders can hold RescueTask.
 // 26: a pending tag change can name the object that a deploy replaced.
-export const STATE_VERSION = 26;
+// 27: a cloak change event records whether the transition plays CloakSound.
+export const STATE_VERSION = 27;

@@ -114,7 +114,7 @@ export class CloakableTrait {
         this.stage.value = 0;
         this.stage.step = 1;
         this.restartStageTimer(rate, context.currentTick);
-        this.setState(CloakState.Cloaking, context);
+        this.setState(CloakState.Cloaking, context, true);
     }
     /**
      * TechnoClass::Uncloak 0x7036C0: from Cloaking or Cloaked, starts
@@ -125,13 +125,13 @@ export class CloakableTrait {
      * CloakDelay instead, because sensors (SharedDetectCloakTrait) and
      * DecloakToFire rely on that call to keep a revealed object from cloaking.
      */
-    uncloak(context: any): void {
+    uncloak(context: any, audible = true): void {
         if (this.state === CloakState.Cloaking || this.state === CloakState.Cloaked) {
             const rate = this.gameObject.rules.cloakingSpeed;
             this.stage.value = this.cloakingStages - 1;
             this.stage.step = -1;
             this.restartStageTimer(rate, context.currentTick);
-            this.setState(CloakState.Uncloaking, context);
+            this.setState(CloakState.Uncloaking, context, audible);
         }
         else if (this.state === CloakState.Uncloaked) {
             this.restartCloakDelay(context.currentTick);
@@ -139,6 +139,12 @@ export class CloakableTrait {
     }
     [NotifySpawn.onSpawn](target: any, context: any): void {
         this.restartCloakDelay(context.currentTick);
+        // Game.spawnObject sets +0x3D5 from map.isWithinBounds before onSpawn.
+        // A crate or promotion does not change the type's Cloakable flag.
+        if (target.isVehicle() && target.rules.cloakable && target.inPlayfield === false) {
+            target.submergibleTrait?.submerge(target, context);
+            this.setState(CloakState.Cloaked, context);
+        }
     }
     [NotifyTick.onTick](target: any, context: any): void {
         const now: number = context.currentTick;
@@ -147,7 +153,9 @@ export class CloakableTrait {
             this.restartCloakDelay(now);
         }
         if (this.state === CloakState.Uncloaked) {
-            if (this.isReadyToCloak(target, now)) {
+            if (this.isReadyToCloak(target, now) &&
+                (target.healthTrait.health > 100 * context.rules.audioVisual.conditionRed ||
+                    context.generateRandomInt(0, 99) < 4)) {
                 this.cloak(context);
             }
             return;
@@ -173,9 +181,11 @@ export class CloakableTrait {
                     this.restartStageTimer(0, now);
                     this.setState(CloakState.Cloaked, context);
                 }
-                // ceiling: retail also flickers out of Cloaking at the Darken
-                // level on red health (Uncloak with a 10% roll per frame); not
-                // ported, it needs the synced random generator.
+                else if (level === CloakVisualLevel.Darken &&
+                    target.healthTrait.health <= 100 * context.rules.audioVisual.conditionRed &&
+                    context.generateRandomInt(0, 99) < 10) {
+                    this.uncloak(context, false);
+                }
                 break;
             }
             case CloakState.Cloaked:
@@ -222,9 +232,9 @@ export class CloakableTrait {
         }
         return !target.temporalTrait.getTarget();
     }
-    private setState(state: CloakState, context: any): void {
+    private setState(state: CloakState, context: any, audible = false): void {
         this.state = state;
-        context.events.dispatch(new ObjectCloakChangeEvent(this.gameObject));
+        context.events.dispatch(new ObjectCloakChangeEvent(this.gameObject, audible));
     }
     private restartStageTimer(rate: number, now: number): void {
         this.stage.rate = rate;

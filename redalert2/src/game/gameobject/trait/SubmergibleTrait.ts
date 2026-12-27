@@ -31,6 +31,11 @@ export class SubmergibleTrait {
             this.cooldownTicks--;
         }
         if (this.cooldownTicks <= 0) {
+            this.submerge(gameObject, world);
+        }
+    }
+    submerge(gameObject: GameObject, world: World): void {
+        if (!this.isActive) {
             this.isActive = true;
             world.events.dispatch(new ShipSubmergeChangeEvent(gameObject));
         }

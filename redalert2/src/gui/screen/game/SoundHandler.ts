@@ -245,6 +245,11 @@ export class SoundHandler {
             case EventType.GattlingStageUp:
                 this.handleGattlingStageUp(event);
                 break;
+            case EventType.ObjectCloakChange:
+                if (event.audible) {
+                    this.worldSound.playEffect(SoundKey.CloakSound, event.target.position.worldPosition);
+                }
+                break;
             case EventType.GateDoor:
                 // Mission_Open 0x44E440 starts GateDown on opening and GateUp
                 // on closing at the gate's coordinate (asm 136561, 136622).

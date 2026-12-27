@@ -12,6 +12,8 @@ import {
     CloakVisualLevel,
     cloakTransitionLevel,
 } from '@/game/gameobject/trait/CloakableTrait';
+import { SubmergibleTrait } from '@/game/gameobject/trait/SubmergibleTrait';
+import { locateGameRes } from '@/test/support/headlessGame';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 import { NotifySpawn } from '@/game/gameobject/trait/interface/NotifySpawn';
 import { NotifyDamage } from '@/game/gameobject/trait/interface/NotifyDamage';
@@ -38,6 +40,8 @@ function fakeGame() {
     const events: any[] = [];
     return {
         currentTick: 0,
+        generateRandomInt: (_min: number, _max: number): number => { throw Error('unexpected cloak roll'); },
+        rules: { audioVisual: { conditionRed: 0.25 } },
         events: { dispatch: (e: any) => events.push(e) },
         dispatched: events,
     };
@@ -47,7 +51,9 @@ function fakeUnit(cloakingSpeed: number, owner: any = { name: 'enemy' }) {
     return {
         name: 'SQD',
         owner,
-        rules: { cloakingSpeed },
+        rules: { cloakingSpeed, cloakable: true },
+        inPlayfield: true,
+        healthTrait: { health: 100 },
         zone: ZoneType.Ground,
         isVehicle: () => true,
         isInfantry: () => false,
@@ -109,8 +115,101 @@ describe('cloak stage timing (AC-1, AC-2)', () => {
         c.runUntil(CloakState.Uncloaked);
         const changes = c.game.dispatched.filter((e) => e.type === EventType.ObjectCloakChange);
         expect(changes.length).toBe(4);
+        expect(changes.map(e => e.audible)).toEqual([true, false, true, false]);
     });
 });
+
+describe('5.4i cloak (SPEC-CLK-27..29)', () => {
+    test('AC-1 Darken rolls after stepping and on held frames, 10 stays and 9 silently reverses', () => {
+        const c = makeCloaker(2, 0);
+        c.tick();
+        c.unit.healthTrait.health = 25;
+        const draws: number[] = [];
+        c.game.generateRandomInt = (min, max) => {
+            expect([min, max]).toEqual([0, 99]);
+            draws.push(c.game.currentTick);
+            return draws.length === 1 ? 10 : 9;
+        };
+        for (let i = 1; i <= 7; i++) c.tick();
+        expect(draws).toEqual([6, 7]);
+        expect(c.trait.getCloakState()).toBe(CloakState.Uncloaking);
+        expect(c.game.dispatched.map(e => e.audible)).toEqual([true, false]);
+    });
+
+    test('AC-2 ready at ConditionRed rejects 4 and accepts 3 below red', () => {
+        const c = makeCloaker(1, 0);
+        c.unit.healthTrait.health = 25;
+        c.game.generateRandomInt = (min, max) => {
+            expect([min, max]).toEqual([0, 99]);
+            return 4 - c.game.currentTick;
+        };
+        c.tick();
+        expect(c.trait.getCloakState()).toBe(CloakState.Uncloaked);
+        c.unit.healthTrait.health = 24;
+        c.tick();
+        expect(c.trait.getCloakState()).toBe(CloakState.Cloaking);
+        expect(c.game.dispatched.map(e => e.audible)).toEqual([true]);
+    });
+
+    test('AC-3/6 inside waits without rolls while red, then cloaks above red without rolls', () => {
+        const c = makeCloaker(1);
+        expect(c.trait.getCloakState()).toBe(CloakState.Uncloaked);
+        c.unit.healthTrait.health = 25;
+        for (let i = 0; i < 18; i++) c.tick();
+        expect(c.game.dispatched).toEqual([]);
+        c.unit.healthTrait.health = 26;
+        expect(c.runUntil(CloakState.Cloaked)).toBe(23);
+    });
+
+    test('AC-5 outside vehicle starts submerged and silently Cloaked', () => {
+        const game = fakeGame();
+        const unit = { ...fakeUnit(1), inPlayfield: false, submergibleTrait: new SubmergibleTrait() };
+        const trait = new CloakableTrait(unit, CLOAK_DELAY, STAGES);
+        trait[NotifySpawn.onSpawn](unit, game);
+        expect(trait.isCloaked()).toBe(true);
+        expect(unit.submergibleTrait.isSubmerged()).toBe(true);
+        expect(game.dispatched.filter(e => e.type === EventType.ObjectCloakChange).map(e => e.audible)).toEqual([false]);
+    });
+
+    test('AC-5 outside excludes non-vehicles and granted traits even on later spawn', () => {
+        for (const vehicle of [true, false]) {
+            const game = fakeGame();
+            const unit = fakeUnit(1);
+            unit.inPlayfield = false;
+            unit.isVehicle = () => vehicle;
+            unit.rules.cloakable = !vehicle;
+            const trait = new CloakableTrait(unit, CLOAK_DELAY, STAGES);
+            if (vehicle) trait[NotifyTick.onTick](unit, game);
+            trait[NotifySpawn.onSpawn](unit, game);
+            expect(trait.getCloakState()).toBe(CloakState.Uncloaked);
+            expect(game.dispatched).toEqual([]);
+        }
+    });
+});
+
+const { dir } = locateGameRes();
+test.skipIf(!dir)('sov06lmd 5.4i AC-5/6 SQD spawn across the playfield boundary', async () => {
+    const { createHeadlessGame, loadHeadlessEngine, loadMapFile } = await import('@/test/support/headlessGame');
+    const { createCampaignGameOpts } = await import('@/game/gameopts/CampaignGameOpts');
+    const name = 'sov06lmd.map';
+    const mapFile = loadMapFile(await loadHeadlessEngine(dir!), name);
+    const game = await createHeadlessGame({
+        mapFile, gameOpts: createCampaignGameOpts(name, 6), gameId: 'cloak-entry',
+        timestamp: 1765670400000, localPlayerName: mapFile.basic.player!,
+    });
+    try {
+        for (const waypoint of [1, 0]) {
+            const tile = game.map.getTileAtWaypoint(waypoint);
+            expect(game.map.isWithinBounds(tile)).toBe(waypoint === 0);
+            const squid = game.createUnitForPlayer(game.rules.getObject('SQD', ObjectType.Vehicle), game.localPlayer);
+            game.spawnObject(squid, tile);
+            expect(squid.cloakableTrait.isCloaked()).toBe(waypoint === 1);
+            expect(squid.submergibleTrait.isSubmerged()).toBe(waypoint === 1);
+        }
+    } finally {
+        game.dispose();
+    }
+}, 120_000);
 
 describe('the half-cloaked window is targetable (AC-3, AC-4)', () => {
     function targeting(firerOwner: any) {

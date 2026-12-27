@@ -1,5 +1,5 @@
 {
-  "version": 26,
+  "version": 27,
   "fingerprint": {
     "AbsorbIntoBuildingTask": "11d7c68279431989549d4698",
     "AbsorbTrait": "81b0ba0b104b6f88720faa64",
@@ -299,7 +299,7 @@
     "Object": "522a9c2d4f407ba039405691",
     "ObjectArt": "0a05df2e9bfbd55b07af875e",
     "ObjectAttackedEvent": "6a3b0b89fdb4f578d81be37e",
-    "ObjectCloakChangeEvent": "5087cf66aa59903402941f21",
+    "ObjectCloakChangeEvent": "13a370c804620d3f2e41a219",
     "ObjectCrashingEvent": "3f9658f7dc54854fe78e1891",
     "ObjectDestroyEvent": "28011b3b42e71a49a4999ca6",
     "ObjectDisguiseChangeEvent": "305b71901eb95bef413d8e72",
