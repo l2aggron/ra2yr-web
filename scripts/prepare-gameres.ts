@@ -137,8 +137,9 @@ function convertMovies(archive: string, names: string[]): void {
         const temp = join(dir, name + ".tmp.webm");
         try {
             extractTo(mix, name + ".bik", input);
-            // The logo has no sound track.
-            execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", input, "-map", "0:v:0", "-map", "0:a:0?",
+            // A clip without sound is refused on purpose: a repack can replace ea_wwlogo.bik with its own
+            // silent splash. ceiling: that the genuine logo has sound is assumed, no genuine copy was at hand.
+            execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", input, "-map", "0:v:0", "-map", "0:a:0",
                 "-c:v", "libvpx", "-b:v", "1M", "-cpu-used", "4", "-c:a", "libvorbis", temp]);
             renameSync(temp, join(dir, name + ".webm"));
         } catch (error) {

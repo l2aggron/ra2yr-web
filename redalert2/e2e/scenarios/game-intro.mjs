@@ -28,6 +28,9 @@ export async function run({ page, config, expect }) {
         await clip.waitFor({ state: 'detached', timeout: 3000 });
     }
 
+    // The install may lack the logo or carry a repack's own: a mission clip stands in for it.
+    await page.route('**/movies/md/ea_wwlogo.webm', route =>
+        route.continue({ url: route.request().url().replace('ea_wwlogo', 'a01_f00e') }));
     // The runner reuses the browser profile across scenarios.
     const key = await page.evaluate(async () => (await import('/src/LocalPrefs.ts')).StorageKey.IntroPlayed);
     const previous = await page.evaluate(k => localStorage.getItem(k), key);
@@ -52,6 +55,7 @@ export async function run({ page, config, expect }) {
             await page.waitForTimeout(1000);
         }
     } finally {
+        await page.unroute('**/movies/md/ea_wwlogo.webm');
         await page.evaluate(([k, value]) => {
             if (value === null) localStorage.removeItem(k);
             else localStorage.setItem(k, value);
