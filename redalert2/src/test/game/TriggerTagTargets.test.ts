@@ -5,10 +5,12 @@ import { TagRepeatType as R } from '@/data/map/tag/TagRepeatType';
 import { EnterTileEvent } from '@/game/event/EnterTileEvent';
 import { ObjectAttackedEvent } from '@/game/event/ObjectAttackedEvent';
 import { ObjectDestroyEvent } from '@/game/event/ObjectDestroyEvent';
+import { DeployIntoTask } from '@/game/gameobject/task/morph/DeployIntoTask';
+import { UndeployIntoTask } from '@/game/gameobject/task/morph/UndeployIntoTask';
 import { createTeam } from '@/game/team/Team';
 import { loadHeadlessEngine, locateGameRes, type HeadlessEngine } from '@/test/support/headlessGame';
 import { campaignGame, campaignMap } from '@/test/support/campaignMap';
-import { E1, fakeGame, house, inf, teamType } from './teamFakes';
+import { E1, MTNK, fakeGame, house, inf, teamType } from './teamFakes';
 import { cell, events, fireTicks, harness, tag, trigger } from './triggerHarness';
 
 const id = '01000001';
@@ -206,7 +208,7 @@ test('1.4b-3 AC-23 a destroyed tag cannot replace another recruit tag', () => {
 
 const res = locateGameRes();
 let engine: Promise<HeadlessEngine> | undefined;
-async function campaign(kind: number, human: boolean) {
+async function campaign(kind: number, human: boolean, unit = 'E1') {
     const loaded = await (engine ??= loadHeadlessEngine(res.dir!));
     const extra = [
         '[Countries]', '0=Americans', '1=Russians', '[Houses]', '0=Americans', '1=Russians', '2=Neutral',
@@ -215,14 +217,16 @@ async function campaign(kind: number, human: boolean) {
         '[Triggers]', 'W=Americans,<none>,watch,0,1,1,1,0', '[Events]', 'W=1,' + kind + ',0,0',
         '[Actions]', 'W=1,28,0,3,0,0,0,0,A',
     ].join('\n');
-    const map = (s: string) => campaignMap(loaded, 'Player=Americans', extra + s, ['Infantry']);
+    const map = (s: string) => campaignMap(loaded, 'Player=Americans', extra + s, ['Infantry', 'Units', 'Structures', 'Terrain']);
     const { rx, ry } = map('').waypoints[0];
     const name = human ? 'Americans' : 'Russians';
-    const game = await campaignGame(map('\n[Infantry]\n0=' + name + ',E1,256,' + rx + ',' + ry + ',2,Guard,64,<none>,0,-1,0,0,1,1'), 'Americans', 'tag-targets-test', 1765670400000);
+    const line = unit === 'E1' ? '\n[Infantry]\n0=' + name + ',E1,256,' + rx + ',' + ry + ',2,Guard,64,<none>,0,-1,0,0,1,1'
+        : '\n[Units]\n0=' + name + ',' + unit + ',256,' + rx + ',' + ry + ',64,Guard,<none>,0,-1,0,-1,1,1';
+    const game = await campaignGame(map(line), 'Americans', 'tag-targets-test', 1765670400000);
     game.start();
-    const obj = game.world.getAllObjects().find((o: any) => o.name === 'E1');
+    const obj = game.world.getAllObjects().find((o: any) => o.name === unit);
     obj.recruitableA = true;
-    const team = createTeam(game, teamType([E1(1)], { tagName: 'T' }), obj.owner)!;
+    const team = createTeam(game, teamType([unit === 'E1' ? E1(1) : { ...MTNK(1), typeName: unit }], { tagName: 'T' }), obj.owner)!;
     expect(team.addMember(obj)).toBe(true);
     return { game, team, obj, manager: game.triggers };
 }
@@ -245,6 +249,31 @@ describe.skipIf(!res.dir)('real campaign', () => {
         const { game, obj, team, manager } = await campaign(6, true);
         team.destroy();
         game.events.dispatch(hit(obj));
+        manager.update(game);
+        expect(manager.getGlobalVariable(3)).toBe(true);
+    }, 120000);
+    for (const unit of ['SMCV', 'SMIN']) test('1.4b-3b AC-1..4 the tag follows ' + unit + ' into the building and back', async () => {
+        const { game, team, obj, manager } = await campaign(48, true, unit);
+        manager.update(game);
+        const tag = team.tag, building = unit === 'SMCV' ? 'NACNST' : 'YAREFN';
+        team.destroy(); // The script ended. A human member keeps the tag.
+        const morph = (from: any, to: string, task: any) => {
+            from.unitOrderTrait.cancelAllTasks();
+            from.unitOrderTrait.addTask(task);
+            for (let i = 0; i < 600 && !from.replacedBy; i++) game.update();
+            expect(from.replacedBy?.name).toBe(to);
+            expect(from.tag).toBeUndefined();
+            expect(from.replacedBy.tag).toBe(tag);
+            manager.update(game);
+            expect([...manager.holderTag.get(from.replacedBy).attached]).toEqual([from.replacedBy]);
+            expect(manager.holderTag.has(from)).toBe(false);
+            expect(manager.getGlobalVariable(3)).toBe(false);
+            return from.replacedBy;
+        };
+        const yard = morph(obj, building, new DeployIntoTask(game));
+        const back = morph(yard, unit, new UndeployIntoTask(game));
+        const last = morph(back, building, new DeployIntoTask(game));
+        game.destroyObject(last);
         manager.update(game);
         expect(manager.getGlobalVariable(3)).toBe(true);
     }, 120000);

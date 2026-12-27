@@ -112,6 +112,14 @@ export class MorphIntoTask extends Task {
         }
         newObject.purchaseValue = unit.purchaseValue;
         unit.replacedBy = newObject;
+        // The tag moves with no gate: 0x7393C0 c:679879-679884, 0x449C30 c:63785-63790.
+        const { tag } = unit;
+        if (tag) {
+            newObject.tag = tag;
+            unit.tag = undefined;
+            this.game.triggers.tagChanged(newObject, undefined, tag);
+            this.game.triggers.tagChanged(unit, tag, undefined);
+        }
         if (isSelected) {
             selection.addToSelection(newObject);
         }
