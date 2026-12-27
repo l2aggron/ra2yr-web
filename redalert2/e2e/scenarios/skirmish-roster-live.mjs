@@ -59,7 +59,9 @@ export const description =
 // GAGAP: Building.setAnimationVisibility reads an ACTIVE anim slot that does not exist, the
 // error handler fires and the game stops ticking at the next frame (reproduced alone, E2E_ROSTER_IDS=GAGAP).
 // DTRUCK: its blast (DemobombWH, CellSpread=8) reached the FV two lanes away on the tick of the FV's first hit.
+// A mind controller takes the dummy of its neighbour, who then has no enemy to shoot (LTNK beside MIND, 2026-12-27).
 const LAST = new Set(['GAGAP', 'DTRUCK']);
+const alone = (info) => LAST.has(info.id) || info.takesOver;
 // Warheads that act without damage and have no field mark here: the Spy's disguise snapshot.
 const NO_DAMAGE_WARHEADS = /^snapshot$/i;
 const STAGE_ORDER = ['infantry', 'vehicle', 'vehicle-air', 'naval', 'aircraft', 'building', 'building-water'];
@@ -117,12 +119,12 @@ async function body({ page, expect, section, log, table, doc }) {
     // Stage queue: chunks, split further when the map has no block big enough.
     const queue = [];
     for (const cls of STAGE_ORDER) {
-        const members = (classes.get(cls) ?? []).filter((info) => !LAST.has(info.id)).sort((a, b) => a.id.localeCompare(b.id));
+        const members = (classes.get(cls) ?? []).filter((info) => !alone(info)).sort((a, b) => a.id.localeCompare(b.id));
         chunk(members, STAGE_LIMITS[cls] ?? {}).forEach((subjects, i) => queue.push({ cls, name: `${cls}-${i + 1}`, subjects }));
     }
     for (const cls of STAGE_ORDER) {
-        for (const info of (classes.get(cls) ?? []).filter((member) => LAST.has(member.id))) {
-            queue.push({ cls, name: `${cls}-last-${info.id}`, subjects: [info] });
+        for (const info of (classes.get(cls) ?? []).filter(alone)) {
+            queue.push({ cls, name: `${cls}-alone-${info.id}`, subjects: [info] });
         }
     }
     let marked = false;
@@ -372,7 +374,7 @@ async function movePhase({ page, live, log }) {
 // The mark an effect weapon leaves on its dummy, by the warhead flag that makes it. A mark the subject's own
 // warhead cannot make came from someone else on the stage; `destroyed` and `unspawned` fit no warhead flag.
 // ceiling: a mark says what happened to the dummy, not who did it, so two subjects with the same
-// flag in one stage (YURI and YURIPR in infantry-3b; IVAN and CIVAN for `bomb`) could pass on each
+// flag in one stage (IVAN and CIVAN for `bomb`; mind controllers stage alone) could pass on each
 // other's effect. No instance is reproduced (second review of 5.1b, 2026-11-24). Upgrade path: store
 // the controller id (MindControllableTrait.getController) or the bomb's planter with the mark and
 // accept it only when that id is the subject's, or never stage two subjects of one flag together.

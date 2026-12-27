@@ -233,6 +233,7 @@ export const installRoster = (k) => {
                     id, kind, speed: Number(rules.speed ?? 0), primary: rules.primary ?? null, naval: !!rules.naval,
                     locomotor: rules.locomotor ?? null, waterBound: !!rules.waterBound,
                     garrison: !!rules.canBeOccupied, weaponCount: Number(rules.weaponCount ?? 0), spawns: rules.spawns ?? null,
+                    takesOver: !!(rules.primary && !/^none$/i.test(rules.primary) && game.rules.getWarhead(game.rules.getWeapon(rules.primary).warhead).mindControl),
                 };
                 if (kind === 'building') Object.assign(info, footprint(id));
                 return info;
