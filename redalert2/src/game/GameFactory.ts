@@ -152,7 +152,7 @@ export class GameFactory {
         const mapShroudTrait: MapShroudTrait = new MapShroudTrait(gameMap, alliances);
         game.mapShroudTrait = mapShroudTrait;
         game.traits.add(mapShroudTrait);
-        const mapRadiationTrait: MapRadiationTrait = new MapRadiationTrait(gameMap);
+        const mapRadiationTrait: MapRadiationTrait = new MapRadiationTrait(gameMap, rules);
         (game as any).mapRadiationTrait = mapRadiationTrait;
         game.traits.add(mapRadiationTrait);
         const mapLightingTrait: MapLightingTrait = new MapLightingTrait(rules.audioVisual as any, gameMap.getLighting());

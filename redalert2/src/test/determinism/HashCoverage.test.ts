@@ -1211,22 +1211,21 @@ const TABLE_REST: TraitCase[] = [
     {
         ac: 'AC-2',
         name: 'MapRadiationTrait',
-        make: () => set(new MapRadiationTrait({} as any), {
-            radSites: new Map([[tile(1, 2), { radLevel: 100, radius: 3 }]]),
+        make: () => set(new MapRadiationTrait({}, {} as any), {
+            radSites: new Map([[tile(1, 2), { radLevel: 100, spread: 3, duration: 100, timeLeft: 93, levelTimer: 8 }]]),
             radLevelByTile: new Map([[tile(1, 2), 50], [tile(2, 2), 30]]),
-            nextDamage: 3,
-            nextDecay: 4,
         }),
         fields: [
-            { field: 'radSites size', stateKey: 'radSites', mutate: (t) => t.radSites.set(tile(7, 7), { radLevel: 1, radius: 1 }) },
-            { field: 'radSites tile', stateKey: 'radSites', mutate: (t) => (t.radSites = new Map([[tile(1, 3), { radLevel: 100, radius: 3 }]])) },
+            { field: 'radSites size', stateKey: 'radSites', mutate: (t) => t.radSites.set(tile(7, 7), { ...[...t.radSites.values()][0] }) },
+            { field: 'radSites tile', stateKey: 'radSites', mutate: (t) => (t.radSites = new Map([[tile(1, 3), { radLevel: 100, spread: 3, duration: 100, timeLeft: 93, levelTimer: 8 }]])) },
             { field: 'radSites radLevel', stateKey: 'radSites', mutate: (t) => bump([...t.radSites.values()][0], 'radLevel', -1) },
-            { field: 'radSites radius', stateKey: 'radSites', mutate: (t) => bump([...t.radSites.values()][0], 'radius', DBL) },
+            { field: 'radSites spread', stateKey: 'radSites', mutate: (t) => bump([...t.radSites.values()][0], 'spread', -1) },
+            { field: 'radSites duration', stateKey: 'radSites', mutate: (t) => bump([...t.radSites.values()][0], 'duration', -1) },
+            { field: 'radSites timeLeft', stateKey: 'radSites', mutate: (t) => bump([...t.radSites.values()][0], 'timeLeft', -1) },
+            { field: 'radSites levelTimer', stateKey: 'radSites', mutate: (t) => bump([...t.radSites.values()][0], 'levelTimer', -1) },
             { field: 'radLevelByTile size', stateKey: 'radLevelByTile', mutate: (t) => t.radLevelByTile.set(tile(3, 3), 1) },
             { field: 'radLevelByTile tile', stateKey: 'radLevelByTile', mutate: (t) => (t.radLevelByTile = new Map([[tile(1, 2), 50], [tile(2, 3), 30]])) },
-            { field: 'radLevelByTile level', stateKey: 'radLevelByTile', mutate: (t) => t.radLevelByTile.set([...t.radLevelByTile.keys()][1], 29) },
-            { field: 'nextDamage', stateKey: 'nextDamage', mutate: (t) => (t.nextDamage = undefined) },
-            { field: 'nextDecay', stateKey: 'nextDecay', mutate: (t) => bump(t, 'nextDecay', -1) },
+            { field: 'radLevelByTile level', stateKey: 'radLevelByTile', mutate: (t) => t.radLevelByTile.set([...t.radLevelByTile.keys()][1], 30 + DBL) },
         ],
     },
     {

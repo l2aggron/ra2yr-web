@@ -948,3 +948,53 @@ test('fixture campaign refuses an unexpected restored entry field', () => {
     source.gameOpts.campaign.unexpected = true;
     expect(() => resumeCampaign(fresh, { ...campaignInput, snapshot: encode(source) })).toThrow(/campaign input/i);
 });
+
+test('fixture radiation AC-8 restores a fractional cell and running site timer', async () => {
+    const a = fixture(), b = fixture();
+    a.rules.radiation = { radLevelDelay: 4, radDurationMultiple: 1, radLevelMax: 500, radApplicationDelay: 100 };
+    b.rules.radiation = { ...a.rules.radiation };
+    const tile = a.world.tile = { rx: 2, ry: 2, z: 0 };
+    const map = a.world.terrain = { tiles: { getByMapCoords: () => tile }, tileOccupation: {} };
+    const rad = a.world.rad = new (classes.get('MapRadiationTrait') as any)(map, a.rules);
+    const { NotifyTick: MapTick } = await import('../trait/interface/NotifyTick');
+    const tick = (game: any) => game.world.rad[MapTick.onTick](game);
+    rad.createRadSite(tile, 11, 0);
+    for (let i = 0; i < 5; i++) tick(a);
+    delete a.world.terrain.tiles.getByMapCoords;
+    restore(b, JSON.parse(JSON.stringify(encode(a))));
+    expect(b.world.rad.debugGetState().radLevelByTile).toEqual([[2, 2, 5.5]]);
+    for (const game of [a, b]) game.world.terrain.tiles.getByMapCoords = () => game.world.tile;
+    for (let i = 0; i < 6; i++) {
+        tick(a);
+
+        tick(b);
+        expect(b.world.rad.getHash()).toBe(rad.getHash());
+    }
+});
+
+test.skipIf(!locateGameRes().dir)('all01umd radiation AC-8 restored game keeps equal hashes', async () => {
+    const make = await campaignFactory();
+    const source = await make();
+    source.start();
+    const rad = (source as any).mapRadiationTrait;
+    const tile = source.map.tiles.getAll()[0];
+    rad.createRadSite(tile, 500, 2);
+    source.update();
+    const snapshot = encode(source);
+    const hashes = Array.from({ length: source.rules.radiation.radLevelDelay + 1 }, () => {
+        source.update();
+        return source.getHash();
+    });
+    source.dispose();
+    const fresh = await make();
+    fresh.start();
+    try {
+        restore(fresh, snapshot);
+        for (const hash of hashes) {
+            fresh.update();
+            expect(fresh.getHash()).toBe(hash);
+        }
+    } finally {
+        fresh.dispose();
+    }
+}, 120000);

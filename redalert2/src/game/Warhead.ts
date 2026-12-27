@@ -264,7 +264,7 @@ interface GameOptions {
     destroyableBridges: boolean;
 }
 interface MapRadiationTrait {
-    createRadSite(position: Position, level: number, radius: number): void;
+    createRadSite(position: Position, level: number, spread: number): void;
 }
 interface AnimToInfantryTrait {
     scheduleMutation(infantry: GameObject, killer: Player | undefined, gameWorld: GameWorld): boolean;
@@ -284,7 +284,7 @@ export class Warhead {
     static readonly SPECIAL_WARHEAD_NAME = "Special";
     static readonly HE_WARHEAD_NAME = "HE";
     constructor(public rules: WarheadRules) { }
-    canDamage(obj: GameObject, tile: Position, zone: ZoneType): boolean {
+    canDamage(obj: GameObject, tile: object, zone: ZoneType): boolean {
         if (!obj.isSpawned || obj.isDisposed || obj.isDestroyed || obj.isCrashing) {
             return false;
         }
@@ -445,7 +445,7 @@ export class Warhead {
         }
         return damage > 0 ? Math.floor(damage) : Math.ceil(damage);
     }
-    inflictDamage(damage: number, target: GameObject, weaponInfo: WeaponInfo | undefined, gameWorld: GameWorld, isDirectHit = false): boolean {
+    inflictDamage(damage: number, target: GameObject, weaponInfo: WeaponInfo | undefined, gameWorld: GameWorld, isDirectHit = false, preventPassengerEscape = false): boolean {
         const healthTrait = target.healthTrait!;
         if (damage === Number.POSITIVE_INFINITY) {
             damage = healthTrait.getHitPoints();
@@ -459,7 +459,7 @@ export class Warhead {
         target.onAttack(gameWorld as any, weaponInfo);
         gameWorld.events.dispatch(new ObjectAttackedEvent(target, weaponInfo, isDirectHit, damage));
         if (!healthTrait.health) {
-            this.killTarget(target, weaponInfo, gameWorld, isDirectHit);
+            this.killTarget(target, weaponInfo, gameWorld, isDirectHit, preventPassengerEscape);
             return true;
         }
         // Retail runs the scatter step last in ReceiveDamage 0x701900, and
@@ -894,8 +894,8 @@ export class Warhead {
         }
         this.rollBridgeDamage(gameWorld, baseDamage, centerTile, elevation, weaponInfo);
         const radLevel = (weapon as any).rules.radLevel;
-        if (radLevel && cellSpread) {
-            gameWorld.mapRadiationTrait.createRadSite(centerTile, radLevel, cellSpread + 1);
+        if (radLevel > 0) {
+            gameWorld.mapRadiationTrait.createRadSite(centerTile, radLevel, Math.trunc(cellSpread));
         }
         // explodeAnim = false is retail MapClass::DamageArea called bare: the
         // AnimList pick is the bullet's (BulletClass::Detonate), not the area
