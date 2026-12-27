@@ -49,7 +49,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from e2e_state import wt_root  # noqa: E402
 
 WT_ROOT = wt_root()
-MAIN_TREE = "D:/my/repos/ra2yr-web"
+MAIN_TREE = os.environ.get("E2E_MAIN_TREE", "D:/my/repos/ra2yr-web")  # another host keeps it elsewhere
 GAMERES = MAIN_TREE + "/gameres-export"
 # The OPFS blob store every lane's profiles hard-link to (redalert2/e2e/lib/profileStore.mjs):
 # one per volume, so every lane shares the main tree's.

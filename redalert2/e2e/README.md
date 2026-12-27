@@ -112,7 +112,7 @@ the economy run fail on the map rather than on the miner (2026-09-07).
 | `E2E_DSF` | OS setting | `--force-device-scale-factor` |
 | `E2E_WINDOW` | `1366,768` | browser window size |
 | `E2E_WINDOW_POS` | `secondary` | where the window opens: the first non-primary screen (so a run does not cover what the operator is watching; the primary when there is only one, said in the log), `primary`, or an explicit `x,y`. On the secondary screen a window larger than its working area is shrunk to fit -- Chromium would let it hang past the edge -- and the run says so; the recording takes the shrunk size |
-| `E2E_HEADLESS` | off | run headless (falls back to SwiftShader — do not use for renderer questions) |
+| `E2E_HEADLESS` | off | run the full Chromium without a window, on the GPU. The laptop launcher sets it: a window opened over ssh is cut to 1044 px wide |
 | `E2E_SAMPLE_MS` | `1000` | the reporting period a scenario samples at |
 | `E2E_GAME_SPEED` | `6` | game speed every scenario runs at (the speed network games use; the skirmish lobby's own default is 5) |
 | `E2E_MAP` | the scenario's `map` export, else the lobby's remembered map | map file name the skirmish boots on, as `MapList.getByName` knows it (`bayopigs.map`; an `.mmx`/`.yro` archive's `.pkt` section name, lowercased, plus `.map`). Set through localStorage `_r_lastMap` (`StorageKey.LastMap`) before the lobby opens; the boot fails if the lobby reports another map. It overrides the map for EVERY scenario in the run, including the ones whose casts are laid out by MCV-relative offsets and tuned to their default map, so it is meant for a single-scenario run |
@@ -543,6 +543,11 @@ Rules of thumb:
 - Every agent run records. `scripts/e2e/e2e-run.py <slug> -- bun run e2e <name>`
   starts a private dev server and sets `E2E_VIDEO=1` unless you set it, so the
   last green run is the recording. There is no separate video run.
+- From the repo root, run `python scripts/e2e/e2e-laptop.py <slug> -- bun run e2e <name>`
+  to test your working tree on the laptop. Its guard queues runs for up to
+  60 minutes by default. Set `--wait-min N` before `--` to change the limit.
+  The launcher checks each new file against its SHA-1 and saves it under
+  `<state root>/tmp/<slug>/out-laptop` or `--out DIR`, even if the test fails.
 - Do not repeat a green run on an unchanged tree. Nothing new can come out of it.
 - A fail near a threshold is a finding. Write the margin down (value against
   threshold) in the task doc and look at the threshold or the mechanism; do not

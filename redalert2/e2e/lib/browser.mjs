@@ -1,6 +1,6 @@
 // Boots the app in Chromium and walks it to a running skirmish.
 //
-// Headed by default with --use-angle=d3d11: headless Chromium falls back to
+// Always the full Chromium with --use-angle=d3d11: the headless shell falls back to
 // SwiftShader, which answers renderer questions (shadow maps, normalize(0))
 // differently from the user's machine. Screenshots of the WebGL canvas come
 // out black here, so scenarios read the scene graph and the sim, not pixels.
@@ -173,6 +173,9 @@ export async function launch({
         try {
             context = await chromium.launchPersistentContext(userDataDir, {
                 headless: config.headless,
+                // The full Chromium without a window draws on the GPU; the default
+                // headless shell falls back to SwiftShader.
+                ...(config.headless ? { channel: 'chromium' } : {}),
                 viewport: null,
                 args,
                 ...(recordVideo ? { recordVideo } : {}),
