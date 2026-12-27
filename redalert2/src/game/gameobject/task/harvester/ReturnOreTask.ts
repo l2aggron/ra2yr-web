@@ -195,7 +195,7 @@ export class ReturnOreTask extends Task {
             ReturnOreTask.payInOneStep(this.game, this.target.owner, harvesterTrait);
         }
         else if (!this.storeFoundEmpty) {
-            if (this.dumpOneOreType(harvesterTrait)) {
+            if (ReturnOreTask.dumpOneOreType(this.game, this.target.owner, harvesterTrait)) {
                 // A dump zeroes only the stage value (asm 1427874) and the pass
                 // returns 1 (loc_73E5B1, asm 1427960-1427968), so the gate runs
                 // every frame and the pass k ticks on reads k: the next dump is
@@ -268,7 +268,7 @@ export class ReturnOreTask extends Task {
      * Returns false when nothing was aboard: retail sets status 4 and the
      * harvester leaves the dock on the next frame (682750-682758).
      */
-    private dumpOneOreType(harvesterTrait: any): boolean {
+    private static dumpOneOreType(game: any, owner: any, harvesterTrait: any): boolean {
         const type = harvesterTrait.ore > 0 ? TiberiumType.Ore
             : harvesterTrait.gems > 0 ? TiberiumType.Gems
             : undefined;
@@ -276,13 +276,12 @@ export class ReturnOreTask extends Task {
             return false;
         }
         const amount = type === TiberiumType.Ore ? harvesterTrait.ore : harvesterTrait.gems;
-        const value = this.game.rules.getTiberium(type).value;
-        const owner = this.target.owner;
+        const value = game.rules.getTiberium(type).value;
         owner.credits += Math.trunc(value * amount);
         // GiveTiberium also adds 5 score per bale, truncated per call (c:210976).
         owner.score += Math.trunc(amount * 5);
         // The bonus is stored to a float before the second call (682749, 682770-682772).
-        const bonus = Math.fround(ReturnOreTask.purifierCount(this.game, owner) * this.game.rules.general.purifierBonus * amount);
+        const bonus = Math.fround(ReturnOreTask.purifierCount(game, owner) * game.rules.general.purifierBonus * amount);
         if (bonus > 0) {
             owner.credits += Math.trunc(value * bonus);
             owner.score += Math.trunc(bonus * 5);
@@ -295,26 +294,9 @@ export class ReturnOreTask extends Task {
         }
         return true;
     }
-    /** An infantry harvester (a Yuri slave) pays its whole load at once. */
+    /** SlaveGiveMoney 0x522D50: a Yuri slave pays every ore type aboard in one call, each as a vehicle does. */
     static payInOneStep(game: any, owner: any, harvesterTrait: any): void {
-        const oreValue = harvesterTrait.ore * game.rules.getTiberium(TiberiumType.Ore).value +
-            harvesterTrait.gems * game.rules.getTiberium(TiberiumType.Gems).value;
-        owner.credits += oreValue;
-        owner.credits += ReturnOreTask.purifierCount(game, owner) * Math.floor(oreValue * game.rules.general.purifierBonus);
-        // Score: retail calls GiveTiberium per tiberium type aboard, the load and then the
-        // purifier bonus (a float), each adding trunc(amount x 5) (c:243782-243784, c:210976).
-        // ceiling: the credits above do not follow that per-type call; separate finding.
-        for (const amount of [harvesterTrait.ore, harvesterTrait.gems]) {
-            if (amount > 0) {
-                owner.score += Math.trunc(amount * 5);
-                const bonus = Math.fround(ReturnOreTask.purifierCount(game, owner) * game.rules.general.purifierBonus * amount);
-                if (bonus > 0) {
-                    owner.score += Math.trunc(bonus * 5);
-                }
-            }
-        }
-        harvesterTrait.ore = 0;
-        harvesterTrait.gems = 0;
+        while (ReturnOreTask.dumpOneOreType(game, owner, harvesterTrait));
     }
     private static purifierCount(game: any, owner: any): number {
         let purifierCount = [...owner.buildings].filter((building: any) => building.rules.orePurifier &&

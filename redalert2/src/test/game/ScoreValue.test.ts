@@ -366,17 +366,17 @@ describe('ore at a refinery scores 5 per bale (SPEC-END-13, row 46)', () => {
         const owner = house(5);
         const { task, harvesterTrait } = unloadSetup(owner, false, 13, 3);
         // Ore: 13 bales -> 65; bonus fround(5 x .25 x 13) = 16.25 -> trunc(81.25) = 81.
-        expect(task.dumpOneOreType(harvesterTrait)).toBe(true);
+        expect((ReturnOreTask as any).dumpOneOreType(task.game, owner, harvesterTrait)).toBe(true);
         expect(owner.score).toBe(65 + 81);
         // Gems: 3 bales -> 15; bonus 3.75 -> trunc(18.75) = 18.
-        expect(task.dumpOneOreType(harvesterTrait)).toBe(true);
+        expect((ReturnOreTask as any).dumpOneOreType(task.game, owner, harvesterTrait)).toBe(true);
         expect(owner.score).toBe(65 + 81 + 15 + 18);
     });
 
     test('AC-6: with no purifier only the load scores', () => {
         const owner = house(0);
         const { task, harvesterTrait } = unloadSetup(owner, false, 13, 0);
-        task.dumpOneOreType(harvesterTrait);
+        (ReturnOreTask as any).dumpOneOreType(task.game, owner, harvesterTrait);
         expect(owner.score).toBe(65);
     });
 
@@ -387,6 +387,14 @@ describe('ore at a refinery scores 5 per bale (SPEC-END-13, row 46)', () => {
         ReturnOreTask.payInOneStep(task.game, owner, harvesterTrait);
         expect(owner.score).toBe(44);
         expect(harvesterTrait.ore + harvesterTrait.gems).toBe(0);
+    });
+
+    test('5.5da AC-1: the purifier bonus of a slave is truncated per ore type, not per purifier', () => {
+        const owner = house(5);
+        const { task, harvesterTrait } = unloadSetup(owner, true, 1, 1);
+        // Ore: 25 + trunc(25 x 1.25 = 31.25); gems: 50 + trunc(50 x 1.25 = 62.5).
+        ReturnOreTask.payInOneStep(task.game, owner, harvesterTrait);
+        expect(owner.credits).toBe(25 + 31 + 50 + 62);
     });
 
     test('AC-7: a slave with one tiberium type and no purifier scores the load only', () => {

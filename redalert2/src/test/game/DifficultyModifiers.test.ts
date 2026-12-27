@@ -383,7 +383,7 @@ describe('AC-7: a computer house adds [General] AIVirtualPurifiers[d] purifiers'
      * purifiers (SPEC-DIFF-7): a vehicle harvester dumps one ore type through
      * ReturnOreTask.dumpOneOreType (Mission_Unload 0x73D630: 250, then
      * trunc(25 x float32(n x .25 x 10))), an infantry slave pays its load in
-     * one step through payInOneStep (0x522D50: 250 + n x floor(250 x .25)).
+     * one step by the same formula per ore type (0x522D50, SPEC-SLAV-57).
      */
     function unload(owner: any, purifiers: number[], infantry: boolean): number {
         const refinery: any = {
@@ -421,11 +421,11 @@ describe('AC-7: a computer house adds [General] AIVirtualPurifiers[d] purifiers'
         expect(vehicle(7)).toBe(687);
     });
 
-    test('a modded 7,5,3 list, infantry slave: 250 + n x floor(250 x 0.25) for n = 7, 5, 3', () => {
+    test('a modded 7,5,3 list, infantry slave: 250 + trunc(250 x 0.25 x n) for n = 7, 5, 3', () => {
         const list = [7, 5, 3];
-        expect(unload(house(true, AiDifficulty.Brutal, 0), list, true)).toBe(250 + 7 * 62);
-        expect(unload(house(true, AiDifficulty.Medium, 1), list, true)).toBe(250 + 5 * 62);
-        expect(unload(house(true, AiDifficulty.Easy, 2), list, true)).toBe(250 + 3 * 62);
+        expect(unload(house(true, AiDifficulty.Brutal, 0), list, true)).toBe(250 + 437);
+        expect(unload(house(true, AiDifficulty.Medium, 1), list, true)).toBe(250 + 312);
+        expect(unload(house(true, AiDifficulty.Easy, 2), list, true)).toBe(250 + 187);
     });
 
     test('a human house gets no virtual purifier', () => {
