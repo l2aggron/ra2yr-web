@@ -54,7 +54,8 @@ export class ReturnToMinerTask extends Task {
         // next pass: the walk ignores the master as a blocker, so its search has no early exit.
         if (this.targetTile || !this.sharesIsland(slave, miner)) {
             this.targetTile = undefined;
-            this.children.push(new WaitTicksTask(POLL_TICKS));
+            // A wait of n ticks hands control back n + 1 ticks later.
+            this.children.push(new WaitTicksTask(POLL_TICKS - 1));
             return false;
         }
         this.targetTile = cell;

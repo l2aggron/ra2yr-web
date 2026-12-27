@@ -32,6 +32,7 @@ import { CrashableTrait } from '@/game/gameobject/trait/CrashableTrait';
 import { WallTrait } from '@/game/gameobject/trait/WallTrait';
 import { GarrisonBuildingTask } from '@/game/gameobject/task/GarrisonBuildingTask';
 import { SellTrait } from '@/game/trait/SellTrait';
+import { SlaveMinerTrait } from '@/game/gameobject/trait/SlaveMinerTrait';
 import { AbsorbTrait } from '@/game/gameobject/trait/AbsorbTrait';
 import { Rules } from '@/game/rules/Rules';
 
@@ -405,6 +406,27 @@ describe('a defeated house loses every techno it originally owned (SPEC-END-19)'
         // The order of updateDefeatedPlayers: the assets go before the event.
         const types = events.map(e => e.type);
         expect(types.lastIndexOf(EventType.ObjectDestroy)).toBeLessThan(types.indexOf(EventType.PlayerDefeated));
+    });
+
+    // The house owned infantry before its miner, as with a lobby's starting units.
+    test('the walk runs in creation order: a slave older than its miner dies, a younger one joins Civilian', () => {
+        const { game, red, civilian } = makeGame();
+        const slave = () => {
+            const s = spawn(game, 'E1', red);
+            s.unitOrderTrait = { addTask: () => undefined, stopSlaveWork: () => undefined };
+            return s;
+        };
+        const older = slave();
+        const miner = spawn(game, 'GAPOWR', red);
+        const younger = slave();
+        const manager: any = new SlaveMinerTrait(2);
+        manager.slaves.add(older).add(younger);
+        miner.addTrait(manager);
+
+        game.removeAllPlayerAssets(red);
+
+        expect([older.isDestroyed, miner.isDestroyed, younger.isDestroyed]).toEqual([true, true, false]);
+        expect(younger.owner === civilian).toBe(true);
     });
 
     test('AC-2: a passenger dies with the transport of its house', () => {

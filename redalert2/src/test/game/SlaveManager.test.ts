@@ -13,6 +13,7 @@ import { NotifySell } from '@/game/gameobject/trait/interface/NotifySell';
 import { MorphIntoTask } from '@/game/gameobject/task/morph/MorphIntoTask';
 import { ReturnOreTask } from '@/game/gameobject/task/harvester/ReturnOreTask';
 import { GatherOreTask } from '@/game/gameobject/task/harvester/GatherOreTask';
+import { TaskRunner } from '@/game/gameobject/task/system/TaskRunner';
 import { canTakeOrders } from '@/game/gameobject/unit/isEnslaved';
 import { GameApi } from '@/game/api/GameApi';
 
@@ -141,11 +142,17 @@ test('AC-3 a slave cut off from its vehicle polls every 10 ticks and starts no w
     const task = s.unitOrderTrait.getCurrentTask();
     v.tile = tile(9);
     game.split = true;
-    task.onTick(s);
+    const runner = new TaskRunner();
+    runner.startTask(task, s);
+    runner.tickTask(task, s);
     expect(task.children.map((c: any) => c.constructor.name)).toEqual(['WaitTicksTask']);
-    task.children.length = 0;
     game.split = false;
-    task.onTick(s);
+    let ticks = 0;
+    while (task.children[0]?.constructor.name === 'WaitTicksTask' && ticks < 20) {
+        ticks++;
+        runner.tickTask(task, s);
+    }
+    expect(ticks).toBe(10);
     expect(task.children.map((c: any) => c.constructor.name)).toEqual(['MoveTask']);
     // The walk ended elsewhere: a pause comes before the next search.
     task.children.length = 0;

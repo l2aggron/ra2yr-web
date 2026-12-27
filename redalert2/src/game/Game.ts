@@ -1429,7 +1429,8 @@ export class Game {
      * Retail reads the array length on every step, so it also hits an object
      * that a death creates: a crew survivor, an occupant that left a
      * garrison. The port repeats the walk until one pass hits nothing.
-     * Each pass takes the objects on the map first, then the ones in limbo.
+     * Each pass takes the objects on the map first, in creation order as
+     * retail's array has them, then the ones in limbo.
      * So a holder dies before its contents, and its ordinary death decides
      * what happens to them. One holder differs: a Bio Reactor of the house
      * kills its absorbed men of every house before the hit (game-end fork 6).
@@ -1440,7 +1441,8 @@ export class Game {
         // no rules. null: the rules have no C4 warhead, see defeatWarhead.
         let c4Warhead: Warhead | null | undefined;
         for (let pass = 0; pass < DESTROY_ALL_MAX_PASSES; pass++) {
-            const technos = technosMapFirst(this.playerList.getAll());
+            const technos = technosMapFirst(this.playerList.getAll())
+                .sort((a, b) => Number(!!a.limboData) - Number(!!b.limboData) || a.id - b.id);
             let hits = 0;
             for (const obj of technos) {
                 if (obj.isDestroyed) {
