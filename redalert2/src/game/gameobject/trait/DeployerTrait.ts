@@ -309,8 +309,9 @@ export class DeployerTrait implements NotifyTick {
             }
         }
         else {
-            if (gameObject.ammo === 0 || this.isReloading()) return;
+            const blocked = gameObject.ammo === 0 || this.isReloading();
             if (this.deployFireState === DeployFireState.PreparingToFire) {
+                if (blocked) return;
                 this.fireUpDelay = gameObject.art.fireUp;
                 this.deployFireState = DeployFireState.FiringUp;
                 gameObject.isFiring = true;
@@ -320,6 +321,11 @@ export class DeployerTrait implements NotifyTick {
                 return;
             }
             gameObject.isFiring = false;
+            if (blocked) {
+                // GetFireError on the fire frame drops the shot (0x5206B0), and the man can fold up.
+                this.deployFireState = DeployFireState.PreparingToFire;
+                return;
+            }
         }
         weapon.fire(createOwnTileTarget(gameObject, context), context);
         const otherWeapon = weapon === gameObject.primaryWeapon ? gameObject.secondaryWeapon : gameObject.primaryWeapon;

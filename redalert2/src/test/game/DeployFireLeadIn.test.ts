@@ -86,6 +86,17 @@ test('AC-2 Yuri Prime fires once before folding at T+75', () => {
     expect(f.shots).toEqual([6]);
 });
 
+test('AC-2 a reload that starts during FireUp drops the shot and does not hold the fold-up', () => {
+    const f = fixture('YURIPR');
+    f.through(3);
+    f.state.primary = 200;
+    f.through(6);
+    expect(f.unit.isFiring).toBe(false);
+    f.through(75);
+    expect(f.shots).toEqual([]);
+    expect(f.unit.trait.isDeployed()).toBe(false);
+});
+
 test('AC-3 clean tile fires at Deploy+1 and DeployedFire lasts seven ticks', () => {
     const f = fixture();
     f.through(16);

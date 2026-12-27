@@ -1,5 +1,5 @@
 {
-  "version": 18,
+  "version": 19,
   "fingerprint": {
     "AbsorbIntoBuildingTask": "11d7c68279431989549d4698",
     "AbsorbTrait": "81b0ba0b104b6f88720faa64",
@@ -133,7 +133,7 @@
     "DeployIntoTask": "acd1b318cb0e6fb03600cd49",
     "DeployNotAllowedEvent": "43a58eb83b60e27f75521a35",
     "DeployOrder": "e2b42ecb9f00a87f0829712a",
-    "DeployerTrait": "b167fbf7ffa3de5a4aebcd5e",
+    "DeployerTrait": "6fe727b2a950dc4a6b224dd3",
     "DestroyedAllBuildingsCondition": "3499a97df4cc2ad8f22a7e62",
     "DestroyedAllCondition": "670ea1ef4324c00bcbdb2263",
     "DestroyedAllUnitsCondition": "ce06b9541ccb35731095dba1",
