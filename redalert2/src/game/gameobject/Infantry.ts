@@ -9,10 +9,11 @@ import { CrashableTrait } from '@/game/gameobject/trait/CrashableTrait';
 import { AgentTrait } from '@/game/gameobject/trait/AgentTrait';
 import { CrateBonuses, pushUnitHashFields, unitHashFieldsState } from '@/game/gameobject/unit/CrateBonuses';
 import { HarvesterTrait } from '@/game/gameobject/trait/HarvesterTrait';
+import { SUB_CELLS } from '@/game/gameobject/infantry/subCells';
 import { DockableTrait } from '@/game/gameobject/trait/DockableTrait';
 import { PanicTrait } from '@/game/gameobject/trait/PanicTrait';
 export class Infantry extends Techno {
-    static SUB_CELLS = [2, 4, 3];
+    static SUB_CELLS = SUB_CELLS;
     direction: number;
     onBridge: boolean;
     zone: ZoneType;

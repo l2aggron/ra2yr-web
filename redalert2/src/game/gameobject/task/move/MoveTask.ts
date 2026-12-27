@@ -1,7 +1,7 @@
 import { allowOffMap, hasScriptedExit } from '@/game/gameobject/allowOffMap';
 import { Mission } from "@/game/type/Mission";
 import { Task } from "@/game/gameobject/task/system/Task";
-import { Infantry } from "@/game/gameobject/Infantry";
+import { SUB_CELLS } from "@/game/gameobject/infantry/subCells";
 import { MovementZone } from "@/game/type/MovementZone";
 import { findIndexReverse, findReverse } from "@/util/array";
 import { SpeedType } from "@/game/type/SpeedType";
@@ -1213,7 +1213,7 @@ export class MoveTask extends Task {
     }
     private findFreeSubCell(unit: Unit, node: PathNode): number | undefined {
         const allOccupied = this.getOccupiedSubCells(unit, node);
-        return Infantry.SUB_CELLS.find((subCell) => !allOccupied.includes(subCell));
+        return SUB_CELLS.find((subCell) => !allOccupied.includes(subCell));
     }
     /** The infantry sub-cells of `node` that another infantryman or a terrain object holds. */
     protected getOccupiedSubCells(unit: Unit, node: PathNode): number[] {

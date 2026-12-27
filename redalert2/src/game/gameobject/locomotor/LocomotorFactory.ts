@@ -6,7 +6,7 @@ import { HoverLocomotor } from "@/game/gameobject/locomotor/HoverLocomotor";
 import { JumpjetLocomotor } from "@/game/gameobject/locomotor/JumpjetLocomotor";
 import { MissileLocomotor } from "@/game/gameobject/locomotor/MissileLocomotor";
 import { WingedLocomotor } from "@/game/gameobject/locomotor/WingedLocomotor";
-import { Game } from "@/game/Game";
+import type { Game } from "@/game/Game";
 import { GameObject } from "@/game/gameobject/GameObject";
 export class LocomotorFactory {
     private game: Game;
