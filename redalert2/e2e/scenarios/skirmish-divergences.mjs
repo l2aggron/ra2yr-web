@@ -9,7 +9,7 @@ import {
 
 export const description = '9.13 AC-14 | Bunker, Gattling, slave, drain and disguise at speed 6';
 export const map = 'bayopigs.map';
-export const startPos = 0;
+export const startPos = 2;
 
 const findStage = page => page.evaluate(type => {
     const { game, localPlayer } = window.__ra2debug;
