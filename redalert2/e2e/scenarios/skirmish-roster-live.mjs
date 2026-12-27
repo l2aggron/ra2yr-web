@@ -21,8 +21,9 @@
 // reads.
 import {
     OrderType, EventType, LandType, orderUnitsAtTile, orderUnits,
-    markAction, caption, frameCast, revealCast, revealMap,
+    markAction, frameCast, revealCast, revealMap,
 } from '../lib/game.mjs';
+import { setCastLabels, clearCastLabels } from '../lib/castLabels.mjs';
 import { toSkirmish } from '../lib/browser.mjs';
 import { objectPixelProbe } from '../lib/buildingPixels.mjs';
 import { untilTick, readTick } from '../lib/slaveMiner.mjs';
@@ -122,6 +123,7 @@ async function body({ page, expect, section, log, table, doc }) {
         }
     }
     let marked = false;
+    let group = 0;
     while (queue.length) {
         const stage = queue.shift();
         const lay = layout(stage.subjects);
@@ -148,7 +150,10 @@ async function body({ page, expect, section, log, table, doc }) {
             log(`  no ${mode} block ${lay.w}x${lay.h} for ${stage.name}; split in two`);
             continue;
         }
-        const result = await runStage({ page, expect, section, log, table, doc, stage, lay, block, byId, marked });
+        // A split adds a group only when the map rejects the larger block.
+        group++;
+        const heading = `Skirmish roster, group ${group} of ${group + queue.length}: ${GROUP_NAMES[stage.cls]}`;
+        const result = await runStage({ page, heading, expect, section, log, table, doc, stage, lay, block, byId, marked });
         marked = result.marked;
         if (result.stalled) { log(`  the run ends here: ${result.stalled}`); break; }
     }
@@ -168,7 +173,39 @@ const row = (info, byId, stage, extra) => ({
     appear: null, move: null, fire: null, ...extra,
 });
 
-async function runStage({ page, expect, section, log, table, doc, stage, lay, block, byId, marked }) {
+const GROUP_NAMES = {
+    infantry: 'infantry', vehicle: 'vehicles', 'vehicle-air': 'airborne vehicles',
+    naval: 'ships', aircraft: 'aircraft', building: 'buildings', 'building-water': 'water buildings',
+};
+
+function showPhase(page, heading, phase) {
+    return page.evaluate(text => {
+        let box = document.getElementById('roster-caption');
+        if (!box) {
+            box = document.createElement('div');
+            box.id = 'roster-caption';
+            box.style.cssText = 'position:fixed;top:8px;left:8px;z-index:2147483647;pointer-events:none;'
+                + 'background:rgba(0,0,0,.8);color:white;font:bold 15px/1.35 sans-serif;padding:6px 9px;white-space:pre;';
+            document.body.appendChild(box);
+        }
+        box.textContent = text;
+    }, heading + '\n' + phase);
+}
+
+function showResults(page, live, targets = []) {
+    const labels = live.map(({ name, spawn, row }) => {
+        const lines = [name];
+        if (row.appear) lines.push(row.appear.ok ? 'appears ok' : 'appears FAIL');
+        if (row.move) lines.push({ ok: 'moves ok', na: 'cannot move', fail: 'moves FAIL' }[row.move.state]);
+        if (row.fire) lines.push({ ok: 'fires ok', na: 'no weapon', fail: 'fires FAIL', unjudged: 'not judged' }[row.fire.state]);
+        if (row.verdict === 'fail' && !lines.some(line => line.endsWith('FAIL'))) lines.push('FAIL');
+        return { objectId: spawn.objectId, text: lines.join('\n') };
+    });
+    for (const objectId of targets) labels.push({ objectId, text: 'target' });
+    return setCastLabels(page, labels);
+}
+
+async function runStage({ page, heading, expect, section, log, table, doc, stage, lay, block, byId, marked }) {
     const { x0, y0 } = { x0: block.rx, y0: block.ry };
     section(`${stage.name}: ${stage.subjects.map((s) => s.id).join(' ')}`);
     log(`  block ${lay.w}x${lay.h} at ${x0},${y0}, ${block.score} tiles from the start`);
@@ -200,18 +237,27 @@ async function runStage({ page, expect, section, log, table, doc, stage, lay, bl
         if (!framed.visible) framed = await frameCast(page, keys, { extraTiles, maxZoom: 2.01 });
         log(`  framed ${JSON.stringify({ zoom: framed.zoom, box: framed.box, margin: framed.margin })}`);
         expect(framed.visible, `AC-4: ${stage.name} every cast member is on screen`, { box: framed.box, margin: framed.margin, clampOffset: framed.clampOffset });
-        const line = (phase, ac) => `skirmish-roster-live · speed 6 · ${stage.name}\n${phase} · ${ac}`;
+        const names = await page.evaluate(keys => {
+            const { strings } = window.__ra2debug.gameScreen;
+            return keys.map(key => {
+                const uiName = window.__e2eCast[key].rules.uiName;
+                return uiName && (strings.has(uiName) || /^NOSTR:/i.test(uiName)) ? strings.get(uiName) : null;
+            });
+        }, keys);
+        live.forEach((s, i) => { s.name = names[i] || s.info.id; });
+        await showResults(page, live);
+        await showPhase(page, heading, '1/3 every unit appears (AC-6)');
         if (!marked) {
             marked = true;
-            await markAction(page, { caption: line('appear', 'AC-6') });
-        } else {
-            await caption(page, line('appear', 'AC-6'));
+            await markAction(page);
         }
         try {
             await appearPhase({ page, live, log, stage });
-            await caption(page, line('move', 'AC-7'));
+            await showResults(page, live);
+            await showPhase(page, heading, '2/3 every unit walks 6 cells (AC-7)');
             await movePhase({ page, live, log });
-            await caption(page, line('fire', 'AC-8 AC-9'));
+            await showResults(page, live);
+            await showPhase(page, heading, '3/3 every armed unit damages its target (AC-8, AC-9)');
             await firePhase({ page, live, log, stage, lay, block });
         } catch (error) {
             // A stalled simulation cannot be driven on: record it against this stage and end the run.
@@ -222,6 +268,12 @@ async function runStage({ page, expect, section, log, table, doc, stage, lay, bl
     }
     for (const r of rows) {
         if (stalled && r.verdict !== 'fail') { r.verdict = 'fail'; r.reason = `the game stopped ticking while this stage ran (${stalled})`; } else finish(r);
+    }
+    if (live.length) {
+        await showResults(page, live, live.filter(s => s.dummy).map(s => s.dummy.id));
+        await page.waitForTimeout(1000);
+        await clearCastLabels(page);
+        await page.evaluate(() => document.getElementById('roster-caption')?.remove());
     }
     doc.rows.push(...rows);
     table(`${stage.name}`, rows.map((r) => ({
@@ -363,6 +415,8 @@ async function firePhase({ page, live, log, stage, lay, block }) {
             index: s.index, rx: s.at.rx, ry: Math.min(bottom, s.at.ry + s.d + (s.info.kind === 'building' ? s.info.h - 1 : 0)),
         }));
         const spawned = await page.evaluate((args) => window.__roster.spawnDummies(args), { cls, targets });
+        const targetsOnField = [...armed.filter(s => s.dummy).map(s => s.dummy.id), ...spawned.filter(d => d.id).map(d => d.id)];
+        await showResults(page, live, targetsOnField);
         if (cls === 'air') {
             const cells = spawned.filter((d) => d.id).map((d) => ({ id: d.id, rx: d.rx, ry: d.ry + 2 }));
             const lift = await page.evaluate((args) => window.__roster.liftDummies(args), { cells, order: OrderType.Move });
