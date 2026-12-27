@@ -10,7 +10,9 @@ import { UnitOrderTrait } from '@/game/gameobject/trait/UnitOrderTrait';
 import { DockTrait } from '@/game/gameobject/trait/DockTrait';
 import { DockableTrait } from '@/game/gameobject/trait/DockableTrait';
 import { NotifyTeleport } from '@/game/gameobject/trait/interface/NotifyTeleport';
-import { MoveResult } from '@/game/gameobject/trait/MoveTrait';
+import { MoveResult, MoveState } from '@/game/gameobject/trait/MoveTrait';
+import { LocomotorType } from '@/game/type/LocomotorType';
+import { TeleportMoveToRefineryTask } from '@/game/gameobject/task/harvester/TeleportMoveToRefineryTask';
 import { ZoneType } from '@/game/gameobject/unit/ZoneType';
 import { GameSpeed } from '@/game/GameSpeed';
 import { LandType } from '@/game/type/LandType';
@@ -59,7 +61,7 @@ function world() {
     const game: any = {
         rules: {
             general: { harvesterLoadRate: 2, harvesterDumpRate: 0.016, harvesterTooFarDistance: 5, closeEnough: 2, purifierBonus: 0.25,
-                tiberiumShortScan: 6, tiberiumLongScan: 21 },
+                tiberiumShortScan: 6, tiberiumLongScan: 21, chronoHarvTooFarDistance: 50 },
             getTiberium: () => ({ value: 25 }),
         },
         map: {
@@ -85,6 +87,7 @@ function world() {
     const refinery: any = {
         name: 'GAREFN',
         tile: tileAt(REFINERY_ORIGIN.rx, REFINERY_ORIGIN.ry),
+        centerTile: tileAt(REFINERY_ORIGIN.rx + 2, REFINERY_ORIGIN.ry + 1),
         owner,
         isSpawned: true,
         isDisposed: false,
@@ -349,5 +352,103 @@ describe('DockableTrait on teleport (AC-7)', () => {
         w.refinery.dockTrait.reserveDockAt(unit, 0);
         unit.traits.get(DockableTrait)[NotifyTeleport.onBeforeTeleport](unit, w.game, w.tileAt(30, 30), true);
         expect(w.refinery.dockTrait.hasReservedDockForUnit(unit)).toBe(true);
+    });
+});
+
+// Task yr-harvester-retail-gaps-chrono-miner (yr-port 5.5ah). Retail puts a Drive on
+// top of the Chrono Miner's Teleport for every order and takes it off for one move:
+// a miner in radio contact with a refinery, ordered to its pad (UnitClass::
+// AssignDestination 0x741970, gamemd.exe.c:685567-685598).
+describe('the Chrono Miner warps to the refinery (5.5ah)', () => {
+    function chronoMiner(w: ReturnType<typeof world>, rx: number, ry: number) {
+        const unit = w.harvester('CMIN', rx, ry);
+        unit.rules.teleporter = true;
+        unit.rules.locomotor = LocomotorType.Chrono;
+        const warps: any[] = [];
+        Object.assign(unit.moveTrait, {
+            moveState: MoveState.ReachedNextWaypoint,
+            velocity: { set() {} },
+            unreservePathNodes() {},
+            teleportUnitToTile(tile: any) { warps.push(tile); unit.tile = tile; },
+        });
+        return { unit, warps };
+    }
+    /** The return's move, taken at a waypoint: MoveTask.onStart leaves this state. */
+    function tickMove(task: any, unit: any) {
+        const move = task.children.find((c: any) => c instanceof TeleportMoveToRefineryTask) as any;
+        expect(move).toBeInstanceOf(TeleportMoveToRefineryTask);
+        return { move, done: move.onTick(unit) };
+    }
+
+    for (const [name, rx, ry] of [['one cell from the pad', 14, 21], ['within HarvesterTooFarDistance', 17, 21],
+        ['49 cells away', 62, 21]] as const) {
+        test(`${name}: warps onto the pad from where it stands (AC-1)`, () => {
+            const w = world();
+            const { unit, warps } = chronoMiner(w, rx, ry);
+            const task = new ReturnOreTask(w.game);
+            unit.unitOrderTrait.addTask(task);
+            task.onStart(unit);
+            expect(task.onTick(unit)).toBe(false);
+            expect(tickMove(task, unit).done).toBe(true);
+            expect(warps).toEqual([w.tileAt(PAD.rx, PAD.ry)]);
+        });
+    }
+
+    test('a blocked pad: lands on a waiting cell off the exits, then asks every 15 ticks (AC-2, AC-3)', () => {
+        const w = world();
+        const blocker = w.harvester('A', PAD.rx, PAD.ry); // on the pad, not docked
+        const { unit, warps } = chronoMiner(w, 40, 21);
+        const task = startReturn(w, unit);
+        expect(task.onTick(unit)).toBe(false);
+        expect(tickMove(task, unit).done).toBe(true);
+        expect(warps.length).toBe(1);
+        const landing = warps[0];
+        expect([PAD, ...EXITS].some((cell) => at(landing, cell))).toBe(false);
+        expect(Math.hypot(landing.rx - PAD.rx, landing.ry - PAD.ry)).toBeLessThanOrEqual(5);
+
+        task.children.length = 0;
+        expect(task.onTick(unit)).toBe(false);
+        const second = tickMove(task, unit);
+        expect(second.done).toBe(false);
+        expect(second.move.children[0]).toBeInstanceOf(WaitTicksTask);
+        expect((second.move.children[0] as any).ticks).toBe(15);
+        expect(warps.length).toBe(1);
+
+        blocker.tile = w.tileAt(30, 30);
+        second.move.children.length = 0;
+        expect(second.move.onTick(unit)).toBe(true);
+        expect(at(warps[1], PAD)).toBe(true);
+    });
+
+    test('no route: the automatic return picks no refinery (AC-4)', () => {
+        const w = world();
+        const { unit, warps } = chronoMiner(w, 16, 21);
+        w.setIslands((tile) => (tile === unit.tile ? 1 : 2));
+        const task = new ReturnOreTask(w.game);
+        unit.unitOrderTrait.addTask(task);
+        task.onStart(unit);
+        expect(task.onTick(unit)).toBe(true);
+        expect(unit.harvesterTrait.status).toBe(HarvesterStatus.LookingForRefinery);
+        expect(warps).toEqual([]);
+    });
+
+    test('no route: a Dock order still warps it, also after a busy dock (AC-5)', () => {
+        const w = world();
+        const docked = w.harvester('A', PAD.rx, PAD.ry);
+        w.refinery.dockTrait.dockUnitAt(docked, 0);
+        const { unit, warps } = chronoMiner(w, 40, 21);
+        const home = unit.tile;
+        w.setIslands((tile) => (tile === home ? 1 : 2));
+        const task = new ReturnOreTask(w.game, w.refinery, false, true);
+        unit.unitOrderTrait.addTask(task);
+        task.onStart(unit);
+        expect(task.onTick(unit)).toBe(false);
+        expect(task.children[0]).toBeInstanceOf(WaitTicksTask);
+        w.refinery.dockTrait.undockUnit(docked);
+        docked.tile = w.tileAt(30, 30);
+        task.children.length = 0;
+        expect(task.onTick(unit)).toBe(false);
+        expect(tickMove(task, unit).done).toBe(true);
+        expect(at(warps[0], PAD)).toBe(true);
     });
 });

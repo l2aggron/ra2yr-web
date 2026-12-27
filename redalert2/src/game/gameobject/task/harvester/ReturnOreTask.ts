@@ -109,7 +109,8 @@ export class ReturnOreTask extends Task {
                     // not held back by HarvesterTooFarDistance, so it takes the
                     // dock from here once it frees). The LookingForRefinery scan
                     // would issue a plain task and drop that choice.
-                    if (this.explicitOrder && this.isReachableRefinery(this.target, unit, islandIdMap)) {
+                    // A Chrono Miner on an explicit order needs no route: it warps.
+                    if (this.explicitOrder && (unit.rules.teleporter || this.isReachableRefinery(this.target, unit, islandIdMap))) {
                         this.children.push(new WaitMinutesTask(1 / 60));
                         return false;
                     }
@@ -347,9 +348,8 @@ export class ReturnOreTask extends Task {
         // harvester drives first anyway.
         // Cheap island/height check only: the obstacle-checked search for a
         // free waiting cell runs when the task actually picks one.
-        if (unit.rules.teleporter) {
-            return true;
-        }
+        // A Chrono Miner takes the same test: the retail dock scan 0x4DEE80
+        // compares passability zones and has no Teleporter exception (SPEC-HARV-34).
         const isReachable = (tile: any) => this.isReachableQueueingTile(tile, unit, refinery, islandIdMap);
         const queueingTile = this.findArtQueueingTile(refinery);
         if (queueingTile && isReachable(queueingTile)) {
@@ -372,7 +372,7 @@ export class ReturnOreTask extends Task {
      * instead of stacking on one cell. Rings of growing radius around the art
      * QueueingCell reproduce that; the radius is our choice, not retail's.
      */
-    private findReachableQueueingTile(unit: any, refinery: any = this.target, islandIdMap: any = this.getIslandIdMap(unit)): any {
+    findReachableQueueingTile(unit: any, refinery: any = this.target, islandIdMap: any = this.getIslandIdMap(unit)): any {
         const exits = this.findPadExitTiles(refinery);
         const dockingTile = this.findRefineryDockingTile(refinery);
         const isValid = (tile: any) => this.isValidQueueingTile(tile, unit, refinery, islandIdMap, exits, dockingTile);
@@ -433,7 +433,8 @@ export class ReturnOreTask extends Task {
         const isInfantry = unit.isInfantry();
         return unit.zone !== ZoneType.Air &&
             this.game.map.terrain.getPassableSpeed(unit.tile, speedType, isInfantry, unit.onBridge)
-            ? this.game.map.terrain.getIslandIdMap(speedType, isInfantry)
+            // A warp ignores the walls of a base, so they do not cut a Chrono Miner off.
+            ? this.game.map.terrain.getIslandIdMap(speedType, isInfantry, !!unit.rules.teleporter)
             : undefined;
     }
     private isReachableQueueingTile(tile: any, unit: any, refinery: any, islandIdMap: any): boolean {
@@ -485,9 +486,10 @@ export class ReturnOreTask extends Task {
         const refinery = this.target;
         const rangeHelper = this.rangeHelper;
         const distance = rangeHelper.tileDistance(unit, targetTile);
+        // Retail has no lower bound (Mission_Harvest status 2,
+        // gamemd.exe.c:683461-683493): a miner beside the pad warps as well.
         return !(!this.forceTarget &&
             distance > this.game.rules.general.chronoHarvTooFarDistance) &&
-            !(distance <= 1) &&
             !!this.isValidTargetRefinery(refinery, unit) &&
             !(refinery.dockTrait.getAvailableDockCount() === 0 &&
                 !refinery.dockTrait.hasReservedDockForUnit(unit));
