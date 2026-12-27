@@ -453,6 +453,42 @@ describe('the Chrono Miner warps to the refinery (5.5ah)', () => {
         expect(Math.hypot(warps[0].rx - PAD.rx, warps[0].ry - PAD.ry)).toBeLessThanOrEqual(5);
     });
 
+    test('no route, a blocked pad and a closed queueing cell: it still lands near the refinery (AC-2, AC-5)', () => {
+        const w = world();
+        w.harvester('A', PAD.rx, PAD.ry);
+        const { unit, warps } = chronoMiner(w, 40, 21);
+        const home = unit.tile;
+        // A pillbox on the art QueueingCell: no island there.
+        w.setIslands((tile) => (tile === home ? 1 : at(tile, { rx: 14, ry: 21 }) ? undefined : 2) as any);
+        const task = new ReturnOreTask(w.game, w.refinery, false, true);
+        unit.unitOrderTrait.addTask(task);
+        task.onStart(unit);
+        expect(task.onTick(unit)).toBe(false);
+        expect(tickMove(task, unit).done).toBe(true);
+        expect(Math.hypot(warps[0].rx - PAD.rx, warps[0].ry - PAD.ry)).toBeLessThanOrEqual(5);
+    });
+
+    test('the open Bib column of the refinery is no waiting cell (AC-2)', () => {
+        const w = world();
+        // Bib=yes opens the last foundation column: the refinery blocks no cell of it.
+        const { findObstacles } = w.game.map.terrain;
+        w.game.map.terrain.findObstacles = (node: any, unit: any) => findObstacles(node, unit)
+            .filter(({ obj }: any) => obj !== w.refinery || node.tile.rx !== PAD.rx);
+        w.harvester('A', PAD.rx, PAD.ry);
+        // Everything outside the foundation is taken.
+        for (let rx = 6; rx <= 22; rx++) {
+            for (let ry = 14; ry <= 30; ry++) {
+                if (rx >= 10 && rx < 14 && ry >= 20 && ry < 23) continue;
+                w.harvester('crowd' + rx + ',' + ry, rx, ry);
+            }
+        }
+        const { unit, warps } = chronoMiner(w, 40, 21);
+        const task = startReturn(w, unit);
+        expect(task.onTick(unit)).toBe(false);
+        expect(tickMove(task, unit).done).toBe(false);
+        expect(warps).toEqual([]);
+    });
+
     test('no route: the automatic return picks no refinery (AC-4)', () => {
         const w = world();
         const { unit, warps } = chronoMiner(w, 16, 21);

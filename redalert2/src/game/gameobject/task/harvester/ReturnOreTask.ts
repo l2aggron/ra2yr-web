@@ -97,9 +97,12 @@ export class ReturnOreTask extends Task {
             }
             const dockingTile = this.findRefineryDockingTile(this.target);
             const distance = this.rangeHelper.tileDistance(unit, dockingTile);
+            // Mission_Harvest status 2, gamemd.exe.c:683443-683473.
+            const { chronoHarvTooFarDistance, harvesterTooFarDistance } = this.game.rules.general;
+            const tooFar = unit.rules.teleporter ? chronoHarvTooFarDistance : harvesterTooFarDistance;
             if (dockNumber === undefined ||
                 needsReservation ||
-                (distance > this.game.rules.general.harvesterTooFarDistance && !this.explicitOrder)) {
+                (distance > tooFar && !this.explicitOrder)) {
                 const islandIdMap = this.getIslandIdMap(unit);
                 const queueingTile = this.findReachableQueueingTile(unit, this.target, islandIdMap);
                 if (!queueingTile) {
@@ -373,16 +376,21 @@ export class ReturnOreTask extends Task {
      * QueueingCell reproduce that; the radius is our choice, not retail's.
      */
     /**
-     * The waiting cell a Chrono Miner warps to when the pad is blocked. It has to
-     * join the refinery's surroundings, not the cell the miner leaves: retail takes
-     * the zone of the destination cell (0x718B70, gamemd.exe.c:652771-652782).
+     * The waiting cell a Chrono Miner warps to when the pad is blocked: one it can
+     * drive from, else, for a miner that is cut off, one on the ground around the
+     * refinery. Retail takes the zone of the destination cell (0x718B70,
+     * gamemd.exe.c:652771-652782).
      */
     findWarpLandingTile(unit: any, refinery: any): any {
         const islandIdMap = this.getIslandIdMap(unit);
-        const queueingTile = this.findArtQueueingTile(refinery);
-        const island = queueingTile && islandIdMap?.get(queueingTile, false);
-        return this.findReachableQueueingTile(unit, refinery, island === undefined ? islandIdMap : {
-            get: (tile: any) => tile === unit.tile ? island : islandIdMap.get(tile, false),
+        const tile = this.findReachableQueueingTile(unit, refinery, islandIdMap);
+        if (tile || !islandIdMap) {
+            return tile;
+        }
+        const islandOf = (cell: any) => islandIdMap.get(cell, false);
+        const besideRefinery = new RadialTileFinder(this.game.map.tiles, this.game.map.mapBounds, refinery.tile, refinery.getFoundation(), 1, 1, (cell: any) => islandOf(cell) !== undefined && islandOf(cell) !== islandOf(unit.tile)).getNextTile();
+        return besideRefinery && this.findReachableQueueingTile(unit, refinery, {
+            get: (cell: any) => islandOf(cell === unit.tile ? besideRefinery : cell),
         });
     }
     private findReachableQueueingTile(unit: any, refinery: any = this.target, islandIdMap: any = this.getIslandIdMap(unit)): any {
@@ -407,9 +415,9 @@ export class ReturnOreTask extends Task {
         return new RadialTileFinder(this.game.map.tiles, this.game.map.mapBounds, refinery.tile, refinery.getFoundation(), 1, QUEUEING_SEARCH_RADIUS, isValid).getNextTile();
     }
     /**
-     * The pad and the cells a harvester leaving the pad must cross: the pad's
-     * neighbours outside the foundation (the foundation columns beside the pad
-     * are closed to it once its link to the refinery is gone).
+     * The pad and its neighbours. The cells outside the foundation are the way out
+     * of it; the two inside, above and below the pad, are open to every vehicle,
+     * because a stock refinery has Bib=yes (Terrain.isBlockerObject).
      */
     private findPadExitTiles(refinery: any): Set<any> {
         const exits = new Set<any>();
@@ -423,17 +431,9 @@ export class ReturnOreTask extends Task {
         // can wall the departure off again; exclude the whole column
         // x = pad.rx+1 within QUEUEING_SEARCH_RADIUS, or make MoveTask push a
         // waiting harvester aside, if a bot ever fields that many per refinery.
-        const foundation = refinery.getFoundation();
-        const inFoundation = (rx: number, ry: number) => rx >= refinery.tile.rx && rx < refinery.tile.rx + foundation.width &&
-            ry >= refinery.tile.ry && ry < refinery.tile.ry + foundation.height;
         for (let dy = -1; dy <= 1; dy++) {
             for (let dx = -1; dx <= 1; dx++) {
-                const rx = pad.rx + dx;
-                const ry = pad.ry + dy;
-                if (inFoundation(rx, ry)) {
-                    continue;
-                }
-                const tile = this.game.map.tiles.getByMapCoords(rx, ry);
+                const tile = this.game.map.tiles.getByMapCoords(pad.rx + dx, pad.ry + dy);
                 if (tile) {
                     exits.add(tile);
                 }
