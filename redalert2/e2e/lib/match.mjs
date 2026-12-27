@@ -321,7 +321,7 @@ export const spawnForce = (page, at, units, key = 'force') => page.evaluate(([ce
             try {
                 game.spawnObject(unit, tile);
             } catch (error) {
-                // The engine refused the tile (occupied); the next candidate is tried.
+                // Staging refused this tile. Try the next candidate.
                 discard();
                 continue;
             }

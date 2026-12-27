@@ -9,6 +9,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runWithWallLimit } from './lib/wallLimit.mjs';
 import { config, hostCandidates, pageUrl, serverCommand, useHost } from './lib/config.mjs';
+import { setStaging, stagingSummary } from './lib/staging.mjs';
 import { launch, NO_WEBGL, toMenu, toSkirmish, toMission, closeContext, saveVideo } from './lib/browser.mjs';
 import { sample, actionMark } from './lib/game.mjs';
 import { expect, table, section, log, takeFailures, scenarioVerdict } from './lib/report.mjs';
@@ -82,6 +83,7 @@ function conclude(name, error) {
 
 async function runScenario(entry) {
     const { name, module } = entry;
+    setStaging(name, module.staging);
     const boot = module.boot ?? 'skirmish';
     console.log(`\n=== ${name} — ${module.description}`);
 
@@ -238,6 +240,7 @@ env: E2E_PORT E2E_HOST E2E_DSF E2E_WINDOW E2E_WINDOW_POS E2E_HEADLESS E2E_SAMPLE
      E2E_GAME_SPEED E2E_ZOOM E2E_VIDEO E2E_FFMPEG E2E_OUT_DIR E2E_BOOT_TIMEOUT_MS
      E2E_CLOSE_TIMEOUT_MS E2E_SETTLE_BETWEEN_MS E2E_PROFILES_DIR E2E_PROFILE
      E2E_SEED_STALL_MS E2E_MIN_SERVE_MBPS E2E_GAMERES_DIR E2E_KEEP_GOING
+     E2E_STAGING (enforce by default | report)
      E2E_PRUNE (on|dry|off) E2E_BLOBS_DIR E2E_DISABLE_WEBGL`);
     process.exit(0);
 }
@@ -375,4 +378,5 @@ if (recordings.length) {
     console.log(`recordings (${recordings.length}):`);
     for (const file of recordings) console.log(`  ${file}`);
 }
+stagingSummary();
 process.exit(failed.length ? 1 : 0);

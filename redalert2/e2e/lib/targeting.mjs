@@ -31,7 +31,13 @@ export const installProbe = (page, corridor = 20) => page.evaluate((length) => {
             const tile = api.tile(rx, ry);
             if (!tile) throw new Error(`no tile at ${rx},${ry}`);
             const unit = game.createUnitForPlayer(rules, player);
-            game.spawnObject(unit, tile);
+            try {
+                game.spawnObject(unit, tile);
+            } catch (error) {
+                unit.owner.removeOwnedObject(unit);
+                unit.dispose();
+                throw error;
+            }
             return unit;
         },
         kill(unit) {

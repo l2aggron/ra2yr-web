@@ -292,7 +292,9 @@ export const spawnScene = (page, cfg) => page.evaluate((c) => {
                     try {
                         game.spawnObject(building, tile);
                     } catch (error) {
-                        building.dispose?.();
+                        // Staging refused this candidate. Try the next tile.
+                        building.owner.removeOwnedObject(building);
+                        building.dispose();
                         continue;
                     }
                     return building;
@@ -313,7 +315,9 @@ export const spawnScene = (page, cfg) => page.evaluate((c) => {
                         game.spawnObject(unit, tile);
                         return unit;
                     } catch (error) {
-                        unit.dispose?.();
+                        // Staging refused this candidate. Try the next tile.
+                        unit.owner.removeOwnedObject(unit);
+                        unit.dispose();
                     }
                 }
             }

@@ -256,6 +256,8 @@ const spawnMiner = (page, tile) => page.evaluate(([name, rx, ry]) => {
     try {
         game.spawnObject(building, game.map.tiles.getByMapCoords(rx, ry));
     } catch (error) {
+        building.owner.removeOwnedObject(building);
+        building.dispose();
         return { error: `could not spawn ${name}: ${error}` };
     }
     building.attackTrait?.setDisabled(true);

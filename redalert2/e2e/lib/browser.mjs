@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { installStaging } from './staging.mjs';
 import { chromium } from 'playwright';
 import { config, pageUrl } from './config.mjs';
 import { profileDir } from './profileStore.mjs';
@@ -229,7 +230,7 @@ export async function launch({
         if (log) {
             page.on('console', (message) => {
                 const text = message.text();
-                if (log.test(text)) console.log('  [page]', text.slice(0, 400));
+                if (!text.startsWith('[staging] ') && log.test(text)) console.log('  [page]', text.slice(0, 400));
             });
         }
         page.on('pageerror', (error) => {
@@ -890,6 +891,7 @@ export async function toSkirmish(page, { speed = config.gameSpeed, frame = true,
         throw new Error(`the game runs at multiplier ${state.speed}, not the x${multiplier} of speed ${speed}`
             + ` (${JSON.stringify(state)})`);
     }
+    await installStaging(page);
     return state;
 }
 
@@ -951,6 +953,7 @@ export async function toMission(page, { mission, speed = config.gameSpeed, diffi
         throw new Error(`the mission runs at multiplier ${state.speed}, not the x${multiplier} of speed ${speed}`
             + ` (${JSON.stringify(state)})`);
     }
+    await installStaging(page);
     return state;
 }
 

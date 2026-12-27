@@ -219,6 +219,15 @@ export const installRoster = (k) => {
         if (object.isSpawned) game.unspawnObject(object);
         object.dispose();
     };
+    const spawnUnit = (unit, tile) => {
+        try {
+            game.spawnObject(unit, tile);
+        } catch (error) {
+            unit.owner.removeOwnedObject(unit);
+            unit.dispose();
+            throw error;
+        }
+    };
     const footprint = (id) => {
         const f = game.art.getObject(id, 2).foundation;
         return { w: f.width, h: f.height };
@@ -374,7 +383,7 @@ export const installRoster = (k) => {
                     } else {
                         const rules = game.rules.getObject(s.id, OT[s.kind]);
                         obj = game.createUnitForPlayer(rules, me);
-                        game.spawnObject(obj, tile);
+                        spawnUnit(obj, tile);
                     }
                     const subject = {
                         index, id: s.id, kind: s.kind, obj, start: { rx: obj.tile.rx, ry: obj.tile.ry },
@@ -458,7 +467,7 @@ export const installRoster = (k) => {
                     } else {
                         const [name, type] = names[cls];
                         obj = game.createUnitForPlayer(game.rules.getObject(name, type), enemy);
-                        game.spawnObject(obj, tile);
+                        spawnUnit(obj, tile);
                     }
                     if (cls !== 'air') {
                         obj.unitOrderTrait?.cancelAllTasks();

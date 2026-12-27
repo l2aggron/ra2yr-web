@@ -107,6 +107,7 @@ the economy run fail on the map rather than on the miner (2026-09-07).
 
 | variable | default | meaning |
 |---|---|---|
+| `E2E_STAGING` | `enforce` | Reject invalid scenario placements. Use `report` to log each violation, allow the spawn and print counts per scenario. A scenario that needs an impossible setup can use `export const staging = { free: 'reason' }` with a specific reason. |
 | `E2E_PORT` | `4060` | port the dev server answers on |
 | `E2E_HOST` | `localhost` | host the dev server answers on |
 | `E2E_DSF` | OS setting | `--force-device-scale-factor` |

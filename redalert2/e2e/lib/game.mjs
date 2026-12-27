@@ -80,7 +80,7 @@ export const orderUnitsAtTile = (page, unitIds, orderType, tile, { useBridge } =
     [unitIds, orderType, tile.rx, tile.ry, useBridge]);
 
 /**
- * Spawn `name` for the first enemy combatant on a free, passable tile near an
+ * Try tiles for the first enemy combatant until staging accepts `name` near an
  * object the local player already owns. Returns the new object's id.
  * Runs entirely in the page: the sim objects never cross the bridge.
  */
@@ -140,6 +140,8 @@ export const spawnOnTile = (page, name, objectType, tile, { house = 'local' } = 
                 candidate !== debug.localPlayer && !candidate.isObserver
                 && !game.alliances.areAllied(candidate, debug.localPlayer));
         if (!player) return { error: `no ${owner} house in this skirmish` };
+        const target = game.map.tiles.getByMapCoords(rx, ry);
+        if (!target) return { error: `no tile at ${rx},${ry}` };
         const rules = game.rules.getObject(unitName, type);
         let unit;
         if (rules.type === 2 /* ObjectType.Building */) {
@@ -148,11 +150,11 @@ export const spawnOnTile = (page, name, objectType, tile, { house = 'local' } = 
         } else {
             unit = game.createUnitForPlayer(rules, player);
         }
-        const target = game.map.tiles.getByMapCoords(rx, ry);
-        if (!target) return { error: `no tile at ${rx},${ry}` };
         try {
             game.spawnObject(unit, target);
         } catch (error) {
+            unit.owner.removeOwnedObject(unit);
+            unit.dispose();
             return { error: `could not spawn ${unitName}: ${error}` };
         }
         return { id: unit.id, name: unit.name, house: player.name, tile: { rx, ry } };
@@ -227,6 +229,8 @@ export const spawnCast = (page, cast, { anchor = null, merge = false, freeze = [
     const make = ([unitName, type, dx, dy, house = 'local']) => {
         const player = houses[house];
         if (!player) throw new Error(`no ${house} house in this skirmish`);
+        const tile = game.map.tiles.getByMapCoords(origin.rx + dx, origin.ry + dy);
+        if (!tile) throw new Error(`no tile at +${dx},${dy} from the anchor ${origin.rx},${origin.ry}`);
         const rules = game.rules.getObject(unitName, type);
         let unit;
         if (rules.type === 2 /* ObjectType.Building */) { // as in spawnOnTile
@@ -235,9 +239,13 @@ export const spawnCast = (page, cast, { anchor = null, merge = false, freeze = [
         } else {
             unit = game.createUnitForPlayer(rules, player);
         }
-        const tile = game.map.tiles.getByMapCoords(origin.rx + dx, origin.ry + dy);
-        if (!tile) throw new Error(`no tile at +${dx},${dy} from the anchor ${origin.rx},${origin.ry}`);
-        game.spawnObject(unit, tile);
+        try {
+            game.spawnObject(unit, tile);
+        } catch (error) {
+            unit.owner.removeOwnedObject(unit);
+            unit.dispose();
+            throw error;
+        }
         return unit;
     };
     const members = keep && window.__e2eCast ? window.__e2eCast : { game };
@@ -865,9 +873,21 @@ export const spawnAdjacentPair = (page, { own, enemy, objectType, minRing = 2, m
         if (!ownTile) return { error: `no passable tile ${apart} away from ${enemyName} for ${ownName}` };
 
         const enemyUnit = game.createUnitForPlayer(enemyRules, hostile);
-        game.spawnObject(enemyUnit, enemyTile);
+        try {
+            game.spawnObject(enemyUnit, enemyTile);
+        } catch (error) {
+            enemyUnit.owner.removeOwnedObject(enemyUnit);
+            enemyUnit.dispose();
+            throw error;
+        }
         const ownUnit = game.createUnitForPlayer(ownRules, localPlayer);
-        game.spawnObject(ownUnit, ownTile);
+        try {
+            game.spawnObject(ownUnit, ownTile);
+        } catch (error) {
+            ownUnit.owner.removeOwnedObject(ownUnit);
+            ownUnit.dispose();
+            throw error;
+        }
         return {
             ownId: ownUnit.id, enemyId: enemyUnit.id, house: hostile.name,
             enemyHp: enemyUnit.healthTrait.getHitPoints(),
