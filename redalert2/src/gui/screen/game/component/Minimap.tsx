@@ -6,6 +6,7 @@ import { MapTileIntersectHelper } from "../../../../engine/util/MapTileIntersect
 import { IsoCoords } from "../../../../engine/IsoCoords";
 import { CompositeDisposable } from "../../../../util/disposable/CompositeDisposable";
 import { EventDispatcher } from "../../../../util/event";
+import { hiddenByCloak } from "../../../../game/cloakVisibility";
 import { EventType } from "../../../../game/event/EventType";
 import { MinimapPing, advancePingTimer, RadarRules as MinimapPingRadarRules } from "./MinimapPing";
 import { RadarEventType } from "../../../../game/rules/general/RadarRules";
@@ -78,6 +79,7 @@ export class Minimap extends UiObject {
     private borderColor: number;
     private radarRules: ExtendedRadarRules;
     private disposables: CompositeDisposable;
+    private cloakVisibility = new Map<any, boolean>();
     private tilesForRecalc: Set<any>;
     private tilesForRedraw: Set<any>;
     private needsFullRedraw: boolean;
@@ -169,6 +171,14 @@ export class Minimap extends UiObject {
                 });
             }
         };
+        this.disposables.add(
+            this.game.events.subscribe(EventType.ObjectCloakChange, (event: ObjectChangeEvent) => {
+                this.trackCloak(event.target);
+                this.handleObjectChange(event);
+            }),
+            this.game.events.subscribe(EventType.ObjectSpawn, ({ gameObject }: any) => this.trackCloak(gameObject)),
+            this.game.events.subscribe(EventType.ObjectUnspawn, ({ gameObject }: any) => this.cloakVisibility.delete(gameObject)),
+        );
         this.handleRadarEvent = (event: RadarEvent) => {
             if (event.target === this.localPlayer) {
                 const canvasPos = this.minimapRenderer!.dxyToCanvas(event.tile.dx, event.tile.dy);
@@ -210,12 +220,26 @@ export class Minimap extends UiObject {
             this.lastViewport = undefined;
         }
     }
+    private trackCloak(object: any): void {
+        if (this.localPlayer && object.isSpawned && object.cloakableTrait?.isCloaked()) {
+            this.cloakVisibility.set(object, hiddenByCloak(this.localPlayer, object, this.game.alliances));
+        } else {
+            this.cloakVisibility.delete(object);
+        }
+    }
+    private resetCloakVisibility(): void {
+        this.cloakVisibility.clear();
+        if (!this.localPlayer) return;
+        for (const object of this.game.world.getAllObjects()) this.trackCloak(object);
+    }
     initWorld(worldScene: any): void {
+        this.resetCloakVisibility();
         this.worldScene = worldScene;
         this.mapTileIntersectHelper = new MapTileIntersectHelper(this.map, worldScene);
     }
     changeLocalPlayer(localPlayer: any): void {
         this.localPlayer = localPlayer;
+        this.resetCloakVisibility();
         this.shroud?.onChange.unsubscribe(this.handleShroudUpdate);
         this.shroud = this.localPlayer &&
             this.game.mapShroudTrait.getPlayerShroud(this.localPlayer);
@@ -342,6 +366,18 @@ export class Minimap extends UiObject {
     update(time: number): void {
         super.update(time);
         if (!this.lastCanvasUpdate || time - this.lastCanvasUpdate >= 1000 / 30) {
+            // A sensor can cross a stationary target without changing its tile occupation.
+            for (const [target, wasHidden] of this.cloakVisibility) {
+                if (!target.isSpawned) {
+                    this.cloakVisibility.delete(target);
+                    continue;
+                }
+                const hidden = hiddenByCloak(this.localPlayer, target, this.game.alliances);
+                if (hidden !== wasHidden) {
+                    this.cloakVisibility.set(target, hidden);
+                    this.handleObjectChange({ target });
+                }
+            }
             if (this.tilesForRecalc.size) {
                 this.minimapModel.updateColors(Array.from(this.tilesForRecalc));
                 this.tilesForRecalc.clear();

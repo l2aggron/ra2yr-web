@@ -28,7 +28,12 @@ export class SharedDetectCloakTrait {
     }
 
     putIntoService(building: any, game: any): void {
-        if (!building.rules.sensorArray || (building.poweredTrait && !building.poweredTrait.isPoweredOn())) return;
+        if (!building.rules.sensorArray) return;
+        // Retail UpdatePower (0x508C30) first runs in the house update (c:210167).
+        // At map load drain is zero, so GetPowerRatio (0x4FCE30) returns 1.0
+        // regardless of line order. Only the building's own switch matters.
+        const power = building.poweredTrait;
+        if (power && !(game.currentTick === 0 ? power.isTurnedOn() : power.isPoweredOn())) return;
         const center = building.getFoundationCenterSpot(game.map.tiles);
         if (center) building.owner.cloakSensors.add(center.tile, building.rules.sensorsSight);
     }
@@ -52,12 +57,12 @@ export class SharedDetectCloakTrait {
     }
 
     [NotifyTileChange.onTileChange](object: any, game: any, oldTile: any) {
-        if (!object.isTechno()) return;
+        if (!object.isSpawned || !object.isTechno()) return;
         this.updateMobile(object, game, true);
         if (!object.cloakableTrait?.isCloaked() || !game.map.isWithinBounds(object.tile)) return;
         for (const tile of game.map.tiles.getAllNeighbourTiles(object.tile)) {
             for (const detector of game.map.tileOccupation.getObjectsOnTile(tile)) {
-                if (!detector.sensorsTrait || game.isAlliedWithObject(object, detector)) continue;
+                if (!detector.sensorsTrait || game.isAlliedWithObject(detector, object)) continue;
                 object.cloakableTrait.uncloak(game);
                 for (const player of [detector.owner, ...game.alliances.getAllies(detector.owner)]) {
                     game.traits.get(RadarTrait).addEventForPlayer(

@@ -1,6 +1,13 @@
 import '@/game/gameobject/trait/HarvesterTrait';
 import { expect, test } from 'bun:test';
 import { EntityIntersectHelper } from '@/engine/util/EntityIntersectHelper';
+import { Game } from '@/game/Game';
+import { GameEventBus } from '@/game/GameEventBus';
+import { Building } from '@/game/gameobject/Building';
+import { PoweredTrait } from '@/game/gameobject/trait/PoweredTrait';
+import { PowerTrait } from '@/game/player/trait/PowerTrait';
+import { Minimap } from '@/gui/screen/game/component/Minimap';
+import { Object3D } from 'three';
 import { Player } from '@/game/Player';
 import { SharedDetectCloakTrait } from '@/game/trait/SharedDetectCloakTrait';
 import { NotifySpawn } from '@/game/trait/interface/NotifySpawn';
@@ -37,12 +44,12 @@ function fixture() {
         rules: { audioVisual: { conditionRed: 0.25 } },
         events: { dispatch: (e: any) => events.push(e) },
         map: { tiles, isWithinBounds: () => true, tileOccupation: { getObjectsOnTile: () => nearby } },
-        alliances: { haveSharedIntel: (h: Player, o: Player) => h === o, getAllies: () => [b] },
-        areFriendly: (x: any, y: any) => x.owner === y.owner, isAlliedWithObject: (x: any, y: any) => x.owner === y.owner,
+        alliances: { isAlliedWith: () => false, haveSharedIntel: (h: Player, o: Player) => h === o, getAllies: () => [b] },
+        areFriendly: (x: any, y: any) => x.owner === y.owner, isAlliedWithObject: Game.prototype.isAlliedWithObject,
         traits: { get: () => ({ addEventForPlayer: (_: any, p: Player) => radar.push(p.name) }) },
     };
     const unit = (owner: Player, x: number) => ({
-        id: x, owner, tile: at(x), rules: { sensorsSight: 8, cloakingSpeed: 1, navalTargeting: 0, landTargeting: 0 },
+        isSpawned: true, id: x, owner, tile: at(x), rules: { sensorsSight: 8, cloakingSpeed: 1, navalTargeting: 0, landTargeting: 0 },
         isTechno: () => true, isBuilding: () => false, isVehicle: () => true, isUnit: () => true,
         isInfantry: () => false, isAircraft: () => false, zone: ZoneType.Ground, healthTrait: { health: 100 },
     });
@@ -57,6 +64,35 @@ function fixture() {
     }
     return { a, b, enemy, houses, trait, squid, cloak, hide, unit, game, nearby, radar, events };
 }
+
+for (const forward of [true, false]) {
+    test(`small AC-6 one-way ally from ${forward ? 'detector' : 'target'}`, () => {
+        const { a, enemy, trait, squid, cloak, hide, unit, game, nearby, radar } = fixture();
+        game.alliances.isAlliedWith = (x: Player, y: Player) =>
+            forward ? x === a && y === enemy : x === enemy && y === a;
+        hide();
+        nearby.push({ ...unit(a, 31), sensorsTrait: {} });
+        trait[NotifyTileChange.onTileChange](squid, game, at(29));
+        expect(cloak.isCloaked()).toBe(forward);
+        expect(radar).toEqual(forward ? [] : ['A', 'B']);
+    });
+}
+
+test('small AC-5 crate death removes the disc before the remaining tile callbacks', () => {
+    const { a, game, unit, trait } = fixture();
+    const map = sensors(a);
+    const dest = unit(a, 25);
+    trait[NotifySpawn.onSpawn](dest, game);
+    expect(map.senses(dest.tile)).toBe(true);
+    dest.tile = at(40);
+    dest.isSpawned = false;
+    trait[NotifyUnspawn.onUnspawn](dest, game);
+    expect(map.debugGetState()).toEqual([]);
+    expect(trait.debugGetState().detectors).toEqual([]);
+    Object.defineProperty(dest, 'cloakableTrait', { get() { throw Error('disposed trait'); } });
+    trait[NotifyTileChange.onTileChange](dest, game, at(25));
+    expect(map.debugGetState()).toEqual([]);
+});
 
 test('small AC-6 only entering beside a hostile sensor breaks cloak and alerts allies once', () => {
     const { a, enemy, trait, squid, cloak, hide, unit, game, nearby, radar, events } = fixture();
@@ -173,9 +209,71 @@ test('small AC-5 moving, captured and unspawned SensorsSight without Sensors', (
     expect(y.debugGetState()).toEqual([]);
 });
 
+function arrayFixture() {
+    const { a, trait, game } = fixture();
+    const map = sensors(a);
+    a.powerTrait = new PowerTrait(a);
+    game.traits = { filter: () => [], get: (key: unknown) => key === SharedDetectCloakTrait ? trait : undefined };
+    const make = (name: string) => {
+        const rules = name === 'NAPSIS'
+            ? { sensorArray: true, sensorsSight: 15, cloakRadiusInCells: 20, power: -100 }
+            : { power: 150 };
+        const obj = new Building(name, rules as any, { foundation: { width: 2, height: 2 } });
+        obj.poweredTrait = new PoweredTrait(obj);
+        return Object.assign(obj, {
+            healthTrait: { health: 100, getMaxHitPoints: () => 100, getHitPoints: () => 100, setInitialHitPoints: () => {} },
+        });
+    };
+    const spawn = (obj: any, tile: any) => {
+        obj.owner = a;
+        obj.position = { tile };
+        obj.isSpawned = true;
+        a.powerTrait.updateFrom(obj, 'add', game);
+        trait[NotifySpawn.onSpawn](obj, game);
+    };
+    return { a, game, map, make, spawn };
+}
+
+for (const powered of [true, false]) {
+    test(`small AC-5 BuildUp to Ready powered=${powered} adds once or never`, () => {
+        const { game, map, make, spawn } = arrayFixture();
+        game.currentTick = 1;
+        const array = make('NAPSIS');
+        spawn(array, at(29, 29));
+        expect(array.buildStatus).toBe(BuildStatus.BuildUp);
+        expect(map.debugGetState()).toEqual([]);
+        if (powered) spawn(make('NAPOWR'), at(38));
+        array.setBuildStatus(BuildStatus.Ready, game);
+        array.setBuildStatus(BuildStatus.Ready, game);
+        const expected = new CloakSensorMap(tiles);
+        if (powered) expected.add(at(30), 15);
+        expect(map.debugGetState()).toEqual(expected.debugGetState());
+    });
+}
+
+for (const scenario of ['before plant', 'low power', 'switched off']) {
+    test(`small AC-5 preplaced array ${scenario}`, () => {
+        const { a, game, map, make, spawn } = arrayFixture();
+        game.map.getTags = () => [];
+        Object.assign(game, {
+            isCampaign: true, startingBuildings: new Map(), playerList: { getAll: () => [a] },
+            validateMapObjectRulesAndArt: () => true, changeObjectOwner: () => {}, spawnObject: spawn,
+            createObject: (_type: ObjectType, name: string) => make(name),
+        });
+        const line = { name: 'NAPSIS', type: ObjectType.Building, ...at(29, 29), health: 256, owner: a.name,
+            poweredOn: scenario !== 'switched off', isInfantry: () => false, isVehicle: () => false, isAircraft: () => false };
+        const lines = [line];
+        if (scenario === 'before plant') lines.push({ ...line, name: 'NAPOWR', rx: 38 });
+        Game.prototype.createInitialMapTechnos.call(game, lines);
+        expect(a.powerTrait.isLowPower()).toBe(scenario === 'low power');
+        expect(map.senses(at(30))).toBe(scenario !== 'switched off');
+    });
+}
+
 test('small AC-5 NAPSIS samples power once and subtracts 20 for its final owner', () => {
     const { a, b, trait, game, unit } = fixture();
     const x = sensors(a), y = sensors(b);
+    game.currentTick = 1;
     let powered = true;
     const array = {
         ...unit(a, 29), isBuilding: () => true, buildStatus: BuildStatus.Ready,
@@ -199,6 +297,65 @@ test('small AC-5 NAPSIS samples power once and subtracts 20 for its final owner'
     trait[NotifyUnspawn.onUnspawn](array, game);
     x.add(at(45), 8);
     expect([44, 45, 49, 50].map(rx => x.senses(at(rx)))).toEqual([true, false, false, true]);
+});
+
+function minimapFixture(initiallyHidden: boolean) {
+    const { a, b, game, hide, squid, cloak } = fixture();
+    const disc = sensors(a);
+    game.events = new GameEventBus();
+    game.rules.general = {};
+    game.mapShroudTrait = { getPlayerShroud: () => undefined };
+    game.map.tileOccupation = {
+        onChange: { subscribe: () => {} },
+        calculateTilesForGameObject: (tile: any) => [tile],
+    };
+    let scans = 0;
+    game.world = { getAllObjects: () => { scans++; return [squid]; } };
+    if (initiallyHidden) hide();
+    const minimap: any = new Minimap(game, a, 0, {} as any);
+    const updates: any[] = [];
+    minimap.renderMinimap = () => ({ mesh: {}, texture: {}, wrapperObj: new Object3D() });
+    minimap.setupListeners = () => {};
+    minimap.forceRerender = () => {};
+    minimap.setFitSize({ width: 64, height: 64 });
+    minimap.initWorld(undefined);
+    minimap.create3DObject();
+    minimap.minimapRenderer = { renderIncremental: (cells: any[]) => updates.push(['draw', ...cells]) };
+    let time = 0;
+    function frame(changed: boolean) {
+        minimap.minimapModel.updateColors = (cells: any[]) => updates.push(['colors', ...cells]);
+        minimap.update(time += 40);
+        expect(updates.splice(0)).toEqual(changed ? [['colors', squid.tile], ['draw', squid.tile]] : []);
+    }
+    return { b, game, hide, squid, cloak, disc, minimap, frame, scans: () => scans };
+}
+
+test('small AC-8 minimap follows cloak events and moving coverage on a stationary squid', () => {
+    const { hide, frame, disc, cloak, game, scans } = minimapFixture(false);
+    hide();
+    frame(true);
+    disc.add(at(25), 8);
+    frame(true);
+    frame(false);
+    disc.remove(at(25), 8);
+    frame(true);
+    cloak.uncloak(game);
+    frame(true);
+    expect(scans()).toBe(1);
+});
+
+test('small AC-8 minimap seeds cloaked objects on world and viewer changes and drops departures', () => {
+    const { b, squid, minimap, frame, disc, scans } = minimapFixture(true);
+    disc.add(at(25), 8);
+    frame(true);
+    minimap.changeLocalPlayer(b);
+    const other = sensors(b);
+    other.add(at(25), 8);
+    frame(true);
+    squid.isSpawned = false;
+    Object.defineProperty(squid, 'cloakableTrait', { get() { throw Error('disposed trait'); } });
+    frame(false);
+    expect(scans()).toBe(2);
 });
 
 test('small AC-8 a hidden building cannot be picked through the tile under it', () => {
