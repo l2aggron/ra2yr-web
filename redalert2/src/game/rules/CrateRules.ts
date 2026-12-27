@@ -14,7 +14,6 @@ export class CrateRules {
     public woodCrate = PowerupType.Money;
     public waterCrate = PowerupType.Money;
     public soloCrateMoney = 2000;
-    private freeMCV: boolean = false;
     readIni(ini: any): CrateRules {
         this.crateMaximum = ini.getNumber("CrateMaximum");
         this.crateMinimum = ini.getNumber("CrateMinimum");
@@ -30,7 +29,6 @@ export class CrateRules {
         this.woodCrate = ini.getEnum("WoodCrate", PowerupType, PowerupType.Money, true);
         this.waterCrate = ini.getEnum("WaterCrate", PowerupType, PowerupType.Money, true);
         this.soloCrateMoney = ini.getNumber("SoloCrateMoney", 2000);
-        this.freeMCV = ini.getBool("FreeMCV");
         return this;
     }
 }

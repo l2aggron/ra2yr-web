@@ -12,7 +12,10 @@ import { SuperWeaponType } from "@/game/type/SuperWeaponType";
 import { CloakableTrait } from "@/game/gameobject/trait/CloakableTrait";
 import { Warhead } from "@/game/Warhead";
 import { CollisionType } from "@/game/gameobject/unit/CollisionType";
-import { RandomTileFinder } from "@/game/map/tileFinder/RandomTileFinder";
+import { countsAsShortGameBuilding } from "@/game/houseTracking";
+import { LandType } from "@/game/type/LandType";
+import { GameMath } from "@/game/math/GameMath";
+import { OreOverlayTypes } from "@/game/map/OreOverlayTypes";
 import { OreSpread } from "@/game/map/OreSpread";
 import { OverlayTibType } from "@/engine/type/OverlayTibType";
 import { TiberiumTrait } from "@/game/gameobject/trait/TiberiumTrait";
@@ -246,9 +249,6 @@ export class CrateGeneratorTrait implements NotifyTick {
             powerup = gameState.rules.powerups.powerups.find((p: any) => p.type === type);
         }
         const tile = crateObject.tile;
-        if (this.isBarredOnWater(powerup?.type, tile, gameState)) {
-            powerup = gameState.rules.powerups.powerups.find((p: any) => p.type === PowerupType.Money);
-        }
         gameState.unspawnObject(crateObject);
         crateObject.dispose();
         const soloMoney = solo ? gameState.rules.crateRules.soloCrateMoney : undefined;
@@ -269,9 +269,37 @@ export class CrateGeneratorTrait implements NotifyTick {
         if (!player.isCombatant() || !powerup) {
             return undefined;
         }
+        // 0x481A00 chooses the replacement before loading the reward data.
+        const rules = gameState.rules;
+        const entry = (type: PowerupType) => rules.powerups.powerups.find((p: any) => p.type === type);
+        let forced = false;
+        let vehicles: any[] = [];
+        let buildings: any[] = [];
+        if (powerup.type === PowerupType.Unit || (!gameState.isCampaign && player.credits > 1500)) {
+            vehicles = player.getOwnedObjectsByType(ObjectType.Vehicle, true);
+            buildings = [...player.buildings];
+            if (!gameState.isCampaign) {
+                let count = vehicles.length;
+                let hasBuilding = false;
+                for (const building of buildings) {
+                    if (building.rules.insignificant || building.rules.dontScore) continue;
+                    if (countsAsShortGameBuilding(building, rules)) hasBuilding = true;
+                    else count++;
+                }
+                forced = !hasBuilding && player.credits > 1500 &&
+                    !vehicles.some(v => rules.general.baseUnit.includes(v.name));
+                if (forced) powerup = entry(PowerupType.Unit);
+                if (powerup?.type === PowerupType.Unit &&
+                    (count > 50 || tile.landType === LandType.Water || tile.landType === LandType.Beach)) {
+                    powerup = entry(PowerupType.Money);
+                }
+            }
+        }
+        if (this.isBarredOnWater(powerup?.type, tile, gameState)) powerup = entry(PowerupType.Money);
+        if (!powerup) return undefined;
         switch (powerup.type) {
             case PowerupType.Unit:
-                success = this.grantUnitPowerup(unit, player, tile, gameState);
+                success = this.grantUnitPowerup(player, tile, gameState, forced, vehicles, buildings);
                 break;
             case PowerupType.Money:
                 success = this.grantMoneyPowerup(powerup, player, gameState, soloMoney);
@@ -334,54 +362,38 @@ export class CrateGeneratorTrait implements NotifyTick {
             // Retail loads the data once, before the switch, so a failed Unit crate draws over the Unit entry's
             // own data (asm:220912-220915, 221458-221491). Stock gives none: 0 to 900.
             const money = powerup.type === PowerupType.Unit ? { ...moneyPowerup, data: powerup.data || 0 } : moneyPowerup;
-            return this.grantPowerup(unit, money, tile, gameState, soloMoney);
+            this.grantMoneyPowerup(money, player, gameState, soloMoney);
+            return PowerupType.Money;
         }
         return undefined;
     }
-    private grantUnitPowerup(unit: any, player: any, tile: any, gameState: any): boolean {
-        let unitRule: any = null;
-        const hasConstructionYard = [...player.buildings].some((building: any) => building.rules.constructionYard);
-        if (!gameState.isCampaign && !hasConstructionYard && gameState.rules.crateRules.freeMCV) {
-            const baseUnits = gameState.rules.general.baseUnit;
-            const hasBaseUnit = player.getOwnedObjects(true).some((obj: any) => baseUnits.includes(obj.name));
-            if (!hasBaseUnit) {
-                const requiredCost = [
-                    ...gameState.rules.ai.buildPower,
-                    ...gameState.rules.ai.buildRefinery,
-                ]
-                    .map((name: string) => gameState.rules.getBuilding(name))
-                    .filter((building: any) => building.aiBasePlanningSide === player.country.side)
-                    .reduce((sum: number, building: any) => sum + building.cost, 0);
-                if (player.credits >= requiredCost) {
-                    const suitableMCV = baseUnits.find((unitName: string) => {
-                        const rule = gameState.rules.getObject(unitName, ObjectType.Vehicle);
-                        return rule.isAvailableTo(player.country) && rule.hasOwner(player.country);
-                    });
-                    if (!suitableMCV) {
-                        throw new Error(`No suitable MCV found for player country ${player.country?.name}`);
-                    }
-                    unitRule = gameState.rules.getObject(suitableMCV, ObjectType.Vehicle);
-                }
+    private grantUnitPowerup(player: any, tile: any, gameState: any, forced: boolean,
+        vehicles: any[], buildings: any[]): boolean {
+        const rules = gameState.rules;
+        const { baseUnit, harvesterUnit } = rules.general;
+        const firstOwned = (names: string[]) => {
+            for (const name of names) {
+                if (!rules.hasObject(name, ObjectType.Vehicle)) continue;
+                const rule = rules.getObject(name, ObjectType.Vehicle);
+                if (rule.hasOwner(player.country)) return rule;
             }
+        };
+        const override = rules.crateRules.unitCrateType;
+        let unitRule;
+        if (override) {
+            if (!rules.hasObject(override, ObjectType.Vehicle)) return false;
+            unitRule = rules.getObject(override, ObjectType.Vehicle);
+        }
+        if (!unitRule && forced) unitRule = firstOwned(baseUnit);
+        if (!unitRule && buildings.some(b => rules.ai.buildRefinery.slice(0, 2).includes(b.name)) &&
+            !vehicles.some(v => harvesterUnit.slice(0, 2).includes(v.name))) {
+            unitRule = firstOwned(harvesterUnit);
         }
         if (!unitRule) {
-            const crateUnitType = gameState.rules.crateRules.unitCrateType;
-            let availableUnits: any[] = [];
-            if (crateUnitType) {
-                if (gameState.rules.hasObject(crateUnitType, ObjectType.Vehicle)) {
-                    availableUnits = [gameState.rules.getObject(crateUnitType, ObjectType.Vehicle)];
-                }
-            }
-            else {
-                availableUnits = [...gameState.rules.vehicleRules.values()].filter((rule: any) => rule.crateGoodie &&
-                    gameState.map.terrain.getPassableSpeed(tile, rule.speedType, false, false) > 0);
-            }
-            if (availableUnits.length) {
-                unitRule = availableUnits[gameState.generateRandomInt(0, availableUnits.length - 1)];
-            }
-        }
-        if (!unitRule) {
-            return false;
+            const pool = [...rules.vehicleRules.values()].filter(rule =>
+                rule.crateGoodie && !(player.isAi && baseUnit.includes(rule.name)));
+            if (!pool.length) return false;
+            unitRule = pool[gameState.generateRandomInt(0, pool.length - 1)];
         }
         const newUnit = gameState.createUnitForPlayer(unitRule, player);
         const tileFinder = new RadialTileFinder(gameState.map.tiles, gameState.map.mapBounds, tile, { width: 1, height: 1 }, 0, 3, (testTile: any) => gameState.map.terrain.getPassableSpeed(testTile, newUnit.rules.speedType, newUnit.isInfantry(), false) > 0 &&
@@ -493,32 +505,65 @@ export class CrateGeneratorTrait implements NotifyTick {
             if (neighbor) detonate(neighbor);
         }
     }
+    private crateCenter(tile: any) {
+        return Coords.tile3dToWorld(tile.rx + 0.5, tile.ry + 0.5, tile.z);
+    }
+    private scatter(tile: any, gameState: any, radius: number, snap: boolean) {
+        const point = this.crateCenter(tile);
+        const distance = gameState.generateRandomInt(0, radius);
+        const angle = gameState.generateRandom() * 2 * Math.PI;
+        point.x = Math.trunc(point.x + GameMath.cos(angle) * distance);
+        point.z = Math.trunc(point.z - GameMath.sin(angle) * distance);
+        const cell = gameState.map.tiles.getByMapCoords(Math.floor(point.x / Coords.LEPTONS_PER_TILE),
+            Math.floor(point.z / Coords.LEPTONS_PER_TILE));
+        if (!cell || !gameState.map.mapBounds.isWithinBounds(cell)) return { cell: tile, point: this.crateCenter(tile) };
+        return { cell, point: snap ? this.crateCenter(cell) : point };
+    }
     private grantExplosionPowerup(unit: any, powerup: any, tile: any, gameState: any): boolean {
-        const damage = powerup.data;
-        const warheadType = powerup.type === PowerupType.Napalm ?
-            gameState.rules.combatDamage.flameDamage :
-            gameState.rules.combatDamage.c4Warhead;
-        const warhead = new Warhead(gameState.rules.getWarhead(warheadType));
-        warhead.detonate(gameState, damage, unit.tile, unit.tileElevation, unit.position.worldPosition, unit.zone, CollisionType.None, gameState.createTarget(unit, unit.tile), { player: unit.owner, weapon: undefined } as any, false, undefined, 0);
+        const napalm = powerup.type === PowerupType.Napalm;
+        const { flameDamage, c4Warhead } = gameState.rules.combatDamage;
+        const warhead = new Warhead(gameState.rules.getWarhead(napalm ? flameDamage : c4Warhead));
+        const midpoint = napalm ? this.crateCenter(tile).add(unit.position.worldPosition).multiplyScalar(0.5) : undefined;
+        // Raw ReceiveDamage bypasses the armour calculation. Capture the position before a fatal hit.
+        warhead.inflictDamage(powerup.data, unit, undefined, gameState, true);
+        for (let i = 0; i < (napalm ? 1 : 5); i++) {
+            const { cell, point } = midpoint ? {
+                cell: gameState.map.tiles.getByMapCoords(Math.floor(midpoint.x / Coords.LEPTONS_PER_TILE),
+                    Math.floor(midpoint.z / Coords.LEPTONS_PER_TILE)) ?? tile, point: midpoint,
+            } : this.scatter(tile, gameState, 512, false);
+            warhead.detonate(gameState, powerup.data, cell, 0, point, gameState.map.getTileZone(cell, true),
+                CollisionType.None, gameState.createTarget(undefined, cell), undefined, false, undefined, 0, false, false);
+        }
         return true;
     }
     private grantTiberiumPowerup(tile: any, gameState: any): boolean {
-        const tileFinder = new RandomTileFinder(gameState.map.tiles, gameState.map.mapBounds, tile, 2, gameState, (testTile: any) => TiberiumTrait.canBePlacedOn(testTile, gameState.map));
-        let success = false;
-        let attempts = 0;
-        let targetTile: any;
-        while (attempts++ < 6 && (targetTile = tileFinder.getNextTile())) {
-            const overlayId = OreSpread.calculateOverlayId(OverlayTibType.Ore, targetTile);
-            if (overlayId === undefined) {
-                throw new Error("Expected an overlayId");
+        const kinds = gameState.rules.tiberiumTypes.size;
+        if (!kinds) return true;
+        const kind = gameState.generateRandomInt(0, kinds - 1);
+        // ceiling: OreSpread has four overlay families. Custom kinds beyond them use Riparius.
+        const type = [OverlayTibType.Riparius, OverlayTibType.Riparius, OverlayTibType.Vinifera,
+            OverlayTibType.Aboreus][kind] ?? OverlayTibType.Riparius;
+        const grow = (cell: any) => {
+            const existing = gameState.map.getGroundObjectsOnTile(cell)
+                .find((obj: any) => obj.isOverlay() && obj.isTiberium());
+            if (existing) {
+                if (OreOverlayTypes.getOverlayTibType(existing.overlayId) === type) {
+                    existing.traits.get(TiberiumTrait).spawnBails(1);
+                }
+                return;
             }
-            const overlayObject = gameState.createObject(ObjectType.Overlay, gameState.rules.getOverlayName(overlayId));
-            overlayObject.overlayId = overlayId;
-            overlayObject.value = 3;
-            gameState.spawnObject(overlayObject, targetTile);
-            success = true;
-        }
-        return success;
+            if (!TiberiumTrait.canBePlacedOn(cell, gameState.map)) return;
+            const id = OreSpread.calculateOverlayId(type, cell);
+            if (id === undefined) return;
+            const overlay = gameState.createObject(ObjectType.Overlay, gameState.rules.getOverlayName(id));
+            overlay.overlayId = id;
+            overlay.value = 0; // one bail
+            gameState.spawnObject(overlay, cell);
+        };
+        grow(tile);
+        const count = gameState.generateRandomInt(10, 20);
+        for (let i = 0; i < count; i++) grow(this.scatter(tile, gameState, 768, true).cell);
+        return true;
     }
     private getTechnosInCrateRadius(gameState: any, tile: any): any[] {
         const radius = gameState.rules.crateRules.crateRadius;

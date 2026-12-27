@@ -16,6 +16,8 @@ import { CreateCrateExecutor } from "@/game/trigger/executor/CreateCrateExecutor
 import { Building } from "@/game/gameobject/Building";
 import { CrateBonuses } from "@/game/gameobject/unit/CrateBonuses";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
+import { LandType } from "@/game/type/LandType";
+import { TiberiumTrait } from "@/game/gameobject/trait/TiberiumTrait";
 import { SpeedType } from "@/game/type/SpeedType";
 import { Coords } from "@/game/Coords";
 import { Weapon } from "@/game/Weapon";
@@ -24,7 +26,7 @@ import { Warhead } from "@/game/Warhead";
 function setup(value: number, name = "CRATE", replace = false) {
     const trait = new CrateGeneratorTrait(replace);
     const crate = { value, name, isSpawned: true, rules: { crateTrigger: true }, tile: {}, dispose: mock(() => {}) };
-    const owner = { credits: 0, cratesPickedUp: 0, country: { isPassive: () => false }, isCombatant: () => true };
+    const owner = { credits: 0, cratesPickedUp: 0, buildings: [], getOwnedObjectsByType: () => [], country: { isPassive: () => false }, isCombatant: () => true };
     const unit = { owner, isDestroyed: false };
     const crateRules = new CrateRules().readIni(new IniSection("CrateRules").fromJson({
         CrateImg: "CRATE", WoodCrateImg: "CRATE", WaterCrateImg: "WCRATE",
@@ -296,16 +298,150 @@ for (const type of [P.Armor, P.Firepower, P.Speed, P.Veteran]) {
     });
 }
 
-test("a campaign Unit crate skips FreeMCV and pays money if there is no unit", () => {
-    const { game, trait, owner, unit } = setup(1);
-    game.isCampaign = true;
-    const owned = mock(() => []);
-    Object.assign(owner, { buildings: [], getOwnedObjects: owned });
-    Object.assign(game.rules.crateRules, { freeMCV: true });
-    Object.assign(game.rules, { general: { baseUnit: [] }, ai: { buildPower: [], buildRefinery: [] },
-        vehicleRules: new Map() });
-    expect(trait.grantPowerup(unit, { type: P.Unit }, {}, game)).toBe(P.Money);
-    expect(owned).not.toHaveBeenCalled();
+function retail(value = 1) {
+    const fixture = setup(value);
+    const { owner, game, crate } = fixture;
+    const vehicles: { name: string }[] = [];
+    const buildings: any[] = [];
+    Object.assign(owner, { buildings, getOwnedObjectsByType: () => vehicles, isAi: false });
+    const cell = (rx: number, ry: number) => ({ rx, ry, dx: rx, dy: ry, z: 0, landType: LandType.Clear });
+    crate.tile = cell(5, 5);
+    Object.assign(game.map, { tiles: { getByMapCoords: cell } });
+    Object.assign(game.map.terrain, { findObstacles: () => [] });
+    const vehicleRules = new Map(["OTHER", "MCV", "MINER", "TANK", "BOAT"].map(name =>
+        [name, { name, crateGoodie: ["MCV", "TANK", "BOAT"].includes(name),
+            hasOwner: () => !["OTHER", "BOAT"].includes(name), speedType: name === "BOAT" ? 2 : 1 }]));
+    Object.assign(game.rules, { general: { baseUnit: ["OTHER", "MCV"], harvesterUnit: ["OTHER", "MINER"] },
+        ai: { buildRefinery: ["REF", "REF2", "REF3"] }, vehicleRules,
+        getObject: (name: string) => vehicleRules.get(name), hasObject: (name: string) => vehicleRules.has(name) });
+    const entries = (game.rules.powerups as any).powerups;
+    for (const type of [P.Unit, P.Napalm, P.Explosion, P.Tiberium]) {
+        entries.push({ type, data: 70, waterAllowed: true });
+    }
+    const spawned: string[] = [];
+    Object.assign(game, { createUnitForPlayer: (rules: any) => ({ rules, isInfantry: () => false }),
+        spawnObject: (obj: any) => spawned.push(obj.rules.name) });
+    game.generateRandomInt.mockImplementation((min, max) => min === 2000 ? max : 1);
+    return { ...fixture, vehicles, buildings, spawned, cell };
+}
+
+test("a campaign ignores forced MCV and the water and vehicle limits", () => {
+    const f = retail();
+    f.game.isCampaign = true;
+    f.owner.credits = 2000;
+    f.vehicles.push(...Array(51).fill({ name: "TANK" }));
+    Object.assign(f.crate.tile, { landType: LandType.Water });
+    expect(f.pickup()).toBe(P.Unit);
+    expect(f.spawned).toEqual(["TANK"]);
+});
+
+test("retail AC-1 a drawn Money crate forces an owned MCV only above 1500", () => {
+    for (const credits of [1500, 1501]) {
+        const f = retail(255);
+        f.owner.credits = credits;
+        f.game.generateRandomInt.mockImplementation((min) => min);
+        f.buildings.push({ rules: { undeploysInto: "TANK" }, art: { foundation: { width: 1, height: 1 } } });
+        expect(f.pickup()).toBe(credits === 1500 ? P.Money : P.Unit);
+        expect(f.spawned).toEqual(credits === 1500 ? [] : ["MCV"]);
+    }
+});
+
+test("retail AC-2 fifty vehicles still get a unit, fifty-one get Money", () => {
+    for (const count of [50, 51]) {
+        const f = retail();
+        f.vehicles.push(...Array(count).fill({ name: "TANK" }));
+        expect(f.pickup()).toBe(count === 50 ? P.Unit : P.Money);
+        expect(f.owner.credits).toBe(count === 50 ? 0 : 2900);
+    }
+});
+
+test("retail AC-3 water and beach pay Money even for a forced Unit", () => {
+    for (const landType of [LandType.Water, LandType.Beach]) {
+        const f = retail();
+        f.owner.credits = 1501;
+        Object.assign(f.crate.tile, { landType });
+        expect(f.pickup()).toBe(P.Money);
+        expect(f.owner.credits).toBe(4401);
+    }
+});
+
+test("retail AC-4 first two refineries replace a missing harvester", () => {
+    for (const [name, miner, expected] of [["REF2", false, "MINER"], ["REF", true, "TANK"], ["REF3", false, "TANK"]] as const) {
+        const f = retail();
+        f.buildings.push({ name, rules: {} });
+        if (miner) f.vehicles.push({ name: "MINER" });
+        f.pickup();
+        expect(f.spawned).toEqual([expected]);
+    }
+});
+
+test("retail AC-5 bots exclude base units from the draw", () => {
+    const f = retail();
+    Object.assign(f.owner, { isAi: true });
+    f.game.generateRandomInt.mockReturnValue(0);
+    f.pickup();
+    expect(f.spawned).toEqual(["TANK"]);
+    expect(f.game.generateRandomInt).toHaveBeenCalledWith(0, 1);
+});
+
+test("retail AC-6 each goodie has one slot including a foreign boat on land", () => {
+    for (const [index, name] of ["MCV", "TANK", "BOAT"].entries()) {
+        const f = retail();
+        f.game.generateRandomInt.mockReturnValue(index);
+        Object.assign(f.game.map.terrain, { getPassableSpeed: (tile: any, speed: number) =>
+            tile.rx === 5 && tile.ry === 5 && speed === 2 ? 0 : 1 });
+        f.pickup();
+        expect(f.game.generateRandomInt).toHaveBeenCalledWith(0, 2);
+        expect(f.spawned).toEqual([name]);
+    }
+});
+
+for (const [id, type, name, count] of [[7, P.Explosion, "C4", 5], [8, P.Napalm, "Fire", 1]] as const) {
+    test(`retail AC-${id} ${name} damages the picker before ownerless blasts`, () => {
+        const { game, unit, pickup } = retail(type === P.Explosion ? 4 : 5);
+        const getWarhead = mock((name: string) => ({ name }));
+        Object.assign(game.rules, { combatDamage: { c4Warhead: "C4", flameDamage: "Fire" }, getWarhead });
+        Object.assign(game, { createTarget: (obj: unknown) => ({ obj }) });
+        Object.assign(unit, { position: { worldPosition: Coords.tile3dToWorld(5, 6, 2) } });
+        game.generateRandomInt.mockReturnValue(512);
+        const direct = spyOn(Warhead.prototype, "inflictDamage").mockReturnValue(true);
+        const blasts = spyOn(Warhead.prototype, "detonate").mockImplementation(() => {
+            expect(direct).toHaveBeenCalledTimes(1);
+        });
+        try {
+            expect(pickup()).toBe(type);
+            expect(getWarhead).toHaveBeenCalledWith(name);
+            expect(direct.mock.calls[0].slice(0, 4)).toEqual([70, unit, undefined, game]);
+            expect(blasts).toHaveBeenCalledTimes(count);
+            for (const [, damage, , , point, , , target, source] of blasts.mock.calls) {
+                expect([damage, target.obj, source]).toEqual([70, undefined, undefined]);
+                expect(point).toEqual(type === P.Explosion ? Coords.tile3dToWorld(7.5, 5.5, 0)
+                    : Coords.tile3dToWorld(5.25, 5.75, 1));
+            }
+        } finally {
+            direct.mockRestore();
+            blasts.mockRestore();
+        }
+    });
+}
+
+test("retail AC-9 one kind grows at the centre and repeated snapped scatter points", () => {
+    for (const kind of [1, 2, 3]) {
+        const { game, pickup } = retail(17);
+        const ore = new Map<number, any>();
+        Object.assign(game.rules, { tiberiumTypes: new Map([0,1,2,3].map(i => [i, i])), getOverlayName: String });
+        Object.assign(game.map, { getGroundObjectsOnTile: ({ rx }: any) => ore.has(rx) ? [ore.get(rx)] : [] });
+        Object.assign(game, { spawnObject: (obj: any, tile: any) => {
+            Object.assign(obj, { isSmudge: () => false, isUnit: () => false, isOverlay: () => true, isTiberium: () => true, traits: { get: () => new TiberiumTrait(obj) } });
+            ore.set(tile.rx, obj);
+        } });
+        game.generateRandomInt.mockImplementation((min, max) => max === 3 ? kind : max === 768 ? max : min);
+        expect(pickup()).toBe(P.Tiberium);
+        expect([...ore.keys()]).toEqual([5, 8]);
+        expect([...ore.values()].map(obj => obj.value)).toEqual([0, 9]);
+        const first = [0, 102, 127, 147][kind];
+        for (const obj of ore.values()) expect(obj.overlayId - first).toBeWithin(0, 12);
+    }
 });
 
 for (const fate of ["destroyed", "teleported"]) {
