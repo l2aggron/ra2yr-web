@@ -362,3 +362,33 @@ describe('AC-6 no blast shield', () => {
         expect(/BLAST_SHIELD/.test(src)).toBe(false);
     });
 });
+
+test('IonBlast AC-1 fires once immediately before the second anim', () => {
+    const w = world();
+    w.run();
+    const waves = w.events.filter(e => e.type === EventType.IonBlast);
+    expect(waves).toHaveLength(1);
+    expect(waves[0].tile).toBe(w.center);
+    expect(w.events[w.events.indexOf(waves[0]) + 1]).toMatchObject({ type: EventType.TriggerAnim, name: 'PDFXLOC' });
+});
+
+test('IonBlast AC-6 rendering the event leaves the superweapon hash alone', async () => {
+    const { SuperWeaponsTrait } = await import('@/game/trait/SuperWeaponsTrait');
+    const { SuperWeaponFxHandler } = await import('@/engine/renderable/fx/handler/SuperWeaponFxHandler');
+    const { GameEventBus } = await import('@/game/GameEventBus');
+    const w = world();
+    const state = new SuperWeaponsTrait();
+    (state as any).addEffect(w.effect);
+    const bus = new GameEventBus();
+    const effects: any[] = [];
+    w.game.events = bus;
+    new SuperWeaponFxHandler(w.game, { addEffect: (fx: any) => effects.push(fx) } as any, {} as any).init();
+    w.run();
+    expect(effects).toHaveLength(1);
+    const before = state.getHash();
+    effects[0].create3DObject();
+    effects[0].update(0);
+    expect(state.getHash()).toBe(before);
+    w.effect.status++;
+    expect(state.getHash()).not.toBe(before);
+});

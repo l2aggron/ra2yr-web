@@ -73,6 +73,10 @@ export const SHADOW_BATCH_SLOT_OFFSET = 0.25;
  */
 export const OVERLAY_LAYER_RENDER_ORDER = -1;
 
+// SPEC-SW-74: static bodies precede the Dominator wave (-0.25), units and
+// animation parts (0). Their baked shadows retain the original caster slot.
+export const STATIC_BODY_RENDER_ORDER = -0.5;
+
 export interface CasterSlotOptions {
     /** Offset past the caster's render order; SHADOW_SLOT_OFFSET by default. */
     slotOffset?: number;

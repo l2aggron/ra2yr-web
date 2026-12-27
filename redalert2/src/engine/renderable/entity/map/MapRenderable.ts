@@ -6,7 +6,7 @@ import { MapShroudLayer } from "@/engine/renderable/entity/map/MapShroudLayer";
 import { ShpAggregator } from "@/engine/renderable/builder/ShpAggregator";
 import { MapSpriteBatchLayer } from "@/engine/renderable/entity/map/MapSpriteBatchLayer";
 import { BridgeOverlayTypes } from "@/game/map/BridgeOverlayTypes";
-import { DeckRevision, OVERLAY_LAYER_RENDER_ORDER } from "@/engine/renderable/entity/unit/bridgeRenderOrder";
+import { DeckRevision, OVERLAY_LAYER_RENDER_ORDER, STATIC_BODY_RENDER_ORDER } from "@/engine/renderable/entity/unit/bridgeRenderOrder";
 import * as THREE from "three";
 export class MapRenderable {
     private gameObj: any;
@@ -89,6 +89,7 @@ export class MapRenderable {
         this.addObject(this.mapBounds);
         const shpAggregator = new ShpAggregator();
         this.terrainLayer = new MapSpriteBatchLayer("map_terrain_layer", [...this.rules.terrainRules.values()].filter((rule: any) => !rule.isAnimated && this.art.hasObject(rule.name, rule.type)), () => false as any, this.theater, this.art, this.imageFinder, this.camera, this.lighting, shpAggregator);
+        this.terrainLayer.meshRenderOrder = STATIC_BODY_RENDER_ORDER;
         this.addObject(this.terrainLayer);
         const flat = [], standing = [];
         for (const rule of this.rules.overlayRules.values()) {
@@ -103,6 +104,7 @@ export class MapRenderable {
         this.overlayLayer.meshNoDepth = true;
         this.addObject(this.overlayLayer);
         this.standingOverlayLayer = overlayLayer("map_standing_overlay_layer", standing);
+        this.standingOverlayLayer.meshRenderOrder = STATIC_BODY_RENDER_ORDER;
         this.addObject(this.standingOverlayLayer);
         this.smudgeLayer = new MapSpriteBatchLayer("map_smudge_layer", [...this.rules.smudgeRules.values()].filter((rule: any) => this.art.hasObject(rule.name, rule.type)), () => false as any, this.theater, this.art, this.imageFinder, this.camera, this.lighting, shpAggregator);
         // Above the overlay layer (-1): craters and scorch marks sit ON

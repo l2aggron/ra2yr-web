@@ -1,5 +1,5 @@
 {
-  "version": 27,
+  "version": 28,
   "fingerprint": {
     "AbsorbIntoBuildingTask": "11d7c68279431989549d4698",
     "AbsorbTrait": "81b0ba0b104b6f88720faa64",
@@ -246,6 +246,7 @@
     "Int32Array": "8af26f60d9b549d1f7c685f5",
     "Int8Array": "e39e2596d2181fb15b099016",
     "InvulnerableTrait": "d76836a47730006be924c78f",
+    "IonBlastEvent": "b3a46d72f98cbc5f0bffe260",
     "IronCurtainEffect": "5e6ce2ffe76aaeeb7ce1fde7",
     "JumpjetLocomotor": "073c0182ebb1902b450a2583",
     "LeaveTransportEvent": "ecaba6964869feee63fda27a",

@@ -3,6 +3,7 @@ import { Coords } from "@/game/Coords";
 import { CollisionType } from "@/game/gameobject/unit/CollisionType";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { RadialTileFinder } from "@/game/map/tileFinder/RadialTileFinder";
+import { IonBlastEvent } from "@/game/event/IonBlastEvent";
 import { TriggerAnimEvent } from "@/game/event/TriggerAnimEvent";
 import { Warhead } from "@/game/Warhead";
 import { AnimFrameClock } from "@/game/art/animDuration";
@@ -84,8 +85,8 @@ export class PsychicDominatorEffect extends SuperWeaponEffect {
 
     /** PsyDom::Fire, in retail order. */
     private fire(game: Game): void {
-        // Retail also spawns an IonBlastClass here: a screen-space shockwave
-        // the renderer has no equivalent for (D-pd3).
+        // SPEC-SW-65: the ground wave precedes the second animation.
+        game.events.dispatch(new IonBlastEvent(this.tile));
         this.clock = this.startAnim(game, game.rules.general.dominatorSecondAnim);
         this.detonate(game);
         // Retail queues Mission::Hunt for an AI owner's captures; here the bot's

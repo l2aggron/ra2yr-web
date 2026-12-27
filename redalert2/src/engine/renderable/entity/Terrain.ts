@@ -1,3 +1,4 @@
+import { STATIC_BODY_RENDER_ORDER } from "@/engine/renderable/entity/unit/bridgeRenderOrder";
 import { WithPosition } from "@/engine/renderable/WithPosition";
 import { ImageFinder } from "@/engine/ImageFinder";
 import { DebugUtils } from "@/engine/gfx/DebugUtils";
@@ -142,6 +143,7 @@ export class Terrain {
             shpRenderable.setFrame(0);
             shpRenderable.setExtraLight(this.extraLight);
             shpRenderable.create3DObject();
+            shpRenderable.getShapeMesh()!.renderOrder = STATIC_BODY_RENDER_ORDER;
             obj.add(shpRenderable.get3DObject());
             this.mainObj = shpRenderable;
             if (this.tiberiumTreeTrait) {

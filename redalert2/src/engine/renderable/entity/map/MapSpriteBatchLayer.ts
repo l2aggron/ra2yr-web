@@ -4,7 +4,7 @@ import { BatchShpBuilder } from "@/engine/renderable/builder/BatchShpBuilder";
 import { ShpAggregator } from "@/engine/renderable/builder/ShpAggregator";
 import { MapSpriteTranslation } from "@/engine/renderable/MapSpriteTranslation";
 import { ShadowRenderable } from "@/engine/renderable/ShadowRenderable";
-import { drawInCasterSlot, SHADOW_BATCH_SLOT_OFFSET } from "@/engine/renderable/entity/unit/bridgeRenderOrder";
+import { drawInCasterSlot, SHADOW_BATCH_SLOT_OFFSET, STATIC_BODY_RENDER_ORDER } from "@/engine/renderable/entity/unit/bridgeRenderOrder";
 import { isNotNullOrUndefined } from "@/util/typeGuard";
 import * as THREE from "three";
 interface BatchShpSpec {
@@ -182,7 +182,8 @@ export class MapSpriteBatchLayer {
         // later covers the shadow of a tree under it. Before the ground
         // receiver and writing depth, so the receiver adds no second layer
         // under a tree shadow (drawInCasterSlot).
-        drawInCasterSlot(shadowMesh, this.meshRenderOrder, this.meshRenderOrder, {
+        const caster = this.meshRenderOrder === STATIC_BODY_RENDER_ORDER ? 0 : this.meshRenderOrder;
+        drawInCasterSlot(shadowMesh, caster, caster, {
             slotOffset: SHADOW_BATCH_SLOT_OFFSET,
             depthWrite: true,
         });

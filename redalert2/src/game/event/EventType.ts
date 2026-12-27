@@ -84,5 +84,6 @@ export enum EventType {
     ForceShieldFade = 82,
     MindControlCapture = 83,
     MindControlRelease = 84,
-    BuildingPack = 85
+    BuildingPack = 85,
+    IonBlast = 86
 }

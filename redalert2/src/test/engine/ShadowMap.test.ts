@@ -434,8 +434,10 @@ function layerShadowBatch(label: string, configure: (layer: any) => void = () =>
     return mesh;
 }
 
-/** The terrain layer: MapRenderable keeps its default order 0 with depth on. */
-const terrainShadowBatch = () => layerShadowBatch('map_terrain_layer');
+/** SPEC-SW-74 moves only the terrain body. The shadow keeps its old slot. */
+const terrainShadowBatch = () => layerShadowBatch('map_terrain_layer', layer => {
+    layer.meshRenderOrder = -0.5;
+});
 
 /** The overlay layer exactly as MapRenderable configures it: order -1, no depth. */
 const overlayShadowBatch = () => layerShadowBatch('map_overlay_layer', (layer) => {
@@ -469,7 +471,7 @@ describe('ground shadows draw in their caster slot (yr-under-bridge-shadow-on-de
     });
 
     test('AC-4: the terrain-layer shadow batch draws before the high-bridge sprite', () => {
-        const sequence = drawSequence([shpSprite('tree_body', 0), terrainShadowBatch(), highBridgeSprite()]);
+        const sequence = drawSequence([shpSprite('tree_body', -0.5), terrainShadowBatch(), highBridgeSprite()]);
         expect(sequence.indexOf('map_terrain_layer_shadow')).toBeLessThan(sequence.indexOf('high_bridge_sprite'));
         expect(sequence.indexOf('map_terrain_layer_shadow')).toBeGreaterThan(sequence.indexOf('tree_body'));
     });
@@ -514,6 +516,7 @@ describe('ground shadows draw in their caster slot (yr-under-bridge-shadow-on-de
         expect((batch.material as THREE.Material).depthTest).toBe(true);
         const sequence = drawSequence([groundReceiver(), batch]);
         expect(sequence.indexOf('map_terrain_layer_shadow')).toBeLessThan(sequence.indexOf('map_surface_shadow'));
+        expect(batch.renderOrder).toBe(0.25);
         expect(batch.renderOrder).toBeLessThan(groundReceiver().renderOrder);
     });
 

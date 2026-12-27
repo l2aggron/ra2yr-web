@@ -195,6 +195,18 @@ export class WorldView {
         this.disposables.add(warheadFx);
         const superWeaponFxHandler = new SuperWeaponFxHandler(this.game, renderableManager as any, lightingDirector as any);
         superWeaponFxHandler.init();
+        debugRoot.ionBlasts = () => Array.from(superWeaponFxHandler.ionBlasts, fx => {
+            const mesh = fx.get3DObject();
+            const point = mesh.position.clone().project(worldScene.camera);
+            const view = worldScene.viewport;
+            return {
+                n: fx.n, mesh,
+                x: view.x + (1 + point.x) * view.width / 2,
+                y: view.y + (1 - point.y) * view.height / 2,
+                get visible() { return fx.visible; },
+                set visible(value: boolean) { fx.visible = value; },
+            };
+        });
         this.disposables.add(superWeaponFxHandler);
         const crateFxHandler = new CrateFxHandler(this.game, renderableManager as any);
         crateFxHandler.init();

@@ -85,13 +85,14 @@ describe('standing overlays', () => {
         expect(stock.map(o => map.overlayLayer.shouldBeBatched(o))).toEqual([false, false, false, false, true, false]);
         const standing = map.standingOverlayLayer;
         expect(stock.map(o => standing.shouldBeBatched(o))).toEqual([true, true, true, true, false, false]);
+        expect(map.terrainLayer.meshRenderOrder).toBe(-0.5);
         expect(map.smudgeLayer.meshRenderOrder).toBeLessThan(standing.meshRenderOrder);
-        for (const [layer, source, order, depth] of [[standing, wall, 0, true], [map.overlayLayer, ore, -1, false]] as const) {
+        for (const [layer, source, order, depth] of [[standing, wall, -0.5, true], [map.overlayLayer, ore, -1, false]] as const) {
             const { obj } = draw(source, layer);
             expect((layer as any).batchShpSpecsByObject.get(obj).main.depth).toBe(source.rules.wall);
             const [body, shadow] = layer.get3DObject().children;
             expect(body.renderOrder).toBe(order);
-            expect(shadow.renderOrder).toBe(order + 0.25);
+            expect(shadow.renderOrder).toBe(depth ? 0.25 : -0.75);
             for (const mesh of [body, shadow]) {
                 expect(mesh.renderOrder).toBeLessThan(HIGH_BRIDGE_RENDER_ORDER);
                 expect(mesh.material).toMatchObject({ depthTest: depth, depthWrite: depth, transparent: false });

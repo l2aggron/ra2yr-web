@@ -4,8 +4,11 @@ import { LightningStormFx } from '@/engine/gfx/lighting/LightningStormFx';
 import { GameSpeed } from '@/game/GameSpeed';
 import { SuperWeaponType } from '@/game/type/SuperWeaponType';
 import { Coords } from '@/game/Coords';
-import { rampHeightAt } from '@/game/theater/rampHeights';
+import { IonBlastEvent } from '@/game/event/IonBlastEvent';
+import { IonBlastFx } from '../IonBlastFx';
+import { rampCentreHeight, rampHeightAt } from '@/game/theater/rampHeights';
 interface Game {
+    currentTick: number;
     events: {
         subscribe: (event: EventType, handler: (event: any) => void) => {
             dispose: () => void;
@@ -42,6 +45,7 @@ interface Bridge {
     tileElevation: number;
 }
 interface RenderableManager {
+    addEffect(effect: IonBlastFx): void;
     createTransientAnim: (name: string, callback: (anim: any) => void) => any;
     createAnim: (name: string, callback: (anim: any) => void) => any;
     getRenderableContainer: () => {
@@ -61,6 +65,7 @@ interface SuperWeaponActivateEvent {
     atTile2?: Tile;
 }
 export class SuperWeaponFxHandler {
+    readonly ionBlasts = new Set<IonBlastFx>();
     private game: Game;
     private renderableManager: RenderableManager;
     private lightingDirector: LightingDirector;
@@ -74,7 +79,16 @@ export class SuperWeaponFxHandler {
         this.disposables = new CompositeDisposable();
     }
     init(): void {
-        this.disposables.add(this.game.events.subscribe(EventType.LightningStormCloud, (event: LightningStormEvent) => {
+        this.disposables.add(this.game.events.subscribe(EventType.IonBlast, ({ tile }: IonBlastEvent) => {
+            const slope = tile.rampType ? rampCentreHeight(tile.rampType) : 0;
+            const centre = Coords.tile3dToWorld(tile.rx + 0.5, tile.ry + 0.5, tile.z + slope);
+            // Three sorts equal opaque orders by material id (oldest first).
+            // Keep earlier waves one representable step later in the same slot.
+            for (const older of this.ionBlasts) older.get3DObject().renderOrder += Number.EPSILON;
+            const fx = new IonBlastFx(this.game, centre, () => this.ionBlasts.delete(fx));
+            this.ionBlasts.add(fx);
+            this.renderableManager.addEffect(fx);
+        }), this.game.events.subscribe(EventType.LightningStormCloud, (event: LightningStormEvent) => {
             const anim = this.renderableManager.createTransientAnim(event.animName, (anim) => {
                 anim.setPosition(event.position);
             });
@@ -134,6 +148,7 @@ export class SuperWeaponFxHandler {
         }
     }
     dispose(): void {
+        for (const fx of this.ionBlasts) fx.dispose();
         this.lightingFx = undefined;
         this.disposeChronoSphereAnim();
         this.disposables.dispose();

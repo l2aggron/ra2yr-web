@@ -9,4 +9,5 @@
 // 25: campaign attackers carry a base defence deadline and responders can hold RescueTask.
 // 26: a pending tag change can name the object that a deploy replaced.
 // 27: a cloak change event records whether the transition plays CloakSound.
-export const STATE_VERSION = 27;
+// 28: IonBlastEvent carries the target tile of the Dominator shockwave.
+export const STATE_VERSION = 28;

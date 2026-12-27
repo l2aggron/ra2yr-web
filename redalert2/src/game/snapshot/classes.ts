@@ -428,6 +428,7 @@ import { ToggleAllianceActionFactory } from '@/game/action/factories/ToggleAllia
 import { ToggleRepairActionFactory } from '@/game/action/factories/ToggleRepairActionFactory';
 import { Traits } from '@/game/Traits';
 import { TransportTrait } from '@/game/gameobject/trait/TransportTrait';
+import { IonBlastEvent } from '@/game/event/IonBlastEvent';
 import { TriggerAnimEvent } from '@/game/event/TriggerAnimEvent';
 import { TriggerCameoFlashEvent } from '@/game/event/TriggerScreenEvents';
 import { TriggerCameraPanEvent } from '@/game/event/TriggerScreenEvents';
@@ -1020,6 +1021,7 @@ export const classes = new Map<string, Function>([
     ['ToggleRepairActionFactory', ToggleRepairActionFactory],
     ['Traits', Traits],
     ['TransportTrait', TransportTrait],
+    ['IonBlastEvent', IonBlastEvent],
     ['TriggerAnimEvent', TriggerAnimEvent],
     ['TriggerCameoFlashEvent', TriggerCameoFlashEvent],
     ['TriggerCameraPanEvent', TriggerCameraPanEvent],

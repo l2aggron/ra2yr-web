@@ -1,3 +1,4 @@
+import { STATIC_BODY_RENDER_ORDER } from "@/engine/renderable/entity/unit/bridgeRenderOrder";
 import * as ShpBuilder from "@/engine/renderable/builder/ShpBuilder";
 import { X87Chop } from "@/game/math/X87Chop";
 import { recoilOffset } from "@/engine/renderable/entity/building/recoilOffset";
@@ -969,6 +970,7 @@ export class Building {
         this.mainShpFile
             ? ((this.mainObj = this.createMainObject(this.mainShpFile, l, c)),
                 this.mainObj.create3DObject(),
+                (this.mainObj.getShapeMesh().renderOrder = STATIC_BODY_RENDER_ORDER),
                 o.add(this.mainObj.get3DObject()),
                 this.mainObj.getFlat() &&
                     (M.MathUtils.translateTowardsCamera(this.mainObj.get3DObject(), this.camera, +g.Coords.ISO_WORLD_SCALE),
