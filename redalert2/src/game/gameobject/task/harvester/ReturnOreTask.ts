@@ -369,13 +369,6 @@ export class ReturnOreTask extends Task {
         return this.game.map.tiles.getByMapCoords(queueingPos.x, queueingPos.y);
     }
     /**
-     * Where a harvester waits for the dock. Retail refuses every radio link
-     * but one and sends a refused harvester to a free cell near the refinery
-     * (Mission_Harvest status 2, gamemd.exe.c:683432-683540), so waiters spread
-     * instead of stacking on one cell. Rings of growing radius around the art
-     * QueueingCell reproduce that; the radius is our choice, not retail's.
-     */
-    /**
      * The waiting cell a Chrono Miner warps to when the pad is blocked: one it can
      * drive from, else, for a miner that is cut off, one on the ground around the
      * refinery. Retail takes the zone of the destination cell (0x718B70,
@@ -384,15 +377,22 @@ export class ReturnOreTask extends Task {
     findWarpLandingTile(unit: any, refinery: any): any {
         const islandIdMap = this.getIslandIdMap(unit);
         const tile = this.findReachableQueueingTile(unit, refinery, islandIdMap);
-        if (tile || !islandIdMap) {
+        if (tile || !islandIdMap || this.isReachableRefinery(refinery, unit, islandIdMap)) {
             return tile;
         }
         const islandOf = (cell: any) => islandIdMap.get(cell, false);
-        const besideRefinery = new RadialTileFinder(this.game.map.tiles, this.game.map.mapBounds, refinery.tile, refinery.getFoundation(), 1, 1, (cell: any) => islandOf(cell) !== undefined && islandOf(cell) !== islandOf(unit.tile)).getNextTile();
+        const besideRefinery = new RadialTileFinder(this.game.map.tiles, this.game.map.mapBounds, refinery.tile, refinery.getFoundation(), 1, 1, (cell: any) => islandOf(cell) !== undefined).getNextTile();
         return besideRefinery && this.findReachableQueueingTile(unit, refinery, {
             get: (cell: any) => islandOf(cell === unit.tile ? besideRefinery : cell),
         });
     }
+    /**
+     * Where a harvester waits for the dock. Retail refuses every radio link
+     * but one and sends a refused harvester to a free cell near the refinery
+     * (Mission_Harvest status 2, gamemd.exe.c:683432-683540), so waiters spread
+     * instead of stacking on one cell. Rings of growing radius around the art
+     * QueueingCell reproduce that; the radius is our choice, not retail's.
+     */
     private findReachableQueueingTile(unit: any, refinery: any = this.target, islandIdMap: any = this.getIslandIdMap(unit)): any {
         const exits = this.findPadExitTiles(refinery);
         const dockingTile = this.findRefineryDockingTile(refinery);
