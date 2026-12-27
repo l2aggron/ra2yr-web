@@ -206,9 +206,10 @@ const castAdopt = (page, key, id) => page.evaluate(([name, objectId]) => {
 /**
  * A free tile that takes infantry within `radius` of a cast member -- where the
  * static leg's Initiate is spawned, next to a Fortress that has just finished
- * driving and whose final tile is not known before the run.
+ * driving and whose final tile is not known before the run. Only tiles of `box`
+ * count: the camera was framed on it and does not move again.
  */
-const freeTileNear = (page, key, radius, speedType) => page.evaluate(([name, rings, speed]) => {
+const freeTileNear = (page, key, radius, speedType, box) => page.evaluate(([name, rings, speed, view]) => {
     const game = window.__ra2debug.game;
     const from = window.__e2eCast[name];
     for (let ring = 1; ring <= rings; ring++) {
@@ -217,6 +218,7 @@ const freeTileNear = (page, key, radius, speedType) => page.evaluate(([name, rin
                 if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
                 const tile = game.map.tiles.getByMapCoords(from.tile.rx + dx, from.tile.ry + dy);
                 if (!tile) continue;
+                if (tile.rx < view.minRx || tile.rx > view.maxRx || tile.ry < view.minRy || tile.ry > view.maxRy) continue;
                 if (game.map.tileOccupation.getObjectsOnTile(tile).length) continue;
                 if (game.map.terrain.getPassableSpeed(tile, speed, true, false) > 0) {
                     return { rx: tile.rx, ry: tile.ry, ring };
@@ -225,7 +227,7 @@ const freeTileNear = (page, key, radius, speedType) => page.evaluate(([name, rin
         }
     }
     return { error: `no free infantry tile within ${rings} tiles of ${name}` };
-}, [key, radius, speedType]);
+}, [key, radius, speedType, box]);
 
 /** The rules numbers this scenario's arithmetic depends on, read out of the match. */
 const stageRules = (page) => page.evaluate(() => {
@@ -564,7 +566,7 @@ export async function run({ page, expect, table, section, log }) {
     await castStop(page, 'emptyFort');
     await castStop(page, 'loadedFort');
 
-    const spot = orFail(await freeTileNear(page, 'emptyFort', 4, lanes.speedType),
+    const spot = orFail(await freeTileNear(page, 'emptyFort', 4, lanes.speedType, framed.box),
         'the stage is wrong: nowhere to put the Initiate');
     const initiate = orFail(
         await spawnOnTile(page, 'INIT', ObjectType.Infantry, spot, { house: 'local' }),
