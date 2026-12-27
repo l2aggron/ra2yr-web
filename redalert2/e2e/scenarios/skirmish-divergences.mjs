@@ -124,7 +124,7 @@ export async function run({ page, config, expect, log }) {
     log('Slave HP and delivery ticks ' + JSON.stringify(delivery));
     expect(delivery.damaged < delivery.max && delivery.after === delivery.max, 'AC-7 healed after delivery', delivery);
 
-    await caption(page, line('AC-9 | The drain beam follows the hovering disc'));
+    await caption(page, line('AC-9 | The drain beam follows the moving disc'));
     await castSelect(page, 'disc');
     await page.evaluate(() => {
         const { disc } = window.__e2eCast;
@@ -136,21 +136,28 @@ export async function run({ page, config, expect, log }) {
         const { disc, power } = window.__e2eCast;
         return disc.drainTrait.getTarget() === power;
     });
-    const frames = await page.evaluate(async () => {
+    await page.waitForTimeout(800);
+    // The link outlives the first ticks of a move, so the beam has to travel with the disc.
+    const away = at(6, 5);
+    const frames = await page.evaluate(async ([id, move, rx, ry]) => {
         const { game, disc, power } = window.__e2eCast;
         const view = window.__ra2debug.renderableManager.getRenderableByGameObject(disc);
+        const from = disc.position.worldPosition.clone();
         const samples = [];
-        for (let i = 0; i < 12; i++) {
+        window.__ra2debug.actionsApi.orderUnits([id], move, rx, ry);
+        for (let i = 0; i < 600; i++) {
             await new Promise(requestAnimationFrame);
             const plugin = view.plugins.find(p => p.animTarget === power);
+            if (!plugin?.anim) break;
             const pos = disc.position.worldPosition;
-            samples.push({ tick: game.currentTick, y: pos.y, distance: plugin.anim.getPosition().distanceTo(pos) });
+            samples.push({ tick: game.currentTick, moved: pos.distanceTo(from), distance: plugin.anim.getPosition().distanceTo(pos) });
         }
-        game.unspawnObject(disc);
         return samples;
-    });
-    log('Drain frames ' + JSON.stringify(frames));
-    expect(frames.every(f => f.distance < 0.001), 'AC-9 beam tracks disc', frames);
+    }, [ids.disc[0], OrderType.Move, away.rx, away.ry]);
+    log('Drain frames ' + JSON.stringify(frames.slice(-12)));
+    expect(frames.some(f => f.moved > 10) && frames.every(f => f.distance < 0.001), 'AC-9 beam tracks the moving disc', frames.slice(-12));
+    await page.waitForTimeout(500);
+    await page.evaluate(() => window.__e2eCast.game.unspawnObject(window.__e2eCast.disc));
 
     await caption(page, line('AC-10 | A hit leaves the Spy disguised'));
     await castSelect(page, 'spy');
