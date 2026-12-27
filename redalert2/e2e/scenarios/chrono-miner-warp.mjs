@@ -153,7 +153,8 @@ export async function run({ page, expect, table, section, log }) {
     }, miner.id);
     await untilTick(page, 1500, { pollMs: 100, each: async () => {
         const { cells } = await readRecord(page);
-        return cells.findIndex((row) => same(row, pad)) >= 0 && cells.length >= 5;
+        // Back on the ore: act 2 needs it outside the ring of waiting cells, where it would just stand.
+        return cells.length > 2 && same(cells.at(-1), cell);
     } });
     const first = await readRecord(page);
     table('act 1 cells', first.cells, ['tick', 'rx', 'ry']);
