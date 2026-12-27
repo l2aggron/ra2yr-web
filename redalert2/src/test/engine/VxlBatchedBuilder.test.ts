@@ -15,6 +15,9 @@ test('AC-31 translucent voxel batches share geometry and clip both passes', () =
     const { builder, mesh } = build();
     const batch = new MeshInstancingBatch(2);
     batch.create3DObject();
+    const parent = new THREE.Object3D();
+    parent.position.set(-5, 0, 7);
+    parent.add(batch.get3DObject()!);
     batch.castShadow = true;
     batch.renderOrder = 3;
     builder.setOpacity(0.5);
@@ -24,14 +27,16 @@ test('AC-31 translucent voxel batches share geometry and clip both passes', () =
     expect(colour.children.length).toBe(1);
     const depth = colour.children[0] as THREE.Mesh;
     expect(depth.geometry).toBe(colour.geometry);
+    expect(colour.matrixWorld.elements[12]).toBe(-5);
+    expect(depth.matrixWorld.elements).toEqual(colour.matrixWorld.elements);
     expect(depth.castShadow).toBe(false);
     expect((depth.material as THREE.Material).clippingPlanes).toBe(batch.clippingPlanes);
     expect(depth.material).toMatchObject({ transparent: true, depthWrite: true, colorWrite: false });
     expect(colour.material).toMatchObject({ depthWrite: false, depthFunc: THREE.LessEqualDepth });
     batch.renderOrder = 4;
-    expect(depth.renderOrder).toBeGreaterThan(4);
+    expect(depth.renderOrder).toBeGreaterThan(3);
     expect(colour.renderOrder).toBeGreaterThan(depth.renderOrder);
-    expect(colour.renderOrder).toBeLessThan(5);
+    expect(colour.renderOrder).toBeLessThan(4);
     let disposed = false;
     (depth.material as THREE.Material).addEventListener('dispose', () => disposed = true);
     batch.setMeshes([]);

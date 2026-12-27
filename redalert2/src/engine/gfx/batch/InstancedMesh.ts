@@ -129,7 +129,8 @@ export class InstancedMesh extends THREE.Mesh {
         const paletteOffsetAttr = attributes.instancePaletteOffset as THREE.InstancedBufferAttribute;
         const extraLightAttr = attributes.instanceExtraLight as THREE.InstancedBufferAttribute;
         // Source matrices are in world space; the batch can have a transformed parent.
-        this.updateWorldMatrix(true, false);
+        // The depth pass is a child: the scene updated its matrices before this batch existed.
+        this.updateWorldMatrix(true, true);
         this.inverseWorldMatrix.copy(this.matrixWorld).invert();
         for (let i = 0, len = meshes.length; i < len; i++) {
             const mesh = meshes[i];
