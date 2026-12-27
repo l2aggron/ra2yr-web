@@ -74,7 +74,7 @@ export async function run({ page, config, expect, log }) {
             });
             try {
                 await caption(page, `${label}: A and B at the same clean zoom ${zoom.toFixed(4)}`);
-                await capture({ op: 'identity' });
+                log(`  identity ${JSON.stringify(await capture({ op: 'identity' }))}`);
                 if (!mode) {
                     await caption(page, 'Native UI 125%: residue at the worst column\n16 positions, one device pixel right per step');
                     const scan = await capture({ op: 'scan' });

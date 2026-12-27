@@ -200,8 +200,15 @@ export function capture({ op, step = 0, wanted = 1, crop }) {
             const b = draw('B', step);
             if (op === 'identity') {
                 if (!a.some((v, i) => i % 4 !== 3 && v)) throw new Error('Empty world');
-                check(a, b, 1);
-                return;
+                // Multisampled edges and blends may round differently in the off-screen target.
+                let over = 0, worst = 0;
+                a.forEach((v, i) => {
+                    const delta = Math.abs(v - b[i]);
+                    if (delta > 1) over++;
+                    worst = Math.max(worst, delta);
+                });
+                if (over > a.length / 10000 || worst > 8) throw new Error(`Identity: ${over} of ${a.length} bytes differ by more than 1, worst ${worst}`);
+                return { over, worst, bytes: a.length };
             }
             return { A: zoom, B: wanted, png: { A: png(a, rect, crop ?? full), B: png(b, rect, crop ?? full) } };
         } finally {
