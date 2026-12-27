@@ -2,4 +2,5 @@
 // 18: MoveInWeaponRangeTask carries the fire location of a Fighter and its next pick tick.
 // 19: DeployerTrait drops deployFireCount; its delay now counts Guard checks.
 // 20: a tile carries belowCliff, and the land of cells below cliffs changed.
-export const STATE_VERSION = 20;
+// 21: a radiation site carries its own duration, time left and timer; cell levels are fractional.
+export const STATE_VERSION = 21;

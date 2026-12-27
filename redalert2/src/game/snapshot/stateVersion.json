@@ -1,5 +1,5 @@
 {
-  "version": 20,
+  "version": 21,
   "fingerprint": {
     "AbsorbIntoBuildingTask": "11d7c68279431989549d4698",
     "AbsorbTrait": "81b0ba0b104b6f88720faa64",
@@ -265,7 +265,7 @@
     "MapBounds": "395d6cd1884d149eb9acbdca",
     "MapLighting": "2c96f52ff03f001757be7bc0",
     "MapLightingTrait": "3a03e39f463b56fe28892aec",
-    "MapRadiationTrait": "22b2264b517f00080dcfed31",
+    "MapRadiationTrait": "ab05f64b0670bc420254d473",
     "MapShroud": "5230a0119d2f5dfd6825275e",
     "MapShroudTrait": "914c26833435369e9dde55a1",
     "MapTerrain": "2a1e760a4488df076c350f65",
