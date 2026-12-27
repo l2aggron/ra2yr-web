@@ -313,4 +313,10 @@ export class BuildingAnimArtProps {
     getAll(): Map<AnimationType, BuildingAnimData[]> {
         return this.animsByType;
     }
+    /** An upper bound of the rank that any layer of this building can have. */
+    getLayerCount(): number {
+        let count = 0;
+        this.animsByType.forEach(anims => count += anims.length);
+        return count;
+    }
 }

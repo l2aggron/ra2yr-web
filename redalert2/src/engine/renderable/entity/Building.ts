@@ -1110,7 +1110,9 @@ export class Building {
             c = e.split(/\.|,/).filter((e) => "" !== e);
             let i = parseInt(c[0], 10), r = parseInt(c[1], 10);
             c = this.animPalette;
-            let s = new d.ShpBuilder(t, c, this.camera, g.Coords.ISO_WORLD_SCALE, true, 3);
+            // Fires start after every layer (retail creates them last), so they stay above the
+            // highest rank: 3 is the old gap to a single layer.
+            let s = new d.ShpBuilder(t, c, this.camera, g.Coords.ISO_WORLD_SCALE, true, 3 + this.animArtProps.getLayerCount());
             s.setOffset({ x: n.x + i, y: n.y + r });
             let a = new T.ShpRenderable(s);
             a.setBatched(this.useSpriteBatching),
@@ -1590,6 +1592,7 @@ export class Building {
     setAnimation(e, t) {
         if (!this.gameObject.healthTrait.health)
             throw new Error("We can't switch building animation for a destroyed building");
+        const ended = this.currentAnimType;
         switch ((this.hasAnimation(e) || (e = A.AnimationType.IDLE),
             (this.currentAnimType = e),
             this.setAnimationVisibility(A.AnimationType.IDLE, false),
@@ -1613,8 +1616,8 @@ export class Building {
                 (this.turret.visible = !A.animReplacesBuildingSprite(e)),
             e)) {
             case A.AnimationType.PRODUCTION:
-                // ceiling: retail production does not recreate Active above Idle.
-                // Only YAPOWR overlaps those pixels in this state, and it has no production.
+                // ceiling: after a damage replay retail keeps Idle above Active while the
+                // production pass runs; the port has two orders only and takes the placed one.
                 this.setLayersReplayed(false);
                 this.setAnimationVisibility(A.AnimationType.PRODUCTION, true),
                     this.animObjects
@@ -1735,6 +1738,15 @@ export class Building {
             // falls through
             case A.AnimationType.IDLE:
             default:
+                // Which slot retail creates last when a pass ends. Buildup: 0x445F80 places
+                // Idle, then Active. Grinding: 0x44E8F0 makes Active again. Production:
+                // the same function makes Idle again, so Idle comes out on top.
+                if (ended === A.AnimationType.BUILDUP || ended === A.AnimationType.SPECIAL_GRINDING) {
+                    this.setLayersReplayed(false);
+                }
+                else if (ended === A.AnimationType.PRODUCTION) {
+                    this.setLayersReplayed(true);
+                }
                 (this.currentAnimType = A.AnimationType.IDLE),
                     this.objectRules.superWeapon &&
                         this.hasAnimation(A.AnimationType.SUPER)

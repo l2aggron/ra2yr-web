@@ -718,6 +718,37 @@ describe('building layer replay', () => {
         expect(lateIdle().get3DObject().position.z).toBe(6);
     });
 
+    // 0x445F80 places Idle first; 0x44E8F0 makes Active again after a grind pass and Idle again
+    // after a production pass.
+    for (const [type, expected] of [
+        [A.BUILDUP, [1, 2, 3, 4, 5]],
+        [A.SPECIAL_GRINDING, [1, 2, 3, 4, 5]],
+        [A.PRODUCTION, [6, 1, 2, 3, 4]],
+    ] as const) {
+        for (const flips of [false, true]) {
+            test(`AC-R4 ${A[type]} hands over to Idle, damage flip during it: ${flips}`, () => {
+                const { building, frame, depths } = fixture();
+                frame(100);
+                building.currentAnimType = type;
+                if (flips) frame(40);
+                building.setAnimation(A.IDLE, 3);
+                expect(depths()).toEqual([...expected]);
+            });
+        }
+    }
+
+    test('damage fires stay in front of the highest layer of either order', () => {
+        const props = new BuildingAnimArtProps();
+        const names = ['IdleAnim', 'ActiveAnim', 'ActiveAnimTwo', 'ProductionAnim', 'SpecialAnim', 'SpecialAnimTwo', 'SuperAnim'];
+        props.read(new IniFile(`[T]\n${names.map((name, i) => `${name}=X${i}`).join('\n')}\n`).getSection('T') as any, {
+            hasObject: () => true,
+            getObject: (name: string) => ({ art: new IniFile(`[${name}]\n`).getSection(name) }),
+        } as any);
+        const ranks = [...props.getAll().values()].flat().flatMap((slot: any) => [slot.depthRank, slot.depthRankReplayed]);
+        expect(Math.max(...ranks)).toBe(names.length);
+        expect(props.getLayerCount()).toBe(names.length);
+    });
+
     for (const type of [A.PRODUCTION, A.SPECIAL_GRINDING, A.SUPER_CHARGE_START]) {
         test(`AC-R4 ${A[type]} restores placement depths only on start`, () => {
             const { building, frame, depths } = fixture();
