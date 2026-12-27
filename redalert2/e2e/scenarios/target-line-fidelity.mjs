@@ -26,12 +26,15 @@ import { gameSpeedState } from '../lib/browser.mjs';
 export const description =
     'The order line is 2 x zoom meshline wide (one retail px), palette index 8 toward a target, 25 ticks';
 
-const SAMPLE_EVERY_MS = 20;
 const SAMPLE_FOR_MS = 1600;
 const WIDTH_TOLERANCE = 1e-6;
 
-/** Poll the live order line inside the page: one row per tick-aligned poll. */
-const sampleLine = (page) => page.evaluate(async ([everyMs, forMs]) => {
+/**
+ * Record the live order line on every rendered frame. A timer poll between two
+ * frames pairs the new tick with the line of the old frame: on a machine at
+ * 10 frames per second that reads as a line held 6 ticks too long.
+ */
+const sampleLine = (page) => page.evaluate(async (forMs) => {
     const debug = window.__ra2debug;
     const targetLines = debug.targetLines;
     const game = debug.game;
@@ -41,8 +44,10 @@ const sampleLine = (page) => page.evaluate(async ([everyMs, forMs]) => {
     // MeshBasicMaterial, whose sRGB-encoded output is color.getHex().
     const screenHex = (c) => [c.r, c.g, c.b].reduce((hex, v) => (hex << 8) | Math.round(v * 255), 0);
     const rows = [];
-    const end = performance.now() + forMs;
-    while (performance.now() < end) {
+    const { scene } = debug.worldScene;
+    const afterRender = scene.onAfterRender;
+    scene.onAfterRender = function (...args) {
+        afterRender.apply(this, args);
         const objects = [...targetLines.unitLines.values()][0];
         rows.push({
             tick: game.currentTick,
@@ -53,10 +58,11 @@ const sampleLine = (page) => page.evaluate(async ([everyMs, forMs]) => {
             useDash: objects ? objects.line.material.uniforms.useDash.value : null,
             zoom: camera.zoom,
         });
-        await new Promise((resolve) => setTimeout(resolve, everyMs));
-    }
+    };
+    await new Promise((resolve) => setTimeout(resolve, forMs));
+    scene.onAfterRender = afterRender;
     return rows;
-}, [SAMPLE_EVERY_MS, SAMPLE_FOR_MS]);
+}, SAMPLE_FOR_MS);
 
 const paletteHex = (page, index) => page.evaluate(
     (i) => window.__ra2debug.theater.ovlPalette.getColorAsHex(i), index);
@@ -141,8 +147,8 @@ export async function run({ page, config, expect, table, section, log }) {
         // a gap of ten ticks between samples (757 -> 758 -> 761 … 772 -> 782 seen
         // 2026-11-25), so "first hidden" and "last seen" measure the sampler.
         // Every sample up to order + 24 must show the line; every sample from
-        // order + 27 on must not (the scene is read one render behind the sim tick,
-        // so +25/+26 may still show the last rendered frame). AC-8/AC-9 pin the
+        // order + 27 on must not (+25/+26 are the margin
+        // for the tick the order itself takes). AC-8/AC-9 pin the
         // exact 24/25 boundary in TargetLines.test.ts.
         const early = rows.filter((row) => row.tick - orderTick <= 24);
         const late = rows.filter((row) => row.tick - orderTick >= 27);
