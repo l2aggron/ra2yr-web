@@ -20,6 +20,7 @@ const VETERAN_ROF = 0.6;
 const OCCUPY_ROF = Math.fround(1.2);
 const BUNKER_ROF = Math.fround(1.3);
 
+const house = { rofMultiplier: 1, firepowerMultiplier: 1 };
 const promoted = { getVeteranRofMultiplier: () => VETERAN_ROF };
 
 function weapon(rof: number, gameObject: any, opts: { isSonic?: boolean; bunker?: boolean } = {}) {
@@ -27,7 +28,7 @@ function weapon(rof: number, gameObject: any, opts: { isSonic?: boolean; bunker?
     w.type = WeaponType.Primary;
     w.rules = { rof, isSonic: !!opts.isSonic };
     w.rangeBonus = 0;
-    w.gameObject = { owner: { rofMultiplier: 1, firepowerMultiplier: 1 }, ...gameObject };
+    w.gameObject = { owner: house, ...gameObject };
     if (opts.bunker) {
         w.bunkerRofMultiplier = BUNKER_ROF;
     }
@@ -36,7 +37,7 @@ function weapon(rof: number, gameObject: any, opts: { isSonic?: boolean; bunker?
 
 /** A Tank Bunker building holding `tank`; the building itself has no promotion. */
 function bunker(tank: any) {
-    return { isBuilding: () => true, veteranTrait: undefined, tankBunkerTrait: { getUnit: () => tank } };
+    return { isBuilding: () => true, veteranTrait: undefined, tankBunkerTrait: { getUnit: () => ({ owner: house, ...tank }) } };
 }
 
 function garrison(occupants: number) {
