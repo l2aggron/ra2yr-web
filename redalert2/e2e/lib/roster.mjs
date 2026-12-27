@@ -142,7 +142,7 @@ export const installRoster = (k) => {
     const me = debug.localPlayer;
     const OT = { aircraft: 1, building: 2, infantry: 3, vehicle: 7 };
     const st = {
-        subjects: [], dummies: [], hits: [], base: [], keep: new Set(), trackMove: false, phaseStart: 0,
+        subjects: [], dummies: [], hits: [], base: [], keep: new Set(), baseLost: [], trackMove: false, phaseStart: 0,
         block: null, destroyed: [],
     };
     const tileAt = (rx, ry) => game.map.tiles.getByMapCoords(rx, ry);
@@ -204,6 +204,13 @@ export const installRoster = (k) => {
             tick: game.currentTick - st.phaseStart, target: event.target.id,
             dummy: target ? target.index : -1, credit: carrier ? carrier.index : -1, from: obj.id, fromName: obj.name, amount: event.damageHitPoints,
         });
+    });
+
+    // The support base must outlive the run: without its power and factories the later verdicts are wrong.
+    game.events.subscribe(k.destroy, ({ target, attackerInfo }) => {
+        if (!st.keep.has(target.id) || !target.isBuilding?.()) return;
+        const by = attackerInfo?.obj;
+        st.baseLost.push(`${target.name} at tick ${game.currentTick} by ${by ? `${by.name} of ${by.owner?.name}` : 'nobody'}`);
     });
 
     const EFFECT_KEYS = ['isLocomotor', 'mindControl', 'temporal', 'parasite', 'psychedelic', 'electricAssault', 'bombDisarm', 'airstrike'];
@@ -295,6 +302,18 @@ export const installRoster = (k) => {
         },
 
         /** The support base: placed once, kept for the whole run. */
+        baseLost: () => st.baseLost,
+
+        /** The bots issue no new action; their order api stays, liftDummies uses it. */
+        muteBots() {
+            const bots = [...game.botManager.bots.values()];
+            for (const bot of bots) {
+                bot.onGameTick = () => {};
+                bot.onGameEvent = () => {};
+            }
+            return bots.length;
+        },
+
         placeBase(names) {
             const worker = game.getConstructionWorker(me);
             const a = anchor();

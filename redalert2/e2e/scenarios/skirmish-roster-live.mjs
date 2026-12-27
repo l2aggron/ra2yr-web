@@ -83,8 +83,11 @@ export async function run({ page, expect, section, log, table }) {
 }
 
 async function body({ page, expect, section, log, table, doc }) {
-    await page.evaluate(installRoster, { water: LandType.Water, damage: EventType.InflictDamage, zoneAir: ZoneType.Air });
+    await page.evaluate(installRoster, { water: LandType.Water, damage: EventType.InflictDamage, destroy: EventType.ObjectDestroy, zoneAir: ZoneType.Air });
     await revealMap(page);
+    // 2026-12-27: in the 270 s of the full run the live bot razed the base, the power went and the game ended.
+    const muted = await page.evaluate(() => window.__roster.muteBots());
+    expect(muted > 0, 'the bot is silent: it may not attack the cast or the base', { muted });
 
     const wanted = rosterTypes({ sides: SIDE, ids: IDS });
     const infos = await page.evaluate((rows) => window.__roster.classify(rows), wanted.map((row) => [row.id, row.kind]));
@@ -155,6 +158,8 @@ async function body({ page, expect, section, log, table, doc }) {
         const heading = `Skirmish roster, group ${group} of ${group + queue.length}: ${GROUP_NAMES[stage.cls]}`;
         const result = await runStage({ page, heading, expect, section, log, table, doc, stage, lay, block, byId, marked });
         marked = result.marked;
+        const lost = await page.evaluate(() => window.__roster.baseLost());
+        if (lost.length) { expect(false, `the support base stands after ${stage.name}`, lost); break; }
         if (result.stalled) { log(`  the run ends here: ${result.stalled}`); break; }
     }
 
