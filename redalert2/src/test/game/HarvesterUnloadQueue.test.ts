@@ -489,6 +489,26 @@ describe('the Chrono Miner warps to the refinery (5.5ah)', () => {
         expect(warps).toEqual([]);
     });
 
+    test('two refineries with blocked pads: it settles beside one (AC-3)', () => {
+        const w = world();
+        const second: any = { ...w.refinery, tile: w.tileAt(10, 26), centerTile: w.tileAt(12, 27) };
+        second.dockTrait = new DockTrait(second, w.game.map.tiles, 1, [{ x: 0, z: 0 } as any]);
+        w.owner.buildings.add(second);
+        w.harvester('A', PAD.rx, PAD.ry);
+        w.harvester('B', 13, 27);
+        const { unit, warps } = chronoMiner(w, 40, 24);
+        const task = new ReturnOreTask(w.game);
+        unit.unitOrderTrait.addTask(task);
+        task.onStart(unit);
+        for (let pass = 0; pass < 8; pass++) {
+            w.game.currentTick++;
+            expect(task.onTick(unit)).toBe(false);
+            tickMove(task, unit);
+            task.children.length = 0;
+        }
+        expect(warps.length).toBe(1);
+    });
+
     test('no route: the automatic return picks no refinery (AC-4)', () => {
         const w = world();
         const { unit, warps } = chronoMiner(w, 16, 21);

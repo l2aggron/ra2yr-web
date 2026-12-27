@@ -333,7 +333,10 @@ export class ReturnOreTask extends Task {
             this.isReachableRefinery(building, unit, islandIdMap))
             .sort((a: any, b: any) => rangeHelper.distance2(unit, a) - rangeHelper.distance2(unit, b));
         const closestRefinery = refineries[0];
-        const availableRefinery = refineries.find((refinery: any) => refinery.dockTrait.getAvailableDockCount() > 0);
+        // The dock this unit has reserved is its own, not a taken one: without this
+        // a waiter beside a blocked pad changes refinery on every pass.
+        const availableRefinery = refineries.find((refinery: any) => refinery.dockTrait.getAvailableDockCount() > 0 ||
+            refinery.dockTrait.hasReservedDockForUnit(unit));
         if (!availableRefinery ||
             (closestRefinery &&
                 rangeHelper.tileDistance(unit, availableRefinery.centerTile) -
@@ -380,6 +383,8 @@ export class ReturnOreTask extends Task {
         if (tile || !islandIdMap || this.isReachableRefinery(refinery, unit, islandIdMap)) {
             return tile;
         }
+        // ceiling: one island only, that of the first passable cell beside the refinery.
+        // If it is a closed pocket with no free cell, the miner waits where it is.
         const islandOf = (cell: any) => islandIdMap.get(cell, false);
         const besideRefinery = new RadialTileFinder(this.game.map.tiles, this.game.map.mapBounds, refinery.tile, refinery.getFoundation(), 1, 1, (cell: any) => islandOf(cell) !== undefined).getNextTile();
         return besideRefinery && this.findReachableQueueingTile(unit, refinery, {
