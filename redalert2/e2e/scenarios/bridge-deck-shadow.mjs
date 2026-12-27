@@ -174,6 +174,11 @@ const UNDER_RADIUS = 3.0;
  *  scaled by (tilePx / 67.1)^2 like SPEC-SHDW-23's floors. */
 const UNDER_MIN_EXPOSURE = 40;
 const UNDER_REFERENCE_TILE_PX = 67.1;
+// 5.5by: sprites that draw their own baked shadow: cast key, kind, type, exposure floor.
+const BAKED_CASTERS = [
+    ['underSoldier', 'infantry', 'E1', 15],
+    ['underBuilding', 'building', 'NALASR', UNDER_MIN_EXPOSURE],
+];
 /** Under-span act: deck cells tried per caster, nearest mid-span first. */
 const UNDER_TRIES = 8;
 /** Under-span act: a fresh caster's renderable and the shadow map need a few frames. */
@@ -819,7 +824,7 @@ const underCandidates = (page, tankName) => page.evaluate(([unitName, vehicleTyp
 }, [tankName, ObjectType.Vehicle]);
 
 /** Under-span act: (re)place cast member `key` -- a vehicle or a terrain object -- on `at`. */
-const placeUnder = (page, key, kind, typeName, at) => page.evaluate(([who, what, name, tile, vehicleType, terrainType]) => {
+const placeUnder = (page, key, kind, typeName, at) => page.evaluate(([who, what, name, tile, types]) => {
     const debug = window.__ra2debug;
     const game = debug.game;
     const cast = window.__e2eCast;
@@ -830,9 +835,11 @@ const placeUnder = (page, key, kind, typeName, at) => page.evaluate(([who, what,
         cast[who].dispose?.();
         delete cast[who];
     }
-    const object = what === 'vehicle'
-        ? game.createUnitForPlayer(game.rules.getObject(name, vehicleType), debug.localPlayer)
-        : game.createObject(terrainType, name);
+    const type = types[what];
+    const object = what === 'vehicle' || what === 'infantry'
+        ? game.createUnitForPlayer(game.rules.getObject(name, type), debug.localPlayer)
+        : game.createObject(type, name);
+    if (what === 'building') game.changeObjectOwner(object, debug.localPlayer);
     try {
         game.spawnObject(object, target);
     } catch (error) {
@@ -844,12 +851,15 @@ const placeUnder = (page, key, kind, typeName, at) => page.evaluate(([who, what,
         onBridge: !!object.onBridge, elev: object.tileElevation ?? 0,
         worldY: Number(object.position.worldPosition.y.toFixed(1)),
     };
-}, [key, kind, typeName, at, ObjectType.Vehicle, ObjectType.Terrain]);
+}, [key, kind, typeName, at, {
+    vehicle: ObjectType.Vehicle, infantry: ObjectType.Infantry, building: ObjectType.Building, terrain: ObjectType.Terrain,
+}]);
 
 /**
  * Under-span act: the four renders A-D (see the head of this file) around cast
- * member `who`, with `source` 'ground' (the `map_surface_shadow` receiver) or
- * 'trees' (the terrain layer's `map_terrain_layer_shadow` batches). Returns
+ * member `who`, with `source` 'ground' (the `map_surface_shadow` receiver),
+ * 'trees' (the terrain layer's `map_terrain_layer_shadow` batches) or 'baked'
+ * (the subject's own visible `baked_shadow` meshes). Returns
  * counts only.
  */
 const underReadback = (page, options) => page.evaluate(({ source, who, radiusTiles, threshold, leptonsPerTile }) => {
@@ -911,6 +921,10 @@ const underReadback = (page, options) => page.evaluate(({ source, who, radiusTil
     if (source === 'ground') {
         const ground = scene.getObjectByName('map_surface_shadow');
         if (ground) sources.push(ground);
+    } else if (source === 'baked') {
+        debug.renderableManager?.getRenderableByGameObject(subject)?.get3DObject?.()?.traverse((object) => {
+            if (object.name === 'baked_shadow' && object.visible) sources.push(object);
+        });
     } else {
         scene.traverse((object) => { if (object.name === 'map_terrain_layer_shadow') sources.push(object); });
     }
@@ -1224,7 +1238,7 @@ export async function run({ page, expect, table, section, log, sample, config })
         /** Place `kind` on the candidates in turn until its shadow under the
          *  deck sprite clears the exposure floor. Where to stand is staging;
          *  the verdict below is measured once, on the cell this picks. */
-        const pickCell = async (key, kind, typeName, source, skip) => {
+        const pickCell = async (key, kind, typeName, source, skip, minExposure = UNDER_MIN_EXPOSURE) => {
             const tries = [];
             let pick = null;
             for (const cell of under.candidates.filter((c) => !skip(c)).slice(0, UNDER_TRIES)) {
@@ -1236,7 +1250,7 @@ export async function run({ page, expect, table, section, log, sample, config })
                     leptonsPerTile: LEPTONS_PER_TILE,
                 });
                 expect(!shot.error, `5.5ad: ${typeName} projects inside the world viewport`, shot);
-                const floor = UNDER_MIN_EXPOSURE * (shot.tilePx / UNDER_REFERENCE_TILE_PX) ** 2;
+                const floor = minExposure * (shot.tilePx / UNDER_REFERENCE_TILE_PX) ** 2;
                 tries.push({ cell: `${cell.rx},${cell.ry}`, z: cell.z, land: cell.land, ...shot.counts,
                     floor: Number(floor.toFixed(1)), onBridge: placed.onBridge, elev: placed.elev });
                 if (shot.counts.exposure >= floor) { pick = { cell, placed, shot, floor }; break; }
@@ -1307,11 +1321,30 @@ export async function run({ page, expect, table, section, log, sample, config })
                     mask: treeShot.counts.mask, slotOverride });
             await page.waitForTimeout(1500);
         }
+
+        // -------------------- 5.5by AC-6: sprites with a baked shadow of their own
+        section('5.5by AC-6: a soldier and a building on the ground under the span');
+        for (const [key, kind, typeName, minExposure] of BAKED_CASTERS) {
+            await caption(page, `yr-under-bridge-baked-shadows | AC-6\n${typeName} on the ground under the high span:`
+                + ' no baked shadow on the deck sprite');
+            const { pick, tries } = await pickCell(key, kind, typeName, 'baked', (c) => [tankCell, treePick.pick?.cell].some((other) =>
+                other && Math.max(Math.abs(c.rx - other.rx), Math.abs(c.ry - other.ry)) <= 1), minExposure);
+            expect(pick !== null, `5.5by staging: a deck cell where the baked shadow of ${typeName} lies under the deck sprite`, tries);
+            if (!pick) continue;
+            log(`  ${typeName}: ${JSON.stringify({ ...pick.shot.counts, sources: pick.shot.sources })}`);
+            expect(pick.placed.onBridge === false && pick.placed.elev === 0,
+                `5.5by: ${typeName} stands on the ground under the deck`, pick.placed);
+            expect(pick.shot.counts.onDeck === 0,
+                `5.5by AC-6: the baked shadow of ${typeName} changes 0 pixels of the deck sprite above it`,
+                { ...pick.shot.counts, slotOverride });
+            await page.waitForTimeout(1500);
+            await phase(`5.5by ${typeName}`);
+        }
         // Off the stage before the drive: their shadows would land in the
         // moving act's ground discs.
         await page.evaluate(() => {
             const cast = window.__e2eCast;
-            for (const key of ['underTank', 'underTree']) {
+            for (const key of ['underTank', 'underTree', 'underSoldier', 'underBuilding']) {
                 const object = cast[key];
                 if (!object) continue;
                 if (object.isSpawned) cast.game.unspawnObject(object);

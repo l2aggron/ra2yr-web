@@ -9,6 +9,7 @@ import { MapSpriteTranslation } from "@/engine/renderable/MapSpriteTranslation";
 import { SimpleRunner } from "@/engine/animation/SimpleRunner";
 import { MathUtils } from "@/engine/gfx/MathUtils";
 import { Coords } from "@/game/Coords";
+import { setBucketRenderOrder } from "@/engine/renderable/entity/unit/bridgeRenderOrder";
 import * as THREE from 'three';
 interface ObjectArt {
     paletteType: string;
@@ -207,9 +208,7 @@ export class Anim {
             if (this.bridgeBucket && mainObj3D) {
                 // Only the draw order moves; depthTest and transparent stay as
                 // the sprite made them. Batches key on renderOrder (MeshBatchManager).
-                mainObj3D.traverse((object) => {
-                    object.renderOrder = this.bridgeBucket;
-                });
+                setBucketRenderOrder(mainObj3D, this.bridgeBucket);
             }
             if (mainObj3D) {
                 container.add(mainObj3D);

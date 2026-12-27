@@ -25,7 +25,7 @@ import * as HarvesterTrait from "@/game/gameobject/trait/HarvesterTrait";
 import * as DeathType from "@/game/gameobject/common/DeathType";
 import * as FacingUtil from "@/game/gameobject/unit/FacingUtil";
 import * as ZoneType from "@/game/gameobject/unit/ZoneType";
-import { bridgeBucketIfChanged, BridgeBucketMemo, DeckNeighbourhood } from "@/engine/renderable/entity/unit/bridgeRenderOrder";
+import { bridgeBucketIfChanged, BridgeBucketMemo, DeckNeighbourhood, setBucketRenderOrder } from "@/engine/renderable/entity/unit/bridgeRenderOrder";
 import * as GameSpeed from "@/game/GameSpeed";
 import * as BoxIntersectObject3D from "@/engine/renderable/entity/BoxIntersectObject3D";
 import * as RotorHelper from "@/engine/renderable/entity/unit/RotorHelper";
@@ -846,9 +846,9 @@ export class Vehicle {
             return;
         }
         this.lastBridgeRenderOrder = renderOrder;
-        this.mainObj?.traverse((object) => {
-            object.renderOrder = renderOrder;
-        });
+        if (this.mainObj) {
+            setBucketRenderOrder(this.mainObj, renderOrder);
+        }
     }
     computeSpriteAnchorOffset(e) {
         var t = this.objectArt.getDrawOffset();

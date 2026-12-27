@@ -248,6 +248,9 @@ export class Projectile {
                     renderable.setBatchPalettes(this.paletteRemaps);
                 }
                 renderable.setExtraLight(this.extraLight);
+                // ceiling: the shadow flies with the bullet. Retail drops it to the ground, or to
+                // the deck under a bullet above one (0x468090); then it can take the caster's slot.
+                renderable.drawShadowOverDecks();
                 renderable.create3DObject();
                 this.shpRenderable = renderable;
                 parent.add(renderable.get3DObject());

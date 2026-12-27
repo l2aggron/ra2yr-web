@@ -67,6 +67,11 @@ export const SHADOW_SLOT_OFFSET = 0.5;
  */
 export const SHADOW_BATCH_SLOT_OFFSET = 0.25;
 /**
+ * Slot offset of a sprite's own baked shadow (ShadowRenderable): after the bodies
+ * of its bucket and the ground receiver (0.5), before the high-bridge deck (1).
+ */
+export const BAKED_SHADOW_SLOT_OFFSET = 0.75;
+/**
  * Render order of the batched overlay layer (MapRenderable) and of a low
  * bridge's sprite. A high bridge's baked shadow draws in this layer's shadow
  * slot (SPEC-SHDW-29).
@@ -140,6 +145,7 @@ export function drawInCasterSlot(
     const material = mesh.material as THREE.Material;
     if (readShadowSlotOverride() === LEGACY_SLOT_OVERRIDE) {
         material.transparent = true;
+        mesh.userData.casterSlotOffset = 0;
         mesh.renderOrder = legacyRenderOrder;
         return;
     }
@@ -152,7 +158,15 @@ export function drawInCasterSlot(
     material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor;
     material.premultipliedAlpha = false;
     material.depthWrite = depthWrite;
+    mesh.userData.casterSlotOffset = slotOffset;
     mesh.renderOrder = casterRenderOrder + slotOffset;
+}
+
+/** Puts a caster's meshes in render bucket `order`; its shadows keep their slot inside the bucket. */
+export function setBucketRenderOrder(root: THREE.Object3D, order: number): void {
+    root.traverse((object) => {
+        object.renderOrder = order + (object.userData.casterSlotOffset ?? 0);
+    });
 }
 
 /** Restores the pre-fix, flag-keyed bucket so an e2e run can be watched red. */

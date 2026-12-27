@@ -11,7 +11,7 @@ import { AnimProps } from "@/engine/AnimProps";
 import { IniSection } from "@/data/IniSection";
 import * as sequenceMap from "@/game/gameobject/infantry/sequenceMap";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
-import { bridgeBucketIfChanged, BridgeBucketMemo, DeckNeighbourhood } from "@/engine/renderable/entity/unit/bridgeRenderOrder";
+import { bridgeBucketIfChanged, BridgeBucketMemo, DeckNeighbourhood, setBucketRenderOrder } from "@/engine/renderable/entity/unit/bridgeRenderOrder";
 import { StanceType } from "@/game/gameobject/infantry/StanceType";
 import { SequenceType } from "@/game/art/SequenceType";
 import * as math from "@/util/math";
@@ -569,9 +569,9 @@ export class Infantry {
             return;
         }
         this.lastBridgeRenderOrder = renderOrder;
-        this.mainObject?.traverse((object) => {
-            object.renderOrder = renderOrder;
-        });
+        if (this.mainObject) {
+            setBucketRenderOrder(this.mainObject, renderOrder);
+        }
     }
     createMainObject(art: any): THREE.Object3D {
         let image;

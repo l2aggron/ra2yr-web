@@ -126,6 +126,10 @@ export class ShpRenderable {
     }): void {
         this.shadowRenderable?.setOffsetShift(shift);
     }
+    /** See ShadowRenderable.drawOverDecks; a no-op without a shadow. */
+    drawShadowOverDecks(): void {
+        this.shadowRenderable?.drawOverDecks();
+    }
     setShadowVisible(visible: boolean): void {
         this.shadowRenderable?.setVisible(visible);
     }

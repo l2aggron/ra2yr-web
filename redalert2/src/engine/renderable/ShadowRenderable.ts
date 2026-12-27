@@ -3,6 +3,7 @@ import { ShpBuilder } from "@/engine/renderable/builder/ShpBuilder";
 import { Coords } from "@/game/Coords";
 import { IsoCoords } from "@/engine/IsoCoords";
 import { MAGIC_OFFSET } from "@/engine/renderable/entity/map/MapSurface";
+import { BAKED_SHADOW_SLOT_OFFSET, drawInCasterSlot } from "@/engine/renderable/entity/unit/bridgeRenderOrder";
 import * as THREE from "three";
 export class ShadowRenderable {
     private static shadowPalette: Palette;
@@ -21,6 +22,7 @@ export class ShadowRenderable {
     private object3d?: THREE.Object3D;
     private shpSize?: number;
     private offsetShift = { x: 0, y: 0 };
+    private inCasterSlot = true;
     static getOrCreateShadowPalette(): Palette {
         let palette = ShadowRenderable.shadowPalette;
         if (!palette) {
@@ -71,6 +73,13 @@ export class ShadowRenderable {
         }
         this.offsetShift = { x: shift.x, y: shift.y };
     }
+    /** Leaves the shadow in three's transparent list, over every deck. Only before create3DObject. */
+    drawOverDecks(): void {
+        if (this.object3d) {
+            throw new Error("The draw slot can only be set before calling create3DObject()");
+        }
+        this.inCasterSlot = false;
+    }
     setBaseFrame(frameNo: number): void {
         this.baseFrameNo = frameNo;
         if (this.builder) {
@@ -119,6 +128,12 @@ export class ShadowRenderable {
             object.visible = this.visible && this.frameHasShadowData(shadowFrameNo);
             object.position.y += MAGIC_OFFSET / 5;
             object.updateMatrix();
+            object.name = "baked_shadow";
+            if (this.inCasterSlot) {
+                // The batched material is shared, but its key holds the shadow palette:
+                // only shadows of this SHP use it, and all want the same state.
+                drawInCasterSlot(object, 0, 0, { slotOffset: BAKED_SHADOW_SLOT_OFFSET, depthWrite: true });
+            }
             this.builder = builder;
             this.object3d = object;
         }
