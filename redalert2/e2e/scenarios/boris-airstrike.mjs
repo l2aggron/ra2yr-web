@@ -358,6 +358,9 @@ const beamFrame = () => new Promise((resolve, reject) => {
     }
 });
 
+/** At least half of the flare's drawn area changed towards red (beamFrame). */
+const flareShows = ({ flare, flareArea }) => flareArea > 0 && flare >= flareArea / 2;
+
 /** Everything the strike, its target and the renderer say at one instant. */
 const strikeProbe = ([targetKey, missileType]) => {
     const debug = window.__ra2debug;
@@ -1047,7 +1050,7 @@ export async function run({ page, expect, table, section, log }) {
         const painting = await page.evaluate(beamFrame);
         expect(painting.count === 1 && painting.framed && painting.red.every(n => n >= 3),
             'AC-7 both ends framed and at least half the predicted red change along each of the first three quarters', painting);
-        expect(painting.b?.y > painting.a?.y && painting.flareArea > 0 && painting.flare >= painting.flareArea / 2,
+        expect(painting.b?.y > painting.a?.y && flareShows(painting),
             'AC-6 target A is above Boris and at least half of the flare\'s area turns red over the building',
             { ...painting, margin: painting.flare - painting.flareArea / 2 });
         await caption(page, 'AC-5: two missiles per MiG in one tick\nWatch both planes turn over the building and head back to their entry side');
@@ -1212,7 +1215,7 @@ export async function run({ page, expect, table, section, log }) {
     const held = await page.evaluate(beamFrame);
     const spent = new Set(strike2.flatMap(row => row.planeIds.filter((id, i) => row.ammo[i] === 0)));
     expect(spent.size === 4 && last2.targetAlive && last2.strikeTarget === (await castIds(page)).targetA
-        && held.count === 1 && held.framed && held.red.every(n => n >= 3) && (held.b.y <= held.a.y || held.flare >= 2),
+        && held.count === 1 && held.framed && held.red.every(n => n >= 3) && (held.b.y <= held.a.y || flareShows(held)),
         'AC-4 the surviving building still has its beam after the team leaves', { spent: [...spent], held, last2 });
     await page.evaluate(() => {
         const { game, targetA } = window.__e2eCast;
