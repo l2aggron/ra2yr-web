@@ -1,5 +1,4 @@
 import { NotifyDamage } from "@/game/gameobject/trait/interface/NotifyDamage";
-import { LandType } from "@/game/type/LandType";
 import { NotifySpawn } from "@/game/gameobject/trait/interface/NotifySpawn";
 import { NotifyUnspawn } from "@/game/gameobject/trait/interface/NotifyUnspawn";
 import { CardinalTileFinder } from "@/game/map/tileFinder/CardinalTileFinder";
@@ -23,15 +22,13 @@ export class WallTrait implements NotifyDamage, NotifySpawn, NotifyUnspawn {
             const linkedDamage = Math.floor(damage / 2);
             if (linkedDamage) {
                 for (const tile of context.map.tiles.getAllNeighbourTiles(gameObject.tile)) {
-                    if (tile.landType === LandType.Wall) {
-                        const wall = context.map.getObjectsOnTile(tile).find((obj: any) => (obj.isBuilding() || obj.isOverlay()) && obj.wallTrait);
-                        if (wall) {
-                            wall.wallTrait.linkedDamageHandled = true;
-                            wall.healthTrait.inflictDamage(linkedDamage, source, context);
-                            wall.wallTrait.linkedDamageHandled = false;
-                            if (!wall.healthTrait.health) {
-                                context.destroyObject(wall, source);
-                            }
+                    const wall = context.map.getObjectsOnTile(tile).find((obj: any) => (obj.isBuilding() || obj.isOverlay()) && obj.wallTrait);
+                    if (wall) {
+                        wall.wallTrait.linkedDamageHandled = true;
+                        wall.healthTrait.inflictDamage(linkedDamage, source, context);
+                        wall.wallTrait.linkedDamageHandled = false;
+                        if (!wall.healthTrait.health) {
+                            context.destroyObject(wall, source);
                         }
                     }
                 }

@@ -1,6 +1,5 @@
 import { NotifyTick } from './interface/NotifyTick';
 import { RadialTileFinder } from '@/game/map/tileFinder/RadialTileFinder';
-import { LandType } from '@/game/type/LandType';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { OreSpread } from '@/game/map/OreSpread';
 import { OverlayTibType } from '@/engine/type/OverlayTibType';
@@ -42,7 +41,7 @@ export class TiberiumTreeTrait {
                 world.spawnObject(overlay, targetTile);
                 return;
             }
-            finder = new RadialTileFinder(world.map.tiles, world.map.mapBounds, tile, { width: 1, height: 1 }, radius, radius, (tile) => tile.landType === LandType.Tiberium);
+            finder = new RadialTileFinder(world.map.tiles, world.map.mapBounds, tile, { width: 1, height: 1 }, radius, radius, () => true);
             let existingTiberium;
             while (!existingTiberium) {
                 const nextTile = finder.getNextTile();

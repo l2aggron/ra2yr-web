@@ -10,6 +10,7 @@ import { OccupationBits } from "@/game/rules/TerrainRules";
 import { MapBounds } from "@/game/map/MapBounds";
 import { Rules } from "@/game/rules/Rules";
 import { crushesAllWalls } from "@/game/gameobject/unit/crush";
+import { isWallObject } from "@/game/map/TileOccupation";
 interface GameObject {
     tile: Tile;
     onBridge?: boolean;
@@ -482,7 +483,9 @@ export class Terrain {
         let landType = bridgeLevel ? tile.onBridgeLandType : tile.landType;
         if (landType === undefined)
             return 0;
-        if (landType === LandType.Wall && speedType === SpeedType.Track) {
+        if (!bridgeLevel && speedType === SpeedType.Track &&
+            (landType === LandType.Wall || (landType === LandType.Rock && tile.belowCliff &&
+                this.tileOccupation.getObjectsOnTile(tile).some(isWallObject)))) {
             landType = getLandType(tile.terrainType);
         }
         const landRules = this.rules.getLandRules(landType);

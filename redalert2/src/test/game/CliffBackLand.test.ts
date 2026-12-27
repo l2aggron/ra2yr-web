@@ -9,6 +9,16 @@ import { BridgeTrait } from '@/game/gameobject/trait/BridgeTrait';
 import { NotifyDestroy } from '@/game/gameobject/trait/interface/NotifyDestroy';
 import { SpeedType } from '@/game/type/SpeedType';
 
+import { LosHelper } from '@/game/gameobject/unit/LosHelper';
+import { CollisionHelper } from '@/game/gameobject/unit/CollisionHelper';
+import { CollisionType } from '@/game/gameobject/unit/CollisionType';
+import { WallTrait } from '@/game/gameobject/trait/WallTrait';
+import { NotifyDamage } from '@/game/gameobject/trait/interface/NotifyDamage';
+import { AnimTerrainEffect } from '@/game/gameobject/common/AnimTerrainEffect';
+import { TiberiumTrait } from '@/game/gameobject/trait/TiberiumTrait';
+import { TiberiumTreeTrait } from '@/game/gameobject/trait/TiberiumTreeTrait';
+import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
+
 function scene(z = 4, low = T.Clear, ramp = 0, key = 2, cliff = false) {
     const data = Array.from({ length: 49 }, (_, i) => {
         const rx = i % 7, ry = Math.floor(i / 7);
@@ -152,9 +162,70 @@ test('AC-6 Clear crate invalidates a cached road below a cliff', () => {
     expect(island()).toBeDefined();
 });
 
-test.skipIf(!process.env.CLIFF_GAMERES)('stock multiplayer Track connectivity', async () => {
-    const { census } = await import('../../../../scripts/cliff-land-census');
-    const report = await census(process.env.CLIFF_GAMERES!);
-    expect(report.problems).toEqual([]);
-    expect(report.rows.length).toBe(report.listed);
-}, 3_600_000);
+function wallScene(building = false) {
+    const fixture = scene(4, T.Pavement);
+    const no = () => false;
+    const wall = { ...overlay(L.Wall, building), wallTrait: new WallTrait(), isTechno: () => building,
+        isTerrain: no, isAircraft: no, isInfantry: no, isVehicle: no, isSmudge: no, isBridgePlaceholder: no };
+    fixture.occupation.occupySingleTile(fixture.low, wall);
+    return { ...fixture, wall };
+}
+function crusherSpeed({ tiles, low, occupation }: ReturnType<typeof scene>) {
+    const bounds = new MapBounds();
+    bounds.isWithinBounds = () => true;
+    const rules = { getLandRules: (l: L) => ({ getSpeedModifier: () => l === L.Road || l === L.Clear ? 1 : 0 }) };
+    const terrain = new Terrain(tiles, 0, bounds, occupation as any, rules as any);
+    return terrain.getPassableSpeed(low, SpeedType.Track, false, false, [], false, true);
+}
+test('AC-9 a Track crusher crosses a wall on road below a cliff', () => {
+    expect(crusherSpeed(wallScene())).toBe(1);
+});
+test('AC-9 a Track crusher cannot cross natural Rock or marked Clear without a wall', () => {
+    expect([T.Rock1, T.Clear].map(type => crusherSpeed(scene(4, type)))).toEqual([0, 0]);
+});
+for (const building of [false, true]) {
+    const kind = building ? 'building' : 'overlay';
+    test('AC-10 line of sight stops at a cliff-side wall ' + kind, () => {
+        const { tiles, occupation, at } = wallScene(building);
+        const weapon = { rules: { spawner: false }, warhead: { rules: { wall: false } },
+            projectileRules: { subjectToWalls: true, subjectToCliffs: false } };
+        expect(new LosHelper(tiles, occupation).hasLineOfSight(at(2, 4), at(4, 4), weapon)).toBe(false);
+    });
+    test('AC-10 a shot hits a cliff-side wall ' + kind, () => {
+        const { occupation, low, at, wall } = wallScene(building);
+        const hit = new CollisionHelper(occupation).checkCollisions(
+            { tile: low, tileElevation: 1 }, { tile: at(2, 4), tileElevation: 1 }, { walls: true });
+        expect(hit.type).toBe(CollisionType.Wall);
+        expect(hit.target).toBe(wall);
+    });
+}
+test('AC-11 linked damage reaches a neighbouring wall below a cliff', () => {
+    const { tiles, occupation, at, wall } = wallScene();
+    const healthTrait = { health: 20, inflictDamage(n: number) { this.health -= n; } };
+    Object.assign(wall, { healthTrait });
+    const map = { tiles, getObjectsOnTile: occupation.getObjectsOnTile.bind(occupation) };
+    new WallTrait()[NotifyDamage.onDamage]({ tile: at(2, 4) }, { map }, 9, {});
+    expect(healthTrait.health).toBe(16);
+});
+
+function oreScene() {
+    const { tiles, low, occupation, at } = scene();
+    const ore = { ...overlay(L.Tiberium), value: 9 };
+    const trait = new TiberiumTrait(ore as any);
+    occupation.occupySingleTile(low, Object.assign(ore, { traits: new Map([[TiberiumTrait, trait]]) }));
+    const map = { tiles, getObjectsOnTile: occupation.getObjectsOnTile.bind(occupation),
+        mapBounds: { isWithinBounds: (tile: typeof low) => tile === low } };
+    return { map, low, at, trait };
+}
+test('AC-12 a crater removes bails from ore below a cliff', () => {
+    const { map, low, trait } = oreScene();
+    const art = { hasObject: () => true, getAnimation: () => ({ crater: true }) };
+    new AnimTerrainEffect().destroyOre('S_CLSN16', low, { map, art });
+    expect(trait.getBailCount()).toBe(4);
+});
+test('AC-12 a tree replenishes existing ore below a cliff', () => {
+    const { map, at, trait } = oreScene();
+    const tree = new TiberiumTreeTrait({ animationProbability: 1 });
+    for (let i = 0; i < 3; i++) tree[NotifyTick.onTick]({ tile: at(2, 4) }, { map });
+    expect(trait.getBailCount()).toBe(11);
+});

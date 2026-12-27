@@ -4,8 +4,7 @@ import { LandType } from "@/game/type/LandType";
 import { TiberiumTrait } from "@/game/gameobject/trait/TiberiumTrait";
 export class AnimTerrainEffect {
     destroyOre(animationId: string, tile: any, game: any): void {
-        if (tile.landType === LandType.Tiberium &&
-            (game.art.hasObject(animationId, ObjectType.Animation)
+        if ((game.art.hasObject(animationId, ObjectType.Animation)
                 ? game.art.getAnimation(animationId)
                 : undefined)?.crater) {
             const tiberiumObject = game.map

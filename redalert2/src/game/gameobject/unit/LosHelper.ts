@@ -1,6 +1,8 @@
 import { bresenham } from '@/util/bresenham';
 import { LandType } from '@/game/type/LandType';
+import { isWallObject } from '@/game/map/TileOccupation';
 interface TileOccupation {
+    getObjectsOnTile(tile: any): any[];
     getBridgeOnTile(tile: any): any;
 }
 interface Tiles {
@@ -57,7 +59,7 @@ export class LosHelper {
                 const tile = this.tiles.getByMapCoords(x, y);
                 if (!tile)
                     return false;
-                if (!ignoreWalls && tile.landType === LandType.Wall)
+                if (!ignoreWalls && this.tileOccupation.getObjectsOnTile(tile).some(isWallObject))
                     return false;
                 if (checkCliffs) {
                     if (tile.landType === LandType.Cliff) {

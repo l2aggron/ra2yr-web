@@ -3,6 +3,7 @@ import { LandType } from '@/game/type/LandType';
 import { CollisionType } from '@/game/gameobject/unit/CollisionType';
 import { ZoneType } from '@/game/gameobject/unit/ZoneType';
 import { deckBridgeOnTile, hasDeck } from '@/game/map/bridgeLevel';
+import { isWallObject } from '@/game/map/TileOccupation';
 interface TileOccupation {
     getObjectsOnTile(tile: any): any[];
     getBridgeOnTile(tile: any): any;
@@ -30,13 +31,13 @@ export class CollisionHelper {
         for (const obj of this.tileOccupation.getObjectsOnTile(sourceTile)) {
             if (obj.isOverlay() && obj.isBridge())
                 bridge = obj;
-            if (obj.isOverlay() && obj.wallTrait)
+            if (options.walls && isWallObject(obj))
                 wall = obj;
             if (obj.isTechno() && !obj.isDestroyed)
                 unit = obj;
         }
         if (options.walls) {
-            if (source.tileElevation <= 2 && sourceTile.landType === LandType.Wall) {
+            if (source.tileElevation <= 2 && wall) {
                 return { type: CollisionType.Wall, target: wall };
             }
             if (options.units &&

@@ -1,6 +1,9 @@
 import { LandType, getLandType } from '@/game/type/LandType';
 import { EventDispatcher } from '@/util/event';
 import { ZoneType, getZoneType } from '@/game/gameobject/unit/ZoneType';
+export function isWallObject(obj: any): boolean {
+    return !!obj.rules?.wall && (obj.isOverlay() || obj.isBuilding());
+}
 export enum LayerType {
     All = 0,
     Ground = 1,
@@ -89,7 +92,7 @@ export class TileOccupation {
     computeTileLandType(tile: any): LandType {
         const baseLandType = getLandType(tile.terrainType, tile.belowCliff);
         for (const obj of this.tileOccupation[tile.rx]?.[tile.ry] ?? []) {
-            if ((obj.isOverlay() || obj.isBuilding()) && obj.rules.wall) {
+            if (isWallObject(obj)) {
                 return tile.belowCliff ? LandType.Rock : LandType.Wall;
             }
             if (!obj.isOverlay()) continue;
