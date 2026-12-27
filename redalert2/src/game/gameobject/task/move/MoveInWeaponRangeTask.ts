@@ -185,7 +185,12 @@ export class MoveInWeaponRangeTask extends MoveTask {
     private pickFireLocation(unit: any): Tile {
         const tile = this.targetTileOf(this.target);
         const movingTarget = this.target instanceof GameObject && this.target.isUnit();
-        const centre = movingTarget ? this.closeRangeTargetCoords() : this.cellCentre(tile.rx, tile.ry);
+        let centre = movingTarget ? this.closeRangeTargetCoords() : this.cellCentre(tile.rx, tile.ry);
+        if (this.target instanceof GameObject && this.target.isBuilding()) {
+            // BuildingClass::GetCoords 0x447AC0: the middle of the foundation, not of centerTile.
+            const { rx, ry } = this.target.tile;
+            centre = new Vector2(rx, ry).multiplyScalar(Coords.LEPTONS_PER_TILE).add((this.target as any).getFoundationCenterOffset());
+        }
         const destination = movingTarget ? navCom(this.target) : undefined;
         const ref = destination ? this.cellCentre(destination.rx, destination.ry) : unit.position.getMapPosition();
         const { tiles, mapBounds } = this.game.map;
@@ -626,6 +631,14 @@ export class MoveInWeaponRangeTask extends MoveTask {
         }
         if (this.shouldAirStrafe(unit) && !this.isCancelling()) {
             this.updateFireLocation(unit);
+            // The target left while the plane was on its way. Retail hovers until the next pick;
+            // MoveTask would count the arrival as a failed move and AttackTask would give up.
+            if (unit.tile === this.fireLocation &&
+                unit.moveTrait.moveState === MoveState.ReachedNextWaypoint &&
+                !this.isCloseEnoughToDest(unit, unit.tile)) {
+                unit.moveTrait.velocity.set(0, 0, 0);
+                return false;
+            }
         }
         if (this.isBombingRun(unit) &&
             !this.isCancelling() &&

@@ -1,6 +1,8 @@
 import "@/game/GameFactory";
 import { expect, test } from "bun:test";
+import { Building } from "@/game/gameobject/Building";
 import { Vehicle } from "@/game/gameobject/Vehicle";
+import { MoveState } from "@/game/gameobject/trait/MoveTrait";
 import { MoveInWeaponRangeTask } from "@/game/gameobject/task/move/MoveInWeaponRangeTask";
 import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
 import { Vector2 } from "@/game/math/Vector2";
@@ -41,7 +43,7 @@ function fixture(draws: number[], x = 10, rot = 2) {
         game.world.task.onTick(plane);
         return game.world.task.targetTile;
     }
-    return { game, task, tick, weapon };
+    return { game, task, tick, weapon, plane: plane as any };
 }
 
 for (const [draw, y] of [[49, 30], [50, 32]]) {
@@ -81,6 +83,30 @@ test("AC-2 a report that the same target moved keeps the location until the dead
     task.retarget((task as any).target, false);
     expect(tick(11)).toBe(first);
     expect(game.calls).toHaveLength(3);
+});
+
+test("AC-2 a plane that arrives out of range hovers until the next pick", () => {
+    const { tick, task, plane, game } = fixture([0]);
+    plane.tile = tick();
+    let stopped = 0;
+    plane.moveTrait = { locomotor: {}, moveState: MoveState.ReachedNextWaypoint, isDisabled: () => false,
+        velocity: { set: () => stopped++ } };
+    task.isCloseEnoughToDest = () => false;
+    game.currentTick = 20;
+    expect(task.onTick(plane)).toBe(false);
+    expect(stopped).toBe(1);
+    expect((task as any).targetTile).toBe(plane.tile);
+    expect(game.calls).toHaveLength(3);
+});
+
+test("AC-1 the ring of a 2x2 building runs round the middle of its foundation", () => {
+    const { tick, task } = fixture([0]);
+    const target = Object.assign(Object.create(Building.prototype), {
+        position: { tile: cell(30), worldPosition: { x: 7936, y: 0, z: 7936 } }, centerTile: cell(30), getFoundation: () => ({ width: 2, height: 2 }),
+    });
+    task.retarget(target, false);
+    // The middle is x 7936; 1280 leptons west of it is x 6656, the edge of cell 26.
+    expect(tick().rx).toBe(26);
 });
 
 test("AC-4 flies outward on its own side inside the ring", () => {
