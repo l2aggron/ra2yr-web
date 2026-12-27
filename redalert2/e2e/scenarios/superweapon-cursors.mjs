@@ -18,6 +18,7 @@ import {
 } from '../lib/game.mjs';
 import { arm, hoverAt, dropMode, nudgePointer } from '../lib/superweapon.mjs';
 import { lockPointer } from '../lib/layout.mjs';
+import { offPhase } from '../lib/cursor.mjs';
 import { PointerType } from '../../src/engine/type/PointerType.ts';
 
 export const description =
@@ -300,28 +301,22 @@ export async function run({ page, config, expect, table, section, log }) {
         const types = [...new Set(rows.map((row) => row.type))];
         const ticks = rows.at(-1).tick - rows[0].tick;
         const steps = frames.slice(1).filter((frame, i) => frame !== frames[i]).length;
-        const transitions = frames.slice(1)
-            .map((frame, i) => ({ delta: frame - frames[i], frame }))
-            .filter(({ delta, frame }) => delta !== 0 && delta !== 1 && frame !== first)
-            .map(({ delta }) => delta);
         // A one-frame block (NoSell 149, NoRepair 190) has nothing to loop:
         // first === last would otherwise count every sample as a wrap.
         const wraps = first === last
             ? null
             : frames.slice(1).filter((frame, i) => frame === first && frames[i] === last).length;
-        const restarts = frames.slice(1)
-            .filter((frame, i) => frame === first && frames[i] !== last && frames[i] !== first).length;
         const row = {
             cursor: label, expected: `${first}..${last}`, type: types.join('/'),
             min: Math.min(...frames), max: Math.max(...frames),
             distinct: seen.length, ofBlock: last - first + 1,
-            wraps, restarts,
+            wraps,
             ticks, ticksPerFrame: steps ? Number((ticks / steps).toFixed(2)) : null,
             pass: types.length === 1 && types[0] === expectedType
                 && Math.min(...frames) >= first && Math.max(...frames) <= last,
         };
         summary.push(row);
-        return { rows, frames, seen, types, transitions, row };
+        return { rows, frames, seen, types, row };
     };
 
     // --- 4. every superweapon's own block, one after another ------------------
@@ -355,18 +350,14 @@ export async function run({ page, config, expect, table, section, log }) {
         expect(watched.seen.length === last - first + 1,
             `${weapon.label}: all ${last - first + 1} frames of the block are drawn`,
             { seen: watched.seen.join(' '), expected: `${first}..${last}` });
-        expect(watched.transitions.length === 0,
-            `${weapon.label}: the animation steps by one and only ever returns to ${first}, never past ${last}`,
-            { badTransitions: watched.transitions, frames: watched.frames.join(' ') });
         if (first === last) {
             expect(watched.frames.every(frame => frame === first),
                 `${weapon.label}: Interval zero holds frame ${first}`, watched.row);
         } else {
-            const elapsed = (watched.rows.at(-1).t - watched.rows[0].t) * 1000;
-            const steps = watched.frames.slice(1).filter((frame, i) => frame !== watched.frames[i]).length;
-            // Sampling starts partway through a frame, so either adjacent integer is valid.
-            expect(watched.row.wraps > 0 && watched.row.restarts === 0 && Math.abs(steps - elapsed / 64) <= 1,
-                `${weapon.label}: loops at 64 ms per frame`, { elapsed, steps, ...watched.row });
+            const off = offPhase(watched.rows, first, weapon.count, 64);
+            expect(off.length === 0,
+                `${weapon.label}: loops at 64 ms per frame, each drawn frame is the one its time calls for`,
+                { off: off.slice(0, 5), ...watched.row });
         }
         if (weapon.minimap !== undefined) {
             await caption(page, `superweapon-cursors\n${weapon.label} over the minimap · frame ${weapon.minimap}`);
@@ -449,7 +440,7 @@ export async function run({ page, config, expect, table, section, log }) {
     const seconds = (Date.now() - startedAt) / 1000;
     section('summary');
     table(`  every cursor over ${seconds.toFixed(1)} s at game speed ${config.gameSpeed}`, summary,
-        ['cursor', 'expected', 'type', 'min', 'max', 'distinct', 'ofBlock', 'wraps', 'restarts', 'ticks', 'ticksPerFrame', 'pass']);
+        ['cursor', 'expected', 'type', 'min', 'max', 'distinct', 'ofBlock', 'wraps', 'ticks', 'ticksPerFrame', 'pass']);
     expect(summary.every((row) => row.pass), 'every cursor stayed inside its own block',
         { failed: summary.filter((row) => !row.pass) });
     await caption(page, 'superweapon-cursors · done');

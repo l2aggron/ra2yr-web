@@ -171,3 +171,21 @@ export async function hoverOnObject(page, objectId, { pixels = 6, rings = 3 } = 
         found: false, tried,
     };
 }
+
+/**
+ * The samples whose frame is not the one a loop of `count` frames at `interval` ms shows at that time.
+ *
+ * The check goes by time and not by the step between two samples: a stalled page skips samples, and the loop
+ * catches up on the next frame (2026-12-27: 1 frame lost in one reading, a whole turn of 10 in another).
+ * One frame of slack covers the unknown phase of the first sample. A sample may precede the update of its own
+ * animation frame, so the time of the sample before it is accepted too.
+ */
+export function offPhase(rows, first, count, interval) {
+    const distance = (row, at) => {
+        const due = (rows[0].frame - first) + (at.t - rows[0].t) * 1000 / interval;
+        const gap = (((row.frame - first - due) % count) + count) % count;
+        return Math.min(gap, count - gap);
+    };
+    return rows.filter((row, i) => distance(row, row) > 1.05 && (i === 0 || distance(row, rows[i - 1]) > 1.05))
+        .map(({ t, frame }) => ({ t, frame }));
+}

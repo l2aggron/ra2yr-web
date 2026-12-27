@@ -15,7 +15,7 @@
 import {
     AnimationType, AnimationState, ObjectType, PowerLevel,
     sample, spawnForEnemy, spawnOnTile, orFail, despawnOwned, frameOn,
-    caption, markAction, revealCast, frameCast, actionMark,
+    caption, markAction, revealCast, frameCast, actionMark, muteBots,
 } from '../lib/game.mjs';
 
 export const description =
@@ -404,6 +404,8 @@ async function runBrownoutVsDrain({ page, expect, table, section, log }) {
 }
 
 export async function run(ctx) {
+    // 2026-12-27: the bot built a new plant during the drain, so the release found the house back at normal power.
+    ctx.expect(await muteBots(ctx.page) > 0, 'the bots are silent, so nobody rebuilds a plant', {});
     for (const plantName of ['GAPOWR', 'NAPOWR', 'NANRCT', 'YAPOWR']) {
         await runPlant(plantName, ctx);
     }

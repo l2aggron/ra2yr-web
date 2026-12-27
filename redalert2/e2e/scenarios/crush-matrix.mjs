@@ -51,7 +51,7 @@
 // next to seconds (ticks / 60 at speed 6).
 import {
     ObjectType, OrderType, EventType, spawnCast, spawnOverlays, overlaysOnTile, orderUnits, orderUnitsAtTile,
-    selectUnits, markAction, caption, frameCast, revealCast,
+    selectUnits, markAction, caption, frameCast, revealCast, muteBots,
 } from '../lib/game.mjs';
 import { toSkirmish } from '../lib/browser.mjs';
 import { DeathType } from '../../src/game/gameobject/common/DeathType.ts';
@@ -209,19 +209,6 @@ const installTaps = (page) => page.evaluate(([destroyType, fireType]) => {
     };
     return { ticksPerSecond: game.speed.value * 15, sound: true };
 }, [EventType.ObjectDestroy, EventType.WeaponFire]);
-
-/**
- * The bots issue no new action. A free AI infantryman was drafted into a mission of its house and left its lane
- * (5.5bz). The engine's own reflexes (retaliation, auto-crush, scatter) do not live in the bot and stay.
- */
-const muteBots = (page) => page.evaluate(() => {
-    const bots = [...window.__ra2debug.game.botManager.bots.values()];
-    for (const bot of bots) {
-        bot.onGameTick = () => {};
-        bot.onGameEvent = () => {};
-    }
-    return bots.length;
-});
 
 const reset = (page, keys) => page.evaluate((list) => {
     const state = window.__crush;
