@@ -1376,7 +1376,8 @@ export class GameScreen extends RootScreen {
         soundHandler.init?.();
         this.disposables.add(soundHandler);
         const scene = uiInitResult.worldViewInitResult.worldScene;
-        this.inputLock = new ChronoInputLock(locked => this.playerUi.worldInteraction.setInputLocked(locked));
+        // The lock outlives the interface: a load that fails after the old game is left releases it in handleError.
+        this.inputLock = new ChronoInputLock(locked => this.playerUi?.worldInteraction?.setInputLocked(locked));
         this.initChronoScreenEffect(game, eva, scene);
         this.uiScene.add(hud);
         const menu = this.menu = new GameMenu(this.gameMenuSubScreens, game, localPlayer, chatHistory, this.gservCon, this.isSinglePlayer, this.isTournament);
