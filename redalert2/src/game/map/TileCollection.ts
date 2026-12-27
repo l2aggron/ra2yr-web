@@ -23,7 +23,6 @@ interface TileData {
 interface TileImage {
     terrainType: TerrainType;
     rampType: number;
-    height: number;
     radarLeft: {
         clone(): {
             multiplyScalar(factor: number): any;
@@ -32,7 +31,6 @@ interface TileImage {
 }
 interface TileSets {
     getTileImage(tileNum: number, subTile: number, randomIndexSelector: (min: number, max: number) => number): TileImage;
-    isCliffTile(tileNum: number): boolean;
     isHighBridgeBoundaryTile(tileNum: number): boolean;
 }
 interface GeneralRules {
@@ -53,6 +51,7 @@ interface Rectangle {
 export interface Tile extends TileData {
     terrainType: TerrainType;
     landType: LandType;
+    belowCliff?: boolean;
     onBridgeLandType: LandType | undefined;
     rampType: number;
     id: string;
@@ -90,7 +89,6 @@ export class TileCollection {
         const tilesByDxy = this.tilesByDxy = new Array<Tile | undefined>(dSize.width * dSize.height);
         tilesByDxy.fill(undefined);
         const tiles = this.tiles = new Array<Tile>(tileData.length);
-        const cliffTiles: Tile[] = [];
         const bridgeSetTiles = this.bridgeSetTiles = [];
         const terrainTypes = new Set(Object.values(TerrainType));
         this.minTileHeight = Number.POSITIVE_INFINITY;
@@ -120,44 +118,27 @@ export class TileCollection {
             tilesByDxy[dx + dy * dSize.width] = tile;
             this.minTileHeight = Math.min(this.minTileHeight, tile.z);
             this.maxTileHeight = Math.max(this.maxTileHeight, tile.z);
-            if (tileImage.height === 4 &&
-                (tile.terrainType === TerrainType.Cliff || tileSets.isCliffTile(tile.tileNum))) {
-                cliffTiles.push(tile);
-            }
             if (tileSets.isHighBridgeBoundaryTile(tileDataItem.tileNum)) {
                 bridgeSetTiles.push(tile);
             }
         }
-        this.computeLandBehindCliffTiles(cliffTiles);
+        this.computeLandBehindCliffTiles();
         this.cutoffTileHeight = this.computeCutoffTileHeight();
     }
-    private computeLandBehindCliffTiles(cliffTiles: Tile[]): void {
-        if (this.generalRules.cliffBackImpassability < 2) {
-            return;
-        }
-        const offsets: [
-            number,
-            number
-        ][] = [
-            [-2, -2],
-            [-1, -1],
-            [-1, 1],
-            [1, -1],
-            [0, 1],
-            [1, 0]
-        ];
-        cliffTiles.forEach((cliffTile) => {
-            for (const [offsetX, offsetY] of offsets) {
-                const neighborTile = this.getByMapCoords(cliffTile.rx + offsetX, cliffTile.ry + offsetY);
-                if (neighborTile &&
-                    neighborTile.z < cliffTile.z &&
-                    neighborTile.terrainType !== TerrainType.Cliff &&
-                    neighborTile.terrainType !== TerrainType.Rough &&
-                    neighborTile.rampType === 0) {
-                    neighborTile.landType = LandType.Rock;
+    private computeLandBehindCliffTiles(): void {
+        if (this.generalRules.cliffBackImpassability !== 2) return;
+        // CellClass::RecalcAttributes (0x47D2B0), offsets from the low cell.
+        const offsets = [[0, -1], [-1, 0], [2, 2], [1, 1], [-1, 1], [1, -1]];
+        for (const tile of this.tiles) {
+            for (const [dx, dy] of offsets) {
+                const high = this.getByMapCoords(tile.rx + dx, tile.ry + dy);
+                if (high && high.z >= tile.z + 4) {
+                    tile.belowCliff = true;
+                    tile.landType = getLandType(tile.terrainType, true);
+                    break;
                 }
             }
-        });
+        }
     }
     getTileRadarColor(tile: Tile): any {
         const tileImage = this.tileSets.getTileImage(tile.tileNum, tile.subTile, () => 0);

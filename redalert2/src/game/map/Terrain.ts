@@ -132,6 +132,7 @@ export class Terrain {
         // TileOccupation has already applied the overlay to landType. Ore and
         // ordinary ground share class 0, so harvesting there keeps the flood.
         const changesOverlay = object.isOverlay() && (!object.isTiberium() || tiles.some(tile => {
+            if (tile.belowCliff) return true;
             const land = getLandType(tile.terrainType);
             return land !== LandType.Clear && land !== LandType.Road && land !== LandType.Rough;
         }));
@@ -146,7 +147,8 @@ export class Terrain {
                 speedType = SpeedType.Wheel;
                 isInfantry = false;
             }
-            return (object.isOverlay() && (object.isBridge() || object.isTiberium())) ||
+            return (object.isOverlay() && (object.isBridge() || object.isTiberium() ||
+                object.rules.noUseTileLandType !== false)) ||
                 this.isBlockerObject(object, tile, false, speedType, isInfantry) ||
                 this.isBlockerObject(object, tile, true, speedType, isInfantry) ||
                 (object.isBuilding() && (object.rules.leaveRubble || object.rules.gate));

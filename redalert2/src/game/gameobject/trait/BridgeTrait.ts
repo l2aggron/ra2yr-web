@@ -37,7 +37,7 @@ export class BridgeTrait {
         }
         const tiles = a.map.tileOccupation.calculateTilesForGameObject(s.tile, s);
         tiles.forEach((tile: any) => {
-            const landType = getLandType(tile.terrainType);
+            const landType = getLandType(tile.terrainType, tile.belowCliff);
             const landRules = a.rules.getLandRules(landType);
             a.map.getGroundObjectsOnTile(tile).forEach((obj: any) => {
                 // A low bridge is its cell's ground (TileOccupation.computeTileLandType),

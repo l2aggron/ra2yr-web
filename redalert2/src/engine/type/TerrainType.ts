@@ -1,5 +1,9 @@
 export enum TerrainType {
     Default = 0,
+    Ice1 = 1,
+    Ice2 = 2,
+    Ice3 = 3,
+    Ice4 = 4,
     Tunnel = 5,
     Railroad = 6,
     Rock1 = 7,

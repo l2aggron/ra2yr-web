@@ -87,26 +87,23 @@ export class TileOccupation {
         return !!this.tileOccupation[tile.rx]?.[tile.ry]?.has(obj);
     }
     computeTileLandType(tile: any): LandType {
-        if (tile.landType === LandType.Rock)
-            return LandType.Rock;
-        const baseLandType = getLandType(tile.terrainType);
+        const baseLandType = getLandType(tile.terrainType, tile.belowCliff);
         for (const obj of this.tileOccupation[tile.rx]?.[tile.ry] ?? []) {
             if ((obj.isOverlay() || obj.isBuilding()) && obj.rules.wall) {
-                return LandType.Wall;
+                return tile.belowCliff ? LandType.Rock : LandType.Wall;
             }
-            if (obj.isOverlay() && obj.isTiberium()) {
-                return LandType.Tiberium;
+            if (!obj.isOverlay()) continue;
+            if (obj.isTiberium()) {
+                return tile.belowCliff ? LandType.Rock : LandType.Tiberium;
             }
-            // A LOW bridge replaces the land of its cell ([LOBRDG01..] Land=Road,
-            // NoUseTileLandType=true): the cell itself is road, one layer, as in
-            // retail. A high bridge keeps the land under it (NoUseTileLandType=no)
-            // and adds its deck as a second layer, see computeOnBridgeLandType.
-            // ceiling: retail also lets an overlay whose Land is Clear replace the
-            // tile's land; Clear and Rough have equal speeds in stock rules.
-            if (obj.isOverlay() &&
-                obj.rules.noUseTileLandType !== false &&
-                obj.rules.land !== LandType.Clear) {
-                return obj.rules.land;
+            // A raised deck leaves the ground alone. Even Clear takes the
+            // overlay path below a cliff (RecalcAttributes, c:100135-100191).
+            if (obj.rules.noUseTileLandType !== false) {
+                if (tile.belowCliff) return LandType.Rock;
+                // ceiling: preserve the port's Clear default on ordinary ground
+                // until Clear replacement is audited outside the cliff rule.
+                if (obj.rules.land !== LandType.Clear || baseLandType === LandType.Rock)
+                    return obj.rules.land;
             }
         }
         return baseLandType;
