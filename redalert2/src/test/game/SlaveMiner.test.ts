@@ -387,6 +387,8 @@ describe('rework AC-R1 the DEPLOYED miner takes the harvest order too', () => {
         expect(tasks.map((task: any) => task.constructor))
             .toEqual([UndeployIntoTask, MoveTask, DeployIntoTask]);
         expect((tasks[1] as any).targetTile.rx).toBe(21);
+        // The pack-up voice reads this: the move ends beside the ore (SPEC-SND-15).
+        expect((tasks[0] as any).toOre).toBe(true);
     });
 
     test('a building that cannot undeploy, or gathers no resources, is not a gather target', () => {

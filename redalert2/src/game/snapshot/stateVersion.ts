@@ -5,4 +5,5 @@
 // 21: a radiation site carries its own duration, time left and timer; cell levels are fractional.
 // 22: AttackTask carries the drive onto a crushable target and the tick of its next try.
 // 23: both miner forms carry the workforce, boarding count and mobile return task.
-export const STATE_VERSION = 23;
+// 24: an undeploy task remembers that its order named an ore cell.
+export const STATE_VERSION = 24;

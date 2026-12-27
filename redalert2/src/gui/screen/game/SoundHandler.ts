@@ -126,6 +126,7 @@ export class SoundHandler {
     private triggerSoundHandles = new Map();
     private disposables = new CompositeDisposable();
     private lastFeedbackTime?: number;
+    private orderVoices = new Map<any, { handle: { isPlaying(): boolean }; pending?: string }>();
     private weaponLoopHandles = new Map<any, { handle: any; soundName: string }>();
     // Report -> is it a Loop/Ambient spec. getSoundSpec() is not memoised and
     // console.warn()s for every report with no sound.ini section (e.g.
@@ -135,24 +136,25 @@ export class SoundHandler {
     // sound.ini caps GattlingGunAttackLoop1/2/3 at Limit=2 each; anything past
     // ~6 loops is hard-muted by WorldSound yet still schedules audio forever.
     private static readonly MAX_WEAPON_LOOPS = 6;
-    private weaponLoopTimer?: ReturnType<typeof setInterval>;
+    private soundTimer?: ReturnType<typeof setInterval>;
     constructor(private game: any, private worldSound: any, private eva: any, private sound: any, private gameEvents: any, private messageList: any, private strings: any, private player: any) { }
     init(): void {
         this.disposables.add(this.gameEvents.subscribe((event: any) => this.handleGameEvent(event)));
         // Looping weapon reports (gattling) have no cease-fire event; poll the
         // shooter's sim state to spin the loop down when firing stops.
-        this.weaponLoopTimer = setInterval(() => this.updateWeaponLoops(), 100);
+        this.soundTimer = setInterval(() => this.updateSounds(), 100);
     }
     dispose(): void {
         this.disposables.dispose();
-        if (this.weaponLoopTimer !== undefined) {
-            clearInterval(this.weaponLoopTimer);
-            this.weaponLoopTimer = undefined;
+        if (this.soundTimer !== undefined) {
+            clearInterval(this.soundTimer);
+            this.soundTimer = undefined;
         }
         for (const [, loop] of this.weaponLoopHandles) {
             loop.handle.stop();
         }
         this.weaponLoopHandles.clear();
+        this.orderVoices.clear();
     }
     /**
      * Map action 11 (TActionClass::Execute 0x6DD8B0 case 11): an empty label
@@ -213,6 +215,22 @@ export class SoundHandler {
             case EventType.Cheer:
                 this.sound.play(SoundKey.CheerSound, ChannelType.Effect);
                 break;
+            case EventType.BuildingPack: {
+                const { building, voice } = event;
+                if (voice && this.player && building.owner === this.player) {
+                    const order = this.orderVoices.get(building);
+                    if (order?.handle.isPlaying()) {
+                        order.pending = voice;
+                    } else {
+                        this.orderVoices.delete(building);
+                        this.sound.play(voice, ChannelType.Effect);
+                    }
+                }
+                if (building.rules.deploySound) {
+                    this.worldSound.playEffect(building.rules.deploySound, building, building.owner);
+                }
+                break;
+            }
             case EventType.UnitDeployUndeploy:
                 const isUndeploy = event.deployType === 'undeploy';
                 const unit = event.unit;
@@ -438,6 +456,19 @@ export class SoundHandler {
             return;
         }
         this.startGattlingReport(shooter, weapon);
+    }
+    private updateSounds(): void {
+        this.updateWeaponLoops();
+        // ceiling: the existing audio poll can delay the queued line by 100 ms.
+        // Use an end callback when Sound.play exposes one.
+        for (const [unit, voice] of this.orderVoices) {
+            if (!voice.handle.isPlaying()) {
+                this.orderVoices.delete(unit);
+                if (voice.pending && unit.isSpawned && unit.owner === this.player) {
+                    this.sound.play(voice.pending, ChannelType.Effect);
+                }
+            }
+        }
     }
     /** Stop looping weapon reports whose shooter is gone or disengaged. */
     private updateWeaponLoops(): void {
@@ -871,7 +902,10 @@ export class SoundHandler {
                     break;
             }
             if (sound) {
-                this.sound.play(sound, ChannelType.Effect);
+                const handle = this.sound.play(sound, ChannelType.Effect);
+                if (handle && unit.rules.undeploysInto) {
+                    this.orderVoices.set(unit, { handle, pending: this.orderVoices.get(unit)?.pending });
+                }
                 this.lastFeedbackTime = now;
             }
         }

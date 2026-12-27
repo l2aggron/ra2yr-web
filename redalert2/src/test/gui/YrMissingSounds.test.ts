@@ -1,3 +1,6 @@
+import { ChannelType } from '@/engine/sound/ChannelType';
+import { IniFile } from '@/data/IniFile';
+import { TechnoRules } from '@/game/rules/TechnoRules';
 import { describe, expect, test } from 'bun:test';
 // SoundHandler pulls in the order classes; load the harvester head first (import cycle, see AttackVoice.test.ts).
 import '@/game/gameobject/trait/HarvesterTrait';
@@ -325,5 +328,68 @@ describe('yr-voice-feedback: a hit below half strength makes the local player\'s
     test('AC-2: another house\'s unit, or a type without the key', () => {
         expect(cries({ prev: 125, now: 61, mine: false })).toEqual([]);
         expect(cries({ prev: 125, now: 61, feedback: [] })).toEqual([]);
+    });
+});
+
+describe('building pack sounds', () => {
+    const ini = new IniFile(`
+[YAREFN]
+UndeploysInto=SMIN
+DeploySound=SlaveMinerUndeploy
+VoiceDeploy=SlaveMinerUnDeployVoice
+`);
+    const rules = new TechnoRules(ObjectType.Building, ini.getSection('YAREFN') as any, 0, {} as any);
+    const pack = (building: any, voice?: string) => ({ type: EventType.BuildingPack, building, voice });
+
+    test('AC-5 even another house hears the building DeploySound without a voice', () => {
+        const { handler, world, ui } = setup();
+        const building = { rules, owner: {} };
+        handler.handleGameEvent(pack(building, rules.voiceDeploy));
+        expect(world).toEqual([{ key: 'SlaveMinerUndeploy', position: building }]);
+        expect(ui).toEqual([]);
+    });
+    test('AC-6 the owner hears the chosen voice only when present', () => {
+        const { handler, player, ui } = setup();
+        const building = { rules, owner: player };
+        handler.handleGameEvent(pack(building, rules.voiceDeploy));
+        handler.handleGameEvent(pack(building, 'Harvest'));
+        handler.handleGameEvent(pack(building));
+        expect(ui).toEqual(['SlaveMinerUnDeployVoice', 'Harvest']);
+    });
+    test('AC-7 only the same building waits, with one pending voice', () => {
+        const { handler, player, world } = setup();
+        const building = { rules: { ...rules, voiceMove: 'Move' }, owner: player, isSpawned: true };
+        const calls: string[] = [];
+        let playing = true;
+        handler.sound.play = (name: string, channel: ChannelType) => {
+            expect(channel).toBe(ChannelType.Effect);
+            calls.push(name);
+            return { isPlaying: () => playing };
+        };
+        handler.handleOrderPushed(building, undefined, OrderFeedbackType.Move);
+        handler.handleGameEvent(pack(building, 'Harvest'));
+        handler.handleGameEvent(pack(building, rules.voiceDeploy));
+        handler.handleGameEvent(pack({ ...building }, 'Other'));
+        expect(calls).toEqual(['Move', 'Other']);
+        expect(world).toHaveLength(3);
+        handler.updateSounds();
+        expect(calls).toEqual(['Move', 'Other']);
+        playing = false;
+        handler.updateSounds();
+        handler.updateSounds();
+        expect(calls).toEqual(['Move', 'Other', 'SlaveMinerUnDeployVoice']);
+        // A building lost while its order voice plays says nothing more.
+        for (const lost of [{ isSpawned: false }, { owner: {} }]) {
+            const gone = { ...building };
+            calls.length = 0;
+            playing = true;
+            handler.lastFeedbackTime = undefined;
+            handler.handleOrderPushed(gone, undefined, OrderFeedbackType.Move);
+            handler.handleGameEvent(pack(gone, 'Harvest'));
+            Object.assign(gone, lost);
+            playing = false;
+            handler.updateSounds();
+            expect(calls).toEqual(['Move']);
+        }
     });
 });

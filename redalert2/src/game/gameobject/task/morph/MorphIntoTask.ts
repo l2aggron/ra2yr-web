@@ -1,3 +1,6 @@
+import { BuildingPackEvent } from "@/game/event/BuildingPackEvent";
+import { LandType } from "@/game/type/LandType";
+import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
 import { Task } from "@/game/gameobject/task/system/Task";
 import { ObjectType } from "@/engine/type/ObjectType";
 import { BuildStatus } from "@/game/gameobject/BuildStatus";
@@ -25,6 +28,7 @@ export function mindControlBlocksMorph(source: any, morphInto?: any): boolean {
 export class MorphIntoTask extends Task {
     protected game: any;
     protected morphInto: any;
+    protected toOre = false;
     constructor(game: any) {
         super();
         this.game = game;
@@ -40,6 +44,12 @@ export class MorphIntoTask extends Task {
             unit.buildStatus !== BuildStatus.BuildDown &&
             this.morphInto.type !== ObjectType.Building) {
             this.children.push(new PackBuildingTask(this.game));
+            const rules = unit.rules;
+            const next = unit.unitOrderTrait.getTasks()[1];
+            // 0x459C20 reads the ordered cell before the move starts.
+            const harvest = rules.resourceGatherer && rules.resourceDestination &&
+                (this.toOre || next instanceof MoveTask && next["targetTile"].landType === LandType.Tiberium);
+            this.game.events.dispatch(new BuildingPackEvent(unit, (harvest && rules.voiceHarvest) || rules.voiceDeploy));
         }
         if (unit.isVehicle() &&
             this.morphInto.type === ObjectType.Building) {

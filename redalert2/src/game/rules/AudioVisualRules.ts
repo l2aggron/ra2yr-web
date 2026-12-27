@@ -68,6 +68,7 @@ export class AudioVisualRules {
     public enterGrinderSound: string = '';
     /** InfantryClass::Mission_Enter 0x519630 (asm:501551-564, Rules+0x270): an infantryman walks into an InfantryAbsorb building. */
     public enterBioReactorSound: string = '';
+    public leaveBioReactorSound: string = '';
     /**
      * [AudioVisual] GateUp / GateDown: Rules::ReadMiscINI reads them into Rules+0x404 and +0x408
      * (asm 1066941-1066983). Mission_Open 0x44E440 plays +0x408 (GateDown) when the door starts
@@ -159,6 +160,7 @@ export class AudioVisualRules {
         this.gateUp = ini.getString("GateUp") || undefined;
         this.gateDown = ini.getString("GateDown") || undefined;
         this.enterBioReactorSound = str("EnterBioReactorSound");
+        this.leaveBioReactorSound = str("LeaveBioReactorSound");
         this.ironCurtainInvokeAnim = str("IronCurtainInvokeAnim", "IRONBLST");
         this.forceShieldInvokeAnim = str("ForceShieldInvokeAnim", "FORCSHLD");
         this.messageDelay = ini.getDouble("MessageDelay", 0.6);

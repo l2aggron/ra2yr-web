@@ -1,3 +1,4 @@
+import { TriggerSoundFxEvent } from '@/game/event/TriggerSoundFxEvent';
 import type { Game } from '@/game/Game';
 import { NotifyDestroy } from './interface/NotifyDestroy';
 import { NotifyUnspawn } from './interface/NotifyUnspawn';
@@ -64,7 +65,7 @@ export class AbsorbTrait {
         if (!this.units.length) {
             return;
         }
-        this.releaseAll(game);
+        this.releaseAll(game, game.rules.audioVisual?.leaveBioReactorSound);
         // The batteries are gone: the house's output drops by N x ExtraPower.
         const powerTrait = this.building.owner.powerTrait;
         if (powerTrait?.tracks(this.building)) {
@@ -78,7 +79,7 @@ export class AbsorbTrait {
      * building from its power tally a moment later, so refreshing its output
      * here would be noise.
      */
-    private releaseAll(game: any): void {
+    private releaseAll(game: any, sound?: string): void {
         const units = this.units;
         if (!units.length) {
             return;
@@ -97,6 +98,9 @@ export class AbsorbTrait {
             // shares the exit tile.
             const exitTile = finder.getNextTile() ?? building.tile;
             game.unlimboObject(unit, exitTile);
+            if (sound) {
+                game.events.dispatch(new TriggerSoundFxEvent(sound, building.tile));
+            }
             unit.unitOrderTrait.addTask(new ScatterTask(game));
         }
     }

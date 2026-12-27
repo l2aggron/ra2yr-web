@@ -1,3 +1,4 @@
+import { TriggerSoundFxEvent } from '@/game/event/TriggerSoundFxEvent';
 import { NotifyTick } from './interface/NotifyTick';
 import { BuildStatus } from '@/game/gameobject/Building';
 import { fnv32a } from '@/util/math';
@@ -25,6 +26,10 @@ export class RobotControlTrait implements NotifyTick {
         const shouldBeOffline = !this.hasActiveControlCenter(obj);
         if (shouldBeOffline !== this.offline) {
             this.offline = shouldBeOffline;
+            const sound = shouldBeOffline ? obj.rules.deactivateSound : obj.rules.activateSound;
+            if (sound) {
+                gameState.events.dispatch(new TriggerSoundFxEvent(sound, obj.tile));
+            }
             if (shouldBeOffline) {
                 obj.unitOrderTrait.getTasks().forEach((task: any) => task.cancel?.());
                 obj.moveTrait?.setDisabled(true);

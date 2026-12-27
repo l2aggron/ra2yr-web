@@ -1,5 +1,5 @@
 {
-  "version": 23,
+  "version": 24,
   "fingerprint": {
     "AbsorbIntoBuildingTask": "11d7c68279431989549d4698",
     "AbsorbTrait": "81b0ba0b104b6f88720faa64",
@@ -130,7 +130,7 @@
     "DefenceMission": "48f214a1a71e76f69099aa08",
     "DefenceMissionFactory": "33e07848f7a916802813137a",
     "DelayedKillTrait": "089ae5b401db2944fa9c70f4",
-    "DeployIntoTask": "acd1b318cb0e6fb03600cd49",
+    "DeployIntoTask": "b590d695057cbd8303f90594",
     "DeployNotAllowedEvent": "43a58eb83b60e27f75521a35",
     "DeployOrder": "e2b42ecb9f00a87f0829712a",
     "DeployerTrait": "6fe727b2a950dc4a6b224dd3",
@@ -279,7 +279,7 @@
     "MissileLocomotor": "30ee6aed3572e5bdd05bcd8f",
     "MissileSpawnTrait": "f6e8e011e84107e02eca8675",
     "MissionController": "d73010630fef60891cacb6c6",
-    "MorphIntoTask": "f5122d3f50f676d7c23731d7",
+    "MorphIntoTask": "943049f0cfe917333113c44c",
     "MoveAsideTask": "7024f5f2c86fe1d382ae0d6f",
     "MoveInWeaponRangeTask": "86e703bf3287ba47686e22fe",
     "MoveInsideTask": "b4343cbcd6c9f18c02a324a3",
@@ -512,7 +512,7 @@
     "Uint32Array": "013e475757472d4bf50f40b3",
     "Uint8Array": "438c8204828cf36c3889fbd9",
     "Uint8ClampedArray": "d3005ae8de8afb598aaa0c02",
-    "UndeployIntoTask": "943fed424276783df450b95c",
+    "UndeployIntoTask": "cb71f4ad3dab22e80a7dafc9",
     "Unit": "6c049e1e88b049d0588837da",
     "UnitDeployUndeployEvent": "590bbc64db145be5c5ecbdac",
     "UnitOrderTrait": "903df15307b9d00d37ac88b9",

@@ -74,7 +74,7 @@ export class GatherOrder extends Order {
             new DeployIntoTask(this.game, placementRadius),
         ];
         return sourceObject.isBuilding()
-            ? [new UndeployIntoTask(this.game), ...drive]
+            ? [new UndeployIntoTask(this.game, true), ...drive]
             : drive;
     }
 }
