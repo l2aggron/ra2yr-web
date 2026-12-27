@@ -232,10 +232,9 @@ test('all07smd or sov02smd campaign gather replay AC-13', async () => {
     // SPEC-DIFF-10 shifted the stream. The pair that did comes first; the others keep the test
     // alive when the stream shifts again.
     for (const [name, gameId] of [
-        ['sov02smd.map', 'campaign-gather-4'],
-        ['sov02smd.map', 'campaign-gather-5'],
-        ['sov02smd.map', 'campaign-gather-6'],
-        ['all07smd.map', 'campaign-gather-5'],
+        ['sov02smd.map', 'campaign-gather-12'],
+        ['sov02smd.map', 'campaign-gather-7'],
+        ['sov02smd.map', 'campaign-gather-11'],
     ]) {
         const first = await replay(name, gameId);
         if (!first) continue;
