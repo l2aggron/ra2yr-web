@@ -7,8 +7,11 @@ type Spark = Position & {
     pair: number; fraction: number; color: number[];
 };
 
-// 0x5FF390, 0x5FF850. Measured for SparkSys, LightSize=15.
-const levels = [1, 10, 14, 12, 11, 9, 7, 5, 3, 1];
+// byte_83358C: 5, 10 .. 60, 61, 62, 63, 63, 63, 62 .. 0. A spotlight steps by 8 (0x5FF390).
+const LIGHT_CURVE = Array.from({ length: 80 }, (_, i) => i < 12 ? 5 * (i + 1) : Math.min(49 + i, 63, 79 - i));
+
+// dword_AC4A0C: a deck is four levels above the ground of its cell.
+const BRIDGE_LEPTONS = 416;
 
 export class SparkSystem {
     particles: Spark[] = [];
@@ -19,11 +22,12 @@ export class SparkSystem {
     constructor(private readonly system: ParticleSystemRules, private readonly type: ParticleRules,
         private readonly origin: Position, private readonly gravity: number, private readonly random: () => number,
         private readonly ground: (x: number, y: number) => number,
-        private readonly building: (x: number, y: number) => boolean) {}
+        private readonly blocked: (x: number, y: number) => boolean,
+        private readonly bridge: (x: number, y: number) => boolean = () => false) {}
 
     get done() {
         return this.age >= this.system.sparkSpawnFrames && !this.particles.length && !this.light &&
-            (this.system.oneFrameLight || !this.system.lightSize || this.age >= levels.length);
+            (this.system.oneFrameLight || !this.system.lightSize || this.age * 8 >= LIGHT_CURVE.length);
     }
 
     // ParticleSystemClass 0x62E840. Only the horizontal remainders are signed.
@@ -47,12 +51,18 @@ export class SparkSystem {
 
     // ParticleClass 0x62C6E0 and 0x62CEC0. A new particle moves immediately.
     private advance(p: Spark) {
+        const from = { x: p.x, y: p.y, z: p.z };
         p.vz -= this.gravity;
         p.x = Math.round(p.x + p.vx);
         p.y = Math.round(p.y + p.vy);
-        p.z = Math.round(p.z + p.vz);
-        const height = p.z - this.ground(p.x, p.y);
-        if (height < 0 || (height < 150 && this.building(p.x, p.y))) return false;
+        // The step takes gravity off a second time (0x62C6E0, asm 962093).
+        p.z = Math.round(p.z + p.vz - this.gravity);
+        const ground = this.ground(p.x, p.y);
+        const deck = ground + BRIDGE_LEPTONS;
+        if ((p.z < deck) !== (from.z < deck) &&
+            (this.bridge(p.x, p.y) || this.bridge(from.x, from.y))) return false;
+        const height = p.z - ground;
+        if (height < 0 || (height < 150 && this.blocked(p.x, p.y))) return false;
         const colors = this.type.colorList;
         p.fraction += this.type.colorSpeed + this.random() * 0.05;
         if (p.fraction > 1) {
@@ -78,16 +88,11 @@ export class SparkSystem {
             this.flicker = Math.max(17, Math.min(41, this.flicker + (r < .3 ? -3 : r < .6 ? 3 : 0)));
         }
         this.particles = this.particles.filter(p => this.advance(p));
-        // 0x62E280 uses the spotlight index at +0xF4 (word 61).
-        // ceiling: only every eighth sample at LightSize=15 is known. Replace
-        // interpolation and scaling with the raw 0x5FF390 table when available.
+        // 0x62E280 sizes the one-frame light by the live particles and reads the curve at +0xF4.
         const index = s.oneFrameLight ? this.flicker : this.age * 8;
-        const k = Math.floor(index / 8);
-        const a = levels[k] ?? 0, b = levels[k + 1] ?? 0;
-        const level = a + (b - a) * (index % 8) / 8;
-        const intensity = !s.oneFrameLight ? 1 : !this.particles.length ? 0
-            : Math.min(1, Math.max(.4, this.particles.length / s.particleCap));
-        this.light = Math.trunc(level * s.lightSize * intensity / 15);
+        const size = !s.oneFrameLight ? s.lightSize : !this.particles.length ? 0
+            : Math.round(s.lightSize * Math.min(1, Math.max(.4, this.particles.length / s.particleCap)));
+        this.light = Math.trunc((LIGHT_CURVE[index] ?? 0) * size / 64);
         this.age++;
     }
 }

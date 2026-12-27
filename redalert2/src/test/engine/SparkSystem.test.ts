@@ -19,10 +19,10 @@ test('AC-7/10 spark keys and constructor defaults', () => {
     });
 });
 
-async function model(over = {}, random = () => 0, ground = 0, building = false) {
+async function model(over = {}, random = () => 0, ground = 0, building = false, bridge = false) {
     const { SparkSystem } = await import('@/engine/renderable/fx/sparkSystem');
     return new SparkSystem(Object.assign(system(), over), particle(), { x: 0, y: 0, z: 0 },
-        6, random, () => ground, () => building);
+        6, random, () => ground, () => building, () => bridge);
 }
 
 test('AC-8 signed remainders and count range', async () => {
@@ -31,12 +31,12 @@ test('AC-8 signed remainders and count range', async () => {
         const m = await model({}, () => ((draws.shift() ?? 0) >>> 0) / 2**32);
         m.step();
         expect(m.particles).toHaveLength(3 + n);
-        expect(m.particles[0]).toMatchObject({ x: -9, y: 9, z: 15 });
+        expect(m.particles[0]).toMatchObject({ x: -9, y: 9, z: 9 });
     }
 });
 test('AC-9/10 birth, colour transitions and death before draw', async () => {
     const m = await model({ lightSize: 0 });
-    for (const [z, red] of [[12,205],[18,155],[18,155],[12,105],[0,55]]) {
+    for (const [z, red] of [[6,205],[6,155],[0,155]]) {
         m.step();
         expect(m.particles[0].z).toBe(z);
         expect(m.particles[0].color[0]).toBe(red);
@@ -47,6 +47,29 @@ test('AC-9/10 birth, colour transitions and death before draw', async () => {
     for (const blocked of [await model({}, () => 0, 13), await model({}, () => 0, -137, true)]) {
         blocked.step();
         expect(blocked.particles).toHaveLength(0);
+    }
+});
+test('AC-9 a spark that crosses the plane of a bridge deck is gone, from below and from above', async () => {
+    // The deck lies 416 leptons above the ground: the first step ends at 6.
+    for (const [bridge, ground, left] of [[true, -411, 0], [false, -411, 3], [true, -300, 3], [true, -416, 3]] as const) {
+        const m = await model({}, () => 0, ground, false, bridge);
+        m.step();
+        expect(m.particles).toHaveLength(left);
+    }
+    const falling = await model({ sparkSpawnFrames: 1 }, () => 0, -416, false, true);
+    for (let i = 0; i < 3; i++) falling.step();
+    expect(falling.particles).toHaveLength(3);
+    falling.step();
+    expect(falling.particles).toHaveLength(0);
+});
+test('AC-14 the one-frame light reads the raw curve', async () => {
+    for (const [index, level] of [[17, 24], [20, 23], [29, 19]]) {
+        const m = await model({ oneFrameLight: true, lightSize: 25, particleCap: 2, sparkSpawnFrames: 1 });
+        m.step();
+        m.particles.push({ ...m.particles[0], z: 1000 });
+        m.flicker = index;
+        m.step();
+        expect(m.light).toBe(level);
     }
 });
 test('AC-12 light survives particles through tick ten', async () => {
@@ -60,7 +83,7 @@ test('AC-14 WeldingSys flickers and spawns through tick 20, then drains', async 
     for (let i = 1; i <= 20; i++) {
         m.step();
         levels.add(m.light);
-        expect(m.particles.some(p => p.z === 12)).toBe(true);
+        expect(m.particles.some(p => p.z === 6)).toBe(true);
     }
     expect(levels.size).toBeGreaterThan(1);
     expect(m.flicker).toBe(17);
@@ -74,9 +97,11 @@ test('AC-11 points follow display scale and catch up only on game ticks', async 
     const fx = new SparkSystemFx(await model(), new THREE.Vector3(), () => tick);
     fx.create3DObject();
     const points = fx.get3DObject();
-    (points.onBeforeRender as any)({ getPixelRatio: () => 2 }, null, { zoom: 3 });
+    (points.onBeforeRender as any)({ getPixelRatio: () => 2, getCurrentViewport: (v: THREE.Vector4) => v.set(0, 0, 800, 600) }, null, { zoom: 3 });
     expect(points.material.uniforms.pixel.value).toBe(6);
-    expect(points.material).toMatchObject({ transparent: true, depthTest: true, depthWrite: false });
+    expect(points.material.uniforms.screen.value.z).toBe(800);
+    // Opaque list, so that the deck, which writes no depth, can cover them (createSpark sets the slot).
+    expect(points.material).toMatchObject({ transparent: false, depthTest: true, depthWrite: false });
     tick += 2;
     fx.update();
     fx.update();
@@ -154,7 +179,7 @@ test('AC-8 count and upward speed use magnitudes of signed random draws', async 
     const m = await model({}, () => 1 - 1 / 2**32);
     m.step();
     expect(m.particles).toHaveLength(4);
-    expect(m.particles[0].z).toBe(13);
+    expect(m.particles[0].z).toBe(7);
 });
 
 test('AC-14 light uses the same level table at index 24 for full intensity', async () => {
@@ -165,4 +190,32 @@ test('AC-14 light uses the same level table at index 24 for full intensity', asy
     m.flicker = 24;
     m.step();
     expect(m.light).toBe(12);
+});
+
+test('AC-9 createSpark reads ramps, walls and decks of the map, and draws in the slot of its source', async () => {
+    const { createSpark } = await import('@/engine/renderable/fx/SparkSystemFx');
+    let objects: any[] = [], bridge: any, rampType = 0;
+    const cell = () => ({ rx: 0, ry: 0, z: 0, rampType });
+    const game: any = { currentTick: 1, map: { tiles: { getByMapCoords: cell },
+        tileOccupation: { getObjectsOnTile: () => objects, getBridgeOnTile: () => bridge } },
+        rules: { audioVisual: { gravity: 6 }, combatDamage: {}, getParticleSystem: system, getParticle: particle } };
+    const drawn = (source?: any) => {
+        const fx = createSpark(game, 'SparkSys', new THREE.Vector3(128, 0, 128), source)!;
+        game.currentTick++;
+        fx.update();
+        const { geometry, renderOrder } = fx.get3DObject();
+        return { count: geometry.drawRange.count, renderOrder };
+    };
+    expect(drawn().count).toBeGreaterThanOrEqual(3);
+    expect(drawn().renderOrder).toBeCloseTo(.8);
+    rampType = 1;
+    expect(drawn().count).toBe(0);
+    rampType = 0;
+    objects = [{ isBuilding: () => false, isOverlay: () => true, rules: { wall: true } }];
+    expect(drawn().count).toBe(0);
+    objects = [];
+    bridge = { tileElevation: 4 };
+    const tank = { tile: cell(), onBridge: false, tileElevation: 0 };
+    expect(drawn(tank).renderOrder).toBeLessThan(1);
+    expect(drawn({ ...tank, onBridge: true, tileElevation: 4 }).renderOrder).toBeGreaterThan(1);
 });

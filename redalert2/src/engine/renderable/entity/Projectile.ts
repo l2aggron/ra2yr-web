@@ -411,7 +411,7 @@ export class Projectile {
         if (weaponRules.useSparkParticles && this.currentTick && this.sparkMap) {
             const tick = this.currentTick;
             const game = { rules: this.rules, map: this.sparkMap, get currentTick() { return tick(); } };
-            const fx = createSpark(game, weaponRules.attachedParticleSystem, this.gameObject.position.worldPosition, fromObject);
+            const fx = createSpark(game, weaponRules.attachedParticleSystem, this.gameObject.position.worldPosition, fromObject, fromObject);
             if (fx) renderableManager.addEffect(fx);
         }
     }

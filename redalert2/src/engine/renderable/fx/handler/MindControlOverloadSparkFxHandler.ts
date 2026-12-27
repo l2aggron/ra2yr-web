@@ -46,7 +46,7 @@ export class MindControlOverloadSparkFxHandler {
                 position.x += rng.generateRandomInt(-SCATTER_LEPTONS, SCATTER_LEPTONS);
                 position.z += rng.generateRandomInt(-SCATTER_LEPTONS, SCATTER_LEPTONS);
                 position.y += lift;
-                const fx = createSpark(this.game, this.game.rules.combatDamage.defaultSparkSystem, position);
+                const fx = createSpark(this.game, this.game.rules.combatDamage.defaultSparkSystem, position, event.target as any);
                 if (fx) this.renderableManager.addEffect(fx);
             }
         }));

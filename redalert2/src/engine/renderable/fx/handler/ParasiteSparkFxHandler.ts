@@ -57,7 +57,7 @@ export class ParasiteSparkFxHandler {
                 !(parasite.rules.organic && parasite.rules.naval) &&
                 target.parasiteableTrait?.getParasite() === parasite &&
                 target.healthTrait.health > 0) {
-                const fx = createSpark(this.game, this.game.rules.combatDamage.defaultSparkSystem, target.position.worldPosition);
+                const fx = createSpark(this.game, this.game.rules.combatDamage.defaultSparkSystem, target.position.worldPosition, target as any);
                 if (fx) this.renderableManager.addEffect(fx);
             }
         }));
