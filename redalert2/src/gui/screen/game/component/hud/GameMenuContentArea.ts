@@ -16,6 +16,7 @@ type GameMenuContentAreaProps = UiComponentProps & {
         height: number;
     };
     images: Map<string, any>;
+    useYuriArt: boolean;
     innerRef?: any;
     hidden?: boolean;
 };
@@ -34,12 +35,17 @@ export class GameMenuContentArea extends UiComponent<GameMenuContentAreaProps> {
             size = "md";
         if (screenSize.width < 800 || screenSize.height < 600)
             size = "sm";
-        const bkgd = images.get(`bkgd${size}.shp`);
+        const name = `bkgd${size}`;
+        const yuri = this.props.useYuriArt ? images.get(`${name}y.shp`) : undefined;
+        if (this.props.useYuriArt && !yuri) {
+            console.warn(`Missing ${name}y.shp, using ${name}.shp`);
+        }
+        const bkgd = yuri ?? images.get(`${name}.shp`);
         const x = bkgd ? (viewport.width - bkgd.width) / 2 : 0;
         const y = bkgd ? (viewport.height - bkgd.height) / 2 : 0;
         const width = (bkgd || viewport).width;
         const height = (bkgd || viewport).height;
-        return jsx("fragment", null, jsx("mesh", null, this.createMask(viewport)), jsx("container", { zIndex: 1, x, y, width, height, ref: innerRef }, bkgd && jsx("sprite", { image: bkgd, palette: "uibkgd.pal" })));
+        return jsx("fragment", null, jsx("mesh", null, this.createMask(viewport)), jsx("container", { zIndex: 1, x, y, width, height, ref: innerRef }, bkgd && jsx("sprite", { image: bkgd, palette: yuri ? "uibkgdy.pal" : "uibkgd.pal" })));
     }
     createMask(viewport: {
         width: number;

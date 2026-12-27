@@ -1,3 +1,4 @@
+import { installDialogBackdrop } from './DialogBackdrop';
 import { capture, apply, type UiState } from '@/gui/save/uiState';
 import { bindScriptedView } from "@/gui/screen/game/ScriptedCameraPan";
 import { powerFrameCap } from '@/engine/PowerState';
@@ -442,6 +443,11 @@ export class GameScreen extends RootScreen {
             if (save || game.status !== GameStatus.Started) {
                 try {
                     this.onGameStart(localPlayer, game, uiInitResult, actionQueue, actionFactory, replay, save?.ui);
+                    // Gui mounts the UI scene directly under the GameRes root.
+                    if (gameLoadResult.dialogBackdrop && !cancellationToken.isCancelled()) {
+                        const root = this.uiScene.getHtmlContainer().getElement().parentElement;
+                        this.disposables.add(installDialogBackdrop(root.style, gameLoadResult.dialogBackdrop));
+                    }
                     if (campaign && !params.resumeReplay) {
                         void this.saveStart(game, !!save || !!params.startFile);
                     }

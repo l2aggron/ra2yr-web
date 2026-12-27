@@ -12,10 +12,8 @@ import { FileNotFoundError as GameResFileNotFoundError } from './importError/Fil
 import { NoStorageError } from './importError/NoStorageError';
 import { Crc32 } from '../../data/Crc32';
 import { isNativeShell } from '../../shell/iosSeed';
-import { Palette } from '../../data/Palette';
-import { ShpFile } from '../../data/ShpFile';
+import { shpToPng } from './shpToPng';
 import { PcxFile } from '../../data/PcxFile';
-import { ImageUtils } from '../gfx/ImageUtils';
 import { RgbaBitmap } from '../../data/Bitmap';
 import { CanvasUtils } from '../gfx/CanvasUtils';
 import { GameResBoxApi } from '../../gui/component/GameResBoxApi';
@@ -732,14 +730,10 @@ export class GameRes {
             let imageBlob: Blob | undefined;
             try {
                 if (fileName.endsWith(".shp")) {
-                    const shpFile = vfs.openFile(fileName);
-                    const shpFileInstance = new ShpFile(shpFile);
                     if (!paletteName) {
                         throw new Error(`No palette specified for SHP image "${fileName}"`);
                     }
-                    const palFile = vfs.openFile(paletteName);
-                    const paletteInstance = new Palette(palFile);
-                    imageBlob = await ImageUtils.convertShpToPng(shpFileInstance, paletteInstance);
+                    imageBlob = await shpToPng(vfs, fileName, paletteName);
                 }
                 else if (fileName.endsWith(".pcx")) {
                     const pcxFile = vfs.openFile(fileName);

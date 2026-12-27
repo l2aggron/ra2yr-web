@@ -483,6 +483,7 @@ export class Hud extends UiObject {
             zIndex: 5,
             ref: (ref: any) => (this.replayStatsOverlay = ref),
         }) : [], jsx.jsx(GameMenuContentArea, {
+            useYuriArt: this.useYuriArt,
             hidden: true,
             screenSize: this.viewport,
             viewport: {

@@ -9,6 +9,8 @@ import { Engine } from '@/engine/Engine';
 import { TheaterType } from '@/engine/TheaterType';
 import { ObjectArt } from '@/game/art/ObjectArt';
 import { sleep } from '@/util/time';
+import { loadDialogBackdrop } from './DialogBackdrop';
+import { shpToPng } from '@/engine/gameRes/shpToPng';
 import { SideType } from '@/game/SideType';
 import { Coords } from '@/game/Coords';
 import { IsoCoords } from '@/engine/IsoCoords';
@@ -112,10 +114,7 @@ export class GameLoader {
         else if (playerName) {
             localPlayer = game.getPlayerByName(playerName);
             if (!localPlayer.isObserver) {
-                // The HUD art pipeline is binary (sidec01 = Allied shell,
-                // sidec02 = Soviet shell). Yuri wears the Soviet shell until
-                // the YR-style sidebar (all-new art names in sidec02md.mix)
-                // is implemented.
+                // Retail Yuri shares the Soviet sidebar except for the radar bezel.
                 hudSide = localPlayer.country.side === SideType.GDI ? SideType.GDI : SideType.Nod;
             }
         }
@@ -179,7 +178,9 @@ export class GameLoader {
         cancellationToken?.throwIfCancelled();
         loadingScreenApi.onLoadProgress(95);
         await sleep(1);
-        return { game, theater, dataDigest, hudSide, cameoFilenames, localPlayer };
+        const dialogSide = localPlayer?.country?.side === SideType.Yuri ? SideType.Yuri : hudSide;
+        const dialogBackdrop = await loadDialogBackdrop(dialogSide, (file, palette) => shpToPng(Engine.vfs, file, palette));
+        return { game, theater, dataDigest, hudSide, cameoFilenames, localPlayer, dialogBackdrop };
     }
     private collectCameoFileNames(game: any): string[] {
         const filenames: string[] = [];
