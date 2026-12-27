@@ -52,6 +52,7 @@ export class Building extends Techno {
     public delayedKillTrait?: DelayedKillTrait;
     public cabHutTrait?: CabHutTrait;
     public slaveMinerTrait?: SlaveMinerTrait;
+    public hasChangedOwner = false;
     public crewedTrait?: CrewedTrait;
     public turretTrait?: TurretTrait;
     public overpoweredTrait?: OverpoweredTrait;
@@ -265,6 +266,10 @@ export class Building extends Techno {
             (!!this.poweredTrait && !this.poweredTrait.isPoweredOn()));
         super.update(context);
     }
+    override onOwnerChange(oldOwner: any, game: any): void {
+        this.hasChangedOwner = true;
+        super.onOwnerChange(oldOwner, game);
+    }
     /**
      * SPEC-NET-HASHCOV-7, after the Techno fields: the raw `_buildStatus`, the direction as a
      * double, the secret lab's type by name (-1 for none).
@@ -273,7 +278,7 @@ export class Building extends Techno {
      */
     getHashFields(out: number[]): void {
         super.getHashFields(out);
-        out.push(this._buildStatus);
+        out.push(this._buildStatus, this.hasChangedOwner ? 1 : 0);
         pushHashDouble(out, this.direction);
         pushHashString(out, this.secretProduction?.name);
         addCrateBonuses(out, this.crateBonuses);
@@ -282,6 +287,7 @@ export class Building extends Techno {
         return {
             ...super.debugGetFields(),
             buildStatus: this._buildStatus,
+            hasChangedOwner: this.hasChangedOwner,
             direction: this.direction,
             secretProduction: this.secretProduction?.name ?? null,
             ...crateBonusState(this.crateBonuses),

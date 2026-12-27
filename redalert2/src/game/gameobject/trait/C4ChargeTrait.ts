@@ -8,6 +8,11 @@ export class C4ChargeTrait {
     constructor() {
         this.timer = new Timer();
     }
+    getPlanter() {
+        // Expiration clears the planter (c:66887), but the charge keeps its kill credit.
+        const planter = this.attackerInfo?.obj;
+        return this.hasCharge() && !planter?.isDestroyed ? planter : undefined;
+    }
     hasCharge(): boolean {
         return this.timer.isActive();
     }
@@ -32,7 +37,7 @@ export class C4ChargeTrait {
                     }
                     // A passenger who carries an Ivan bomb can take the reactor with him.
                     if (!target.isDestroyed) {
-                        context.destroyObject(target, this.attackerInfo, true);
+                        context.destroyObject(target, this.attackerInfo, true, false, true);
                     }
                 }
             }

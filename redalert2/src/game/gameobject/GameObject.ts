@@ -98,9 +98,9 @@ export class GameObject {
             trait[NotifyUnspawn.onUnspawn](this, data);
         });
     }
-    onDestroy(data: any, type: any, reason: any) {
+    onDestroy(data: any, type: any, reason: any, ignoreDefenses = false) {
         this.traits.filter(NotifyDestroy).forEach((trait) => {
-            trait[NotifyDestroy.onDestroy](this, data, type, reason);
+            trait[NotifyDestroy.onDestroy](this, data, type, reason, ignoreDefenses);
         });
     }
     onOwnerChange(data: any, owner: any) {

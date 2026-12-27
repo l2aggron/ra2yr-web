@@ -19,4 +19,5 @@
 // 35: gas emissions and lightning strikes store animation middle offsets.
 // 36: players store the yard edge and paradrops launch loaded mission planes.
 // 37: MoveTask drops the forceMove option.
-export const STATE_VERSION = 37;
+// 38: buildings remember if they have changed owners for crew ejection.
+export const STATE_VERSION = 38;

@@ -70,6 +70,8 @@ export class MapSupport {
             general.engineer,
             general.crew.alliedCrew,
             general.crew.sovietCrew,
+            general.crew.thirdCrew,
+            general.technician,
             general.alliedDisguise,
             general.sovietDisguise,
         ];

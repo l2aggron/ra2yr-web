@@ -816,7 +816,7 @@ export class Game {
         }
         this.destroyObject(obj, killer, true);
     }
-    destroyObject(obj: any, killer?: any, silent: boolean = false, skipEvents: boolean = false) {
+    destroyObject(obj: any, killer?: any, silent: boolean = false, skipEvents: boolean = false, ignoreDefenses = false) {
         if (obj.isDestroyed) {
             throw new Error(`Object with ID "${obj.id}" is already destroyed`);
         }
@@ -877,7 +877,7 @@ export class Game {
             bunker.tankBunkerTrait.clearOccupant();
             this.events.dispatch(new BunkerWallsEvent(bunker, false));
         }
-        obj.onDestroy(this, killer, silent);
+        obj.onDestroy(this, killer, silent, ignoreDefenses);
         this.traits.filter(NotifyDestroy).forEach((trait: NotifyDestroy) => {
             trait[NotifyDestroy.onDestroy](obj, this, killer);
         });
@@ -1350,7 +1350,7 @@ export class Game {
         }
         house.allToHunt = true;
     }
-    /** Actions 120..122 walk TechnoClass in creation order, including new crew. */
+    /** Actions 120..122 walk TechnoClass in creation order, including evacuated occupants. */
     destroyHouseAssets(player: Player, matches: (obj: any) => boolean): void {
         let warhead: Warhead | null | undefined;
         let lastId = -1;
@@ -1385,7 +1385,7 @@ export class Game {
      * - A man inside a Bio Reactor that lives goes to the civilian house
      *   (bio-reactor SPEC-BIOR-38, game-end fork 7).
      * Retail reads the array length on every step, so it also hits an object
-     * that a death creates: a crew survivor, an occupant that left a
+     * that a death releases, such as an occupant that left a
      * garrison. The port repeats the walk until one pass hits nothing.
      * Each pass takes the objects on the map first, in creation order as
      * retail's array has them, then the ones in limbo.
@@ -1602,8 +1602,8 @@ export function isShortGameBaseUnit(obj: any, rules: any): boolean {
 }
 /**
  * The pass limit of Game.removeAllPlayerAssets. A stock death chain is three
- * passes deep: a building dies and leaves its crew, the next pass kills the
- * crew, and the last pass hits nothing.
+ * passes deep: a building unloads its garrison, the next pass kills the
+ * occupants, and the last pass hits nothing.
  */
 const DESTROY_ALL_MAX_PASSES = 16;
 /**
@@ -1632,8 +1632,8 @@ function technosMapFirst(players: any[]): any[] {
  *   trigger event). Retail BuildingClass::ReceiveDamage 0x442230 raises
  *   NotifyUnderAttack only for a hit with an attacker (c:57954-57963).
  * - The death is the one an ordinary lethal hit gives: Warhead.killTarget,
- *   then destroyObject with its death traits. A building leaves its crew
- *   and unloads its garrison. Those objects die in the next pass.
+ *   then destroyObject with its death traits. IgnoreDefenses suppresses the crew
+ *   (c:57472) but the building still unloads its garrison.
  * - PreventPassengerEscape is read by UnitClass::ReceiveDamage 0x737C90
  *   only (c:678985-678992, c:679022): the passengers die inside and no crew
  *   pilot leaves. Here every non-building takes that branch.
@@ -1648,7 +1648,7 @@ function hitPlacedAsset(game: Game, obj: any, c4Warhead: Warhead | null, damage?
     health.inflictDamage(damage ?? health.getHitPoints(), undefined, game);
     // A damage trait can end the object before the death half runs.
     if (!obj.isDestroyed) {
-        c4Warhead.killTarget(obj, undefined, game as any, false, !obj.isBuilding());
+        c4Warhead.killTarget(obj, undefined, game as any, false, !obj.isBuilding(), true);
     }
 }
 /**

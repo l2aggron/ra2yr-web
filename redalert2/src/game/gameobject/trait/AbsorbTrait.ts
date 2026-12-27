@@ -4,8 +4,7 @@ import { NotifyDestroy } from './interface/NotifyDestroy';
 import { NotifyUnspawn } from './interface/NotifyUnspawn';
 import { RadialTileFinder } from '@/game/map/tileFinder/RadialTileFinder';
 import { ScatterTask } from '@/game/gameobject/task/ScatterTask';
-import { queueAllToHunt } from '@/game/gameobject/task/StandingMissionTask';
-import { isHumanHouse } from '@/game/gameobject/unit/crush';
+import { crewShouldHunt, queueAllToHunt } from '@/game/gameobject/task/StandingMissionTask';
 import { fnv32a } from '@/util/math';
 
 /**
@@ -89,8 +88,7 @@ export class AbsorbTrait {
         this.units = [];
         const building = this.building;
         // 0x44A554, c:58313: a sale or a destruction queues Hunt unless a human controls the building's house.
-        const hunts = buildingGone && !isHumanHouse(building.owner) &&
-            !(game.isCampaign && building.owner.isInPlayerControl);
+        const hunts = buildingGone && crewShouldHunt(building.owner, game);
         for (const unit of units) {
             const finder = new RadialTileFinder(game.map.tiles, game.map.mapBounds, building.tile, building.art.foundation, 1, 2, (tile: any) => {
                 return game.map.terrain.getPassableSpeed(tile, unit.rules.speedType, true, false) > 0 &&

@@ -6,74 +6,120 @@ import { ObjectType } from "@/engine/type/ObjectType";
 import { ScatterTask } from "@/game/gameobject/task/ScatterTask";
 import { Infantry } from "@/game/gameobject/Infantry";
 import { VeteranLevel } from "@/game/gameobject/unit/VeteranLevel";
+import { FactoryType } from "@/game/rules/TechnoRules";
+import { crewShouldHunt, queueAllToHunt } from "@/game/gameobject/task/StandingMissionTask";
+
 export class CrewedTrait {
     [NotifySell.onSell](target: any, context: any): void {
-        this.spawnSurvivors(target, context);
+        this.spawnSurvivors(target, context, true);
     }
-    [NotifyDestroy.onDestroy](target: any, context: any, damageInfo: any, isSell: boolean): void {
+    [NotifyDestroy.onDestroy](target: any, context: any, damageInfo: any, immediate: boolean, ignoreDefenses = false): void {
         // Retail spawns the crew in UnitClass::ReceiveDamage (Crewed +0xCCD,
         // UnitClass_ReceiveDamage_0x737C90.c:263), which a crush never calls.
-        if (!isSell &&
+        if (!immediate && !(ignoreDefenses && target.isBuilding()) &&
             !isCrushKill(damageInfo) &&
             !(damageInfo?.obj === target && damageInfo.weapon?.rules.suicide) &&
-            !(target.isVehicle() && target.moveTrait.isMoving()) &&
             !target.crashableTrait) {
             this.spawnSurvivors(target, context);
         }
     }
-    private spawnSurvivors(target: any, context: any): void {
-        const crewRules = context.rules.general.crew;
-        const side = target.owner.country.side;
-        let survivorDivisor: number;
-        let crewType: string;
-        if (side === SideType.GDI) {
-            survivorDivisor = crewRules.alliedSurvivorDivisor;
-            crewType = crewRules.alliedCrew;
-        }
-        else if (side === SideType.Nod) {
-            survivorDivisor = crewRules.sovietSurvivorDivisor;
-            crewType = crewRules.sovietCrew;
-        }
-        else {
+    private spawnSurvivors(target: any, game: any, sold = false): void {
+        const { owner, rules } = target;
+        if (owner.defeated) return;
+        const { crew, engineer, technician } = game.rules.general;
+        const side = owner.country.side;
+        const vehicle = target.isVehicle();
+        const changed = target.hasChangedOwner;
+        const rollType = () => {
+            if (!vehicle && !changed && rules.factory === FactoryType.BuildingType && game.generateRandomInt(0, 99) < 25) {
+                return engineer;
+            }
+            if (rules.primary && game.generateRandomInt(0, 99) < 15) return technician;
+            switch (side) {
+                case SideType.GDI: return crew.alliedCrew;
+                case SideType.Nod: return crew.sovietCrew;
+                case SideType.Yuri: return crew.thirdCrew;
+                default: return technician;
+            }
+        };
+
+        if (vehicle && !sold) {
+            if (rules.passengers > 0 || game.generateRandomInt(0, 99) >= crew.crewEscape * 100) return;
+            this.place(target, game, rollType(), target.tile, false);
             return;
         }
-        let survivorCount = context.sellTrait.computeRefundValue(target) / survivorDivisor;
-        survivorCount = survivorCount > 0 && survivorCount < 1 ? 1 : Math.floor(survivorCount);
-        survivorCount = target.isVehicle() ? Math.min(1, survivorCount) : Math.min(5, survivorCount);
-        const crewTypes: string[] = [];
-        for (let i = 0; i < survivorCount; i++) {
-            crewTypes.push(crewType);
-        }
-        if (crewTypes.length > 0) {
-            if (target.rules.constructionYard) {
-                crewTypes[crewTypes.length - 1] = context.rules.general.engineer;
+        const divisor = side === SideType.GDI ? crew.alliedSurvivorDivisor :
+            side === SideType.Nod ? crew.sovietSurvivorDivisor :
+            side === SideType.Yuri ? crew.thirdSurvivorDivisor : 0;
+        if (!divisor) return;
+        const refund = game.sellTrait.computeRefundValue(target);
+        let count = vehicle ? Number(refund > 0) :
+            Math.max(1, Math.min(5, Math.floor(refund / (changed ? divisor * 2 : divisor))));
+        const cells = game.map.tiles.getInRectangle(target.tile, target.getFoundation())
+            .filter((tile: any) => game.map.isWithinBounds(tile));
+        if (!cells.length) return;
+        if (sold) {
+            const types: string[] = [];
+            while (types.length < count) {
+                const type = rollType();
+                if (type !== engineer || !types.includes(engineer)) types.push(type);
             }
-            const validTiles = context.map.tiles
-                .getInRectangle(target.tile, target.getFoundation())
-                .filter((tile: any) => context.map.isWithinBounds(tile));
-            let availableTiles = [...validTiles];
-            for (const crewType of crewTypes) {
-                const infantryRules = context.rules.getObject(crewType, ObjectType.Infantry);
-                if (context.map.terrain.getPassableSpeed(target.tile, infantryRules.speedType, true, !target.isBuilding() && target.onBridge, undefined, true)) {
-                    const unit = context.createUnitForPlayer(infantryRules, target.owner);
-                    let spawnTile = availableTiles.length
-                        ? availableTiles.splice(context.generateRandomInt(0, availableTiles.length - 1), 1)[0]
-                        : undefined;
-                    spawnTile = spawnTile || validTiles[context.generateRandomInt(0, validTiles.length - 1)];
-                    if (unit.isInfantry()) {
-                        unit.position.subCell = Infantry.SUB_CELLS[0];
-                    }
-                    if (unit.veteranTrait && target.owner.canProduceVeteran(unit.rules)) {
-                        unit.veteranTrait.setVeteranLevel(VeteranLevel.Veteran);
-                    }
-                    context.spawnObject(unit, spawnTile);
-                    if (target.isBuilding()) {
-                        unit.unitOrderTrait.addTask(new ScatterTask(context, undefined, {
-                            ignoredBlockers: target.isDestroyed ? undefined : [target]
-                        }));
-                    }
-                }
+            const available = [...cells];
+            for (const type of types) {
+                const tile = available.length ? available.splice(game.generateRandomInt(0, available.length - 1), 1)[0]
+                    : cells[game.generateRandomInt(0, cells.length - 1)];
+                this.place(target, game, type, tile, true);
+            }
+            return;
+        }
+
+        const charge = target.c4ChargeTrait;
+        const n = (charge?.getPlanter() ? 1 : 2) + (changed ? 6 : 0);
+        for (const tile of cells) {
+            if (!count) break;
+            if (game.generateRandomInt(0, n) === 1 && this.place(target, game, rollType(), tile, false)) count--;
+        }
+    }
+
+    private place(target: any, game: any, type: string, tile: any, sold: boolean): boolean {
+        const rules = game.rules.getObject(type, ObjectType.Infantry);
+        const building = target.isBuilding();
+        const unit = game.createUnitForPlayer(rules, target.owner);
+        const terrain = game.map.terrain;
+        const onBridge = !building && target.onBridge;
+        unit.onBridge = onBridge;
+        unit.position.tileElevation = onBridge ? game.map.tileOccupation.getBridgeOnTile(tile).tileElevation : 0;
+        unit.position.subCell = Infantry.SUB_CELLS[0];
+        if (!terrain.getPassableSpeed(tile, rules.speedType, onBridge, onBridge, undefined, true) ||
+            (!sold && !Infantry.SUB_CELLS.some(cell => {
+                unit.position.subCell = cell;
+                return !terrain.findObstacles({ tile, onBridge }, unit).some(({ obj }: any) => obj !== target);
+            }))) {
+            target.owner.removeOwnedObject(unit);
+            return false;
+        }
+        if (unit.veteranTrait && target.owner.canProduceVeteran(rules)) {
+            unit.veteranTrait.setVeteranLevel(VeteranLevel.Veteran);
+        }
+        if (!sold) {
+            const max = building ? rules.strength : Math.floor(rules.strength / 2);
+            unit.healthTrait.setInitialHitPoints(game.generateRandomInt(5, max));
+        }
+        game.spawnObject(unit, tile);
+        const planter = !sold && target.c4ChargeTrait?.getPlanter();
+        if (planter?.isSpawned && !planter.limboData && !game.isAlliedWithObject(unit, planter)) {
+            const weapon = unit.attackTrait?.selectWeaponVersus(unit, planter, game);
+            if (weapon) {
+                unit.unitOrderTrait.addTask(unit.attackTrait.createAttackTask(game, planter, planter.tile, weapon, {}));
+                return true;
             }
         }
+        if (!sold && crewShouldHunt(target.owner, game)) queueAllToHunt(unit, game);
+        else if (building) {
+            unit.unitOrderTrait.addTask(new ScatterTask(game, undefined, {
+                ignoredBlockers: target.isDestroyed ? undefined : [target]
+            }));
+        }
+        return true;
     }
 }

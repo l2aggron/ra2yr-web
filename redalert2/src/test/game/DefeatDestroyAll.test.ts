@@ -501,7 +501,7 @@ describe('a defeated house loses every techno it originally owned (SPEC-END-19)'
         expect(tank.isDestroyed).toBe(true);
     });
 
-    test('AC-4: the kill is a lethal hit: full damage with no attacker, the C4 warhead death, the crew of a building', () => {
+    test('AC-4: the kill is a lethal hit: full damage with no attacker, the C4 warhead death, no building crew', () => {
         const { game, red, events, created } = makeGame();
         const plant = spawn(game, 'GAPOWR', red);
         const gi = spawn(game, 'E1', red);
@@ -516,21 +516,24 @@ describe('a defeated house loses every techno it originally owned (SPEC-END-19)'
         expect(hits.find(e => e.target === gi).damageHitPoints).toBe(125);
         // [Super] InfDeath=2, set by the warhead's death branch.
         expect(gi.infDeathType).toBe(2);
-        // Crewed=yes, purchase value 800 over AlliedSurvivorDivisor 500: one GI leaves the plant.
-        expect(created.map(unit => unit.name)).toEqual(['E1']);
+        expect(created).toHaveLength(0);
         // No attack notification: retail raises it only for a hit with an attacker (c:57954-57963).
         expect(events.some(e => e.type === EventType.ObjectAttacked)).toBe(false);
     });
 
-    test('AC-5: a crew survivor that the defeat creates dies in the same defeat', () => {
+    test('AC-5: defeat skips the building crew roll entirely', () => {
         const { game, red, created } = makeGame();
         spawn(game, 'GAPOWR', red);
+        const calls: number[][] = [];
+        game.generateRandomInt = (min: number, max: number) => {
+            calls.push([min, max]);
+            return min;
+        };
 
         game.removeAllPlayerAssets(red);
 
-        expect(created.length).toBe(1);
-        const survivor = created[0];
-        expect(survivor.isDestroyed).toBe(true);
+        expect(calls).not.toContainEqual([0, 2]);
+        expect(created).toHaveLength(0);
         expect(red.getOwnedObjects(true)).toEqual([]);
     });
 

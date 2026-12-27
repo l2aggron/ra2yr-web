@@ -179,7 +179,7 @@ interface GameWorld {
     mapRadiationTrait: MapRadiationTrait;
     animToInfantryTrait: AnimToInfantryTrait;
     gasCloudTrait: GasCloudTrait;
-    destroyObject(obj: GameObject, source?: WeaponInfo, cause?: any, isDirectHit?: boolean): void;
+    destroyObject(obj: GameObject, source?: WeaponInfo, cause?: any, isDirectHit?: boolean, ignoreDefenses?: boolean): void;
     generateRandomInt(min: number, max: number): number;
     unspawnObject(obj: GameObject): void;
 }
@@ -500,7 +500,7 @@ export class Warhead {
      * `preventPassengerEscape` is retail's ReceiveDamage argument of that
      * name: the passengers die inside and no crew leaves the wreck.
      */
-    killTarget(target: GameObject, weaponInfo: WeaponInfo | undefined, gameWorld: GameWorld, isDirectHit = false, preventPassengerEscape = false): void {
+    killTarget(target: GameObject, weaponInfo: WeaponInfo | undefined, gameWorld: GameWorld, isDirectHit = false, preventPassengerEscape = false, ignoreDefenses = false): void {
         if (target.isInfantry()) {
             const infantry = target as InfantryObject;
             infantry.infDeathType = this.rules.infDeath;
@@ -527,7 +527,7 @@ export class Warhead {
             (target as TechnoObject).crashableTrait!.crash(weaponInfo);
         }
         else {
-            gameWorld.destroyObject(target, weaponInfo, preventPassengerEscape || undefined, isDirectHit);
+            gameWorld.destroyObject(target, weaponInfo, preventPassengerEscape || undefined, isDirectHit, ignoreDefenses);
         }
     }
     /**

@@ -1,4 +1,4 @@
-import { currentMission, type MissionCarrier } from "@/game/gameobject/unit/crush";
+import { isHumanHouse, currentMission, type MissionCarrier } from "@/game/gameobject/unit/crush";
 import { isEnslaved } from "@/game/gameobject/unit/isEnslaved";
 import { ObjectType } from "@/engine/type/ObjectType";
 import { HuntTask } from "@/game/gameobject/task/HuntTask";
@@ -25,6 +25,10 @@ export function replaceMission(obj: OrderedUnit, mission: Mission, game: unknown
     obj.unitOrderTrait.cancelAllTasks();
     obj.guardMode = false;
     applyMapMission(obj, mission, game);
+}
+
+export function crewShouldHunt(owner: { isAi?: boolean; isNeutral?: boolean; isInPlayerControl?: boolean }, game: { isCampaign: boolean }): boolean {
+    return !isHumanHouse(owner) && !(game.isCampaign && owner.isInPlayerControl);
 }
 
 /** Foot orders in 0x501400 and UnloadUnits(1, 0) (c:74985-74990). */

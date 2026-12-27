@@ -1,5 +1,5 @@
 {
-  "version": 37,
+  "version": 38,
   "fingerprint": {
     "AbsorbIntoBuildingTask": "11d7c68279431989549d4698",
     "AbsorbTrait": "81b0ba0b104b6f88720faa64",
@@ -65,7 +65,7 @@
     "BuildObjectTypeCondition": "60b7235aa7eddaf192fd49cb",
     "BuildSpaceCache": "0a98f672cea367aeba1412b4",
     "BuildStatusChangeEvent": "1d5e8b9a63fac9ef05824f5d",
-    "Building": "ef7f98fdb9c1ad7cc4f52c7f",
+    "Building": "9a53311a3549704e4120960d",
     "BuildingCaptureEvent": "2749f7151ae677026f1c408e",
     "BuildingEvacuateEvent": "d328688ff242b257d15c5ebc",
     "BuildingExistsCondition": "a9c0bbccdd4db350d6dae385",
