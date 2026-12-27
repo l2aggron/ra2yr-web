@@ -460,7 +460,7 @@ export class CrateGeneratorTrait implements NotifyTick {
         if (!unit.cloakableTrait) {
             for (const target of this.getTechnosInCrateRadius(gameState, tile)) {
                 if (!target.cloakableTrait) {
-                    target.cloakableTrait = new CloakableTrait(target, gameState.rules.general.cloakDelay, gameState.rules.general.cloakingStages);
+                    target.cloakableTrait = new CloakableTrait(target, gameState.rules.general.cloakDelay, gameState.rules.general.cloakingStages, true);
                     gameState.addObjectTrait(target, target.cloakableTrait);
                 }
             }

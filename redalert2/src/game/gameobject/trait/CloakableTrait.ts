@@ -72,7 +72,11 @@ export class CloakableTrait {
     // length. Undefined until the first spawn or tick starts it.
     private delayStart?: number;
     private delayDuration: number;
-    constructor(gameObject: any, cloakDelayMinutes: number, cloakingStages: number) {
+    // TechnoClass+0x3D2: copied from the type's Cloakable (0x7353C0) and set by
+    // the Cloak crate. A promotion does not set it.
+    private cloakableByte: boolean;
+    constructor(gameObject: any, cloakDelayMinutes: number, cloakingStages: number, cloakableByte: boolean = !!gameObject.rules.cloakable) {
+        this.cloakableByte = cloakableByte;
         this.gameObject = gameObject;
         this.cloakDelayMinutes = cloakDelayMinutes;
         this.cloakingStages = cloakingStages;
@@ -140,8 +144,7 @@ export class CloakableTrait {
     [NotifySpawn.onSpawn](target: any, context: any): void {
         this.restartCloakDelay(context.currentTick);
         // Game.spawnObject sets +0x3D5 from map.isWithinBounds before onSpawn.
-        // A crate or promotion does not change the type's Cloakable flag.
-        if (target.isVehicle() && target.rules.cloakable && target.inPlayfield === false) {
+        if (target.isVehicle() && this.cloakableByte && target.inPlayfield === false) {
             target.submergibleTrait?.submerge(target, context);
             this.setState(CloakState.Cloaked, context);
         }
@@ -209,7 +212,11 @@ export class CloakableTrait {
         }
     }
     [NotifyDamage.onDamage](target: any, context: any): void {
-        this.uncloak(context);
+        // The damage function 0x701900 returns in its death case before the
+        // Uncloak call, so an object that dies hidden makes no CloakSound.
+        if (target.healthTrait.getHitPoints() > 0) {
+            this.uncloak(context);
+        }
     }
     dispose(): void {
         this.gameObject = undefined;

@@ -53,7 +53,7 @@ function fakeUnit(cloakingSpeed: number, owner: any = { name: 'enemy' }) {
         owner,
         rules: { cloakingSpeed, cloakable: true },
         inPlayfield: true,
-        healthTrait: { health: 100 },
+        healthTrait: { health: 100, getHitPoints(): number { return this.health; } },
         zone: ZoneType.Ground,
         isVehicle: () => true,
         isInfantry: () => false,
@@ -171,7 +171,7 @@ describe('5.4i cloak (SPEC-CLK-27..29)', () => {
         expect(game.dispatched.filter(e => e.type === EventType.ObjectCloakChange).map(e => e.audible)).toEqual([false]);
     });
 
-    test('AC-5 outside excludes non-vehicles and granted traits even on later spawn', () => {
+    test('AC-5 outside excludes non-vehicles and a promotion, even on later spawn', () => {
         for (const vehicle of [true, false]) {
             const game = fakeGame();
             const unit = fakeUnit(1);
@@ -184,6 +184,26 @@ describe('5.4i cloak (SPEC-CLK-27..29)', () => {
             expect(trait.getCloakState()).toBe(CloakState.Uncloaked);
             expect(game.dispatched).toEqual([]);
         }
+    });
+
+    test('a vehicle that a Cloak crate hid enters Cloaked from outside, as the crate sets the same byte', () => {
+        const game = fakeGame();
+        const unit = fakeUnit(1);
+        unit.inPlayfield = false;
+        unit.rules.cloakable = false;
+        const trait = new CloakableTrait(unit, CLOAK_DELAY, STAGES, true);
+        trait[NotifySpawn.onSpawn](unit, game);
+        expect(trait.isCloaked()).toBe(true);
+    });
+
+    test('a killing hit on a Cloaked object starts no Uncloaking and no sound', () => {
+        const c = makeCloaker(1, 0);
+        c.runUntil(CloakState.Cloaked);
+        const before = c.game.dispatched.length;
+        c.unit.healthTrait.health = 0;
+        c.trait[NotifyDamage.onDamage](c.unit, c.game);
+        expect(c.trait.isCloaked()).toBe(true);
+        expect(c.game.dispatched.length).toBe(before);
     });
 });
 
