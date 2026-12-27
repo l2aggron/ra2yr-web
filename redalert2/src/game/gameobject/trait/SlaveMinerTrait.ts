@@ -309,6 +309,8 @@ export class SlaveMinerTrait {
             if (!slave.isSpawned || slave.isDestroyed || slave.isDisposed ||
                 slave.owner !== building.owner || slave.slaveOwnerMiner !== building) {
                 this.slaves.delete(slave);
+                // LostSlave 0x6B0A20 clears the slave's master (+0x2DC).
+                if (slave.slaveOwnerMiner === building) slave.slaveOwnerMiner = undefined;
             }
         }
         const rules = building.rules;
@@ -458,6 +460,8 @@ export class SlaveMinerTrait {
         slave.dispose();
     }
 
+    // ceiling: retail reads the house off the attacking object only (c:635653), so a Lightning Storm
+    // frees to Civilian. The port's kill record of a super weapon carries its house alone.
     private release(world: any, killer?: any): void {
         const survivors = this.aliveSlaves();
         this.slaves.clear();
@@ -470,8 +474,7 @@ export class SlaveMinerTrait {
             slave.slaveOwnerMiner = undefined;
             slave.unitOrderTrait?.stopSlaveWork();
             slave.harvesterTrait?.release();
-            // Leave defeated assets in the house sweep (Game.removeAllPlayerAssets).
-            if (house && house !== slave.owner && !slave.owner.defeated) {
+            if (house && house !== slave.owner) {
                 world.changeObjectOwner(slave, house);
             }
         }

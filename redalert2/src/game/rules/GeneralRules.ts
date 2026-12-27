@@ -335,9 +335,10 @@ export class GeneralRules {
         this.slaveMinerLongScan = ini.getDouble('SlaveMinerLongScan', 48);
         this.slaveMinerScanCorrection = ini.getDouble('SlaveMinerScanCorrection', 3);
         this.slaveMinerKickFrameDelay = ini.getNumber('SlaveMinerKickFrameDelay', 150);
+        // Rules+0xDF8, in cells.
+        this.approachTargetResetMultiplier = ini.getDouble('ApproachTargetResetMultiplier', 1.5);
         // Rules+0x1784, ReadCoord like the Tiberium scans; ProcessSlaves divides
         // by 256 (gamemd.exe.c:569837-569845), so whole cells. Stock 14.
-        this.approachTargetResetMultiplier = ini.getDouble('ApproachTargetResetMultiplier', 1.5);
         this.slaveMinerSlaveScan = Math.trunc(Math.trunc(ini.getDouble('SlaveMinerSlaveScan', 14) * 256) / 256);
         this.harvesterUnit = ini.getArray('HarvesterUnit');
         this.harvestersPerRefinery = ini.getNumberArray('HarvestersPerRefinery').map(Math.trunc);

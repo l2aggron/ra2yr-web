@@ -62,8 +62,9 @@ export class AudioVisualRules {
     public psychicDominatorActivateSound: string = '';
     /** SuperClass::Launch case 11 (asm:1239156-165, Rules+0x254): plays at the target cell centre. */
     public psychicRevealActivateSound: string = '';
-    /** InfantryClass::Mission_Enter 0x519630 (asm:500591-604, Rules+0x268): an infantryman walks into a Grinding building. */
+    /** MutateAll 0x6B0AE0, Rules+0x234: plays once at one freed slave. */
     public slavesFreeSound: string = '';
+    /** InfantryClass::Mission_Enter 0x519630 (asm:500591-604, Rules+0x268): an infantryman walks into a Grinding building. */
     public enterGrinderSound: string = '';
     /** InfantryClass::Mission_Enter 0x519630 (asm:501551-564, Rules+0x270): an infantryman walks into an InfantryAbsorb building. */
     public enterBioReactorSound: string = '';

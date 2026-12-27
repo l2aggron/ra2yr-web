@@ -115,6 +115,16 @@ test('campaign AC-9 docked aircraft leave quietly while airborne aircraft crash'
     expect([trait.availableSpawns, crashes]).toEqual([0, 1]);
 });
 
+test('campaign AC-9 a removed slave miner frees its slaves', () => {
+    const { game, team, carrier, owner } = pair();
+    let freed = 0;
+    Object.assign(carrier, { slaveMinerTrait: { [NotifySell.onSell]: () => { freed++; } } });
+    Object.assign(owner, { removeOwnedObject() {} });
+    Object.assign(game, { expireBulletOwners() {}, unspawnObject() {} });
+    run(team, 37);
+    expect(freed).toBe(1);
+});
+
 for (const kind of ['parasite', 'garrison', 'transport']) {
     test('campaign AC-9 release from a surviving ' + kind + ' host before leaving the house', () => {
         const { team, game, man, carrier, owner } = pair();

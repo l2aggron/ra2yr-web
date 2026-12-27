@@ -40,7 +40,7 @@ function fixture() {
             getObject: () => ({ slaved: true }), getTiberium: () => ({ value: 25 }) },
         map: { tiles: { getByMapCoords: tile }, mapBounds: { isWithinBounds: () => true },
             terrain: { getPassableSpeed: () => game.blocked ? 0 : 1, findObstacles: () => [],
-                getIslandIdMap: () => ({ get: () => 1 }) } },
+                getIslandIdMap: () => ({ get: (t: any) => (game.split && t.rx >= 7 ? 2 : 1) }) } },
         getCivilianPlayer: () => civilian,
         events: { dispatch: (e: any) => events.push(e) },
         getWorld: () => ({ getAllObjects: () => [] }),
@@ -129,6 +129,48 @@ test('AC-3/4/5 chase ignores the vehicle, re-aims past 1.5, pays and boards', ()
     game.currentTick = 10;
     b.manager[NotifyTick.onTick](b, game);
     expect(spawned).toHaveLength(3);
+});
+
+test('AC-3 a slave cut off from its vehicle polls every 10 ticks and starts no walk', () => {
+    const { game, miner, morph, ready, spawned, tile } = fixture();
+    const a = miner(false);
+    ready(a);
+    const s = spawned[0];
+    s.harvesterTrait.ore = 3;
+    const v = morph(a);
+    const task = s.unitOrderTrait.getCurrentTask();
+    v.tile = tile(9);
+    game.split = true;
+    task.onTick(s);
+    expect(task.children.map((c: any) => c.constructor.name)).toEqual(['WaitTicksTask']);
+    task.children.length = 0;
+    game.split = false;
+    task.onTick(s);
+    expect(task.children.map((c: any) => c.constructor.name)).toEqual(['MoveTask']);
+    // The walk ended elsewhere: a pause comes before the next search.
+    task.children.length = 0;
+    task.onTick(s);
+    expect(task.children.map((c: any) => c.constructor.name)).toEqual(['WaitTicksTask']);
+});
+
+test('AC-6 a slave that changed house leaves its master for good', () => {
+    const { miner, morph, ready, tick, spawned, civilian } = fixture();
+    const a = miner(false);
+    ready(a);
+    const v = morph(a);
+    spawned[0].owner = civilian;
+    tick(v);
+    expect(spawned[0].slaveOwnerMiner).toBeUndefined();
+    expect(v.manager.debugGetState().slaves).toEqual([1]);
+});
+
+test('AC-9 the slaves of a defeated house join Civilian when the sweep reaches their miner', () => {
+    const { game, miner, ready, spawned, civilian, owner } = fixture();
+    const a = miner(false);
+    ready(a);
+    (owner as any).defeated = true;
+    a.manager[NotifyDestroy.onDestroy](a, game, undefined);
+    expect(spawned.map(s => s.owner === civilian)).toEqual([true, true]);
 });
 
 test('AC-4 empty slave on bare ground follows, then returns to the building', () => {

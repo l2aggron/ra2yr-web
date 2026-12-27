@@ -47,6 +47,8 @@ function removeMembers(team: Team, game: Game): void {
         // UnInit announces the expired pointer (c:419766): a parasite inside comes out as at a sale
         // (0x62A260), and a shot in flight forgets its shooter.
         object.parasiteableTrait?.[NotifySell.onSell](member, game);
+        // A slave miner frees its slaves to Civilian (DTOR, c:626444).
+        object.slaveMinerTrait?.[NotifySell.onSell](member, game);
         game.expireBulletOwners(member);
         if (member.isSpawned) {
             game.unspawnObject(member);
