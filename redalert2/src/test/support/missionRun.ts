@@ -5,7 +5,7 @@ import { ActionFactoryReg } from '@/game/action/ActionFactoryReg';
 import { ActionQueue } from '@/game/action/ActionQueue';
 import { ActionsApi } from '@/game/api/ActionsApi';
 import { SoloPlayTurnManager } from '@/network/gamestate/SoloPlayTurnManager';
-import type { Step } from './missionSteps';
+import type { IdleResult, Step } from './missionSteps';
 import { createCampaignGameOpts } from '@/game/gameopts/CampaignGameOpts';
 import { createHeadlessGame, loadHeadlessEngine, loadMapFile, locateGameRes } from './headlessGame';
 export * from './missionWalk';
@@ -21,7 +21,7 @@ export async function openMission(map: string, gameId = 'seed1') {
     return game;
 }
 
-export function runMission(game: any, path: Step[], goal: 'win' | 'lose', limitTicks = 4000, idleTicks = 0, idleResult?: 'lose') {
+export function runMission(game: any, path: Step[], goal: 'win' | 'lose', limitTicks = 4000, idleTicks = 0, idleResult?: IdleResult) {
     const factory = new ActionFactory();
     const name = game.localPlayer.name;
     new ActionFactoryReg().register(factory, game, name);

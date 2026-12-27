@@ -7,7 +7,7 @@ import { ActionsApi } from '@/game/api/ActionsApi';
 import { EventType } from '@/game/event/EventType';
 import { activeUnitInfantryCount, ownedBuildingCount, ownedUnitCount, ownedNavyCount, ownedInfantryCount } from '@/game/trigger/triggerHouse';
 import { orderAttack, sites } from './missionPlayer';
-import type { Action, Attack, Capture, Clear, Move, Step } from './missionSteps';
+import type { Action, Attack, Capture, Clear, IdleResult, Move, Step } from './missionSteps';
 import '@/game/gameobject/trait/HarvesterTrait';
 import { SpeedType } from '@/game/type/SpeedType';
 import { BuildStatus } from '@/game/gameobject/BuildStatus';
@@ -266,8 +266,8 @@ export function checkResultTick(flag: number | undefined, last: number) {
     if (flag !== last) throw Error('Result tick ' + flag + ', final link ' + last);
 }
 
-export function checkIdle(path: Step[], fired: Map<string, number>, result?: string, expected?: 'lose') {
-    if (result !== expected) throw Error('Idle result ' + result);
+export function checkIdle(path: Step[], fired: Map<string, number>, result?: string, expected?: IdleResult) {
+    if (expected === 'overrun' ? result !== undefined && result !== 'lose' : result !== expected) throw Error('Idle result ' + result);
     for (const step of path) {
         if (!step.opening && !step.automatic && fired.has(step.id)) throw Error('Idle fired ' + step.id + ' at ' + fired.get(step.id));
     }
@@ -323,7 +323,7 @@ export function livePump<T>(game: { currentTick: number }, walk: Generator<void,
 }
 
 export function* walkMission(game: any, actions: Pick<ActionsApi, 'orderUnits'>, path: Step[], goal: 'win' | 'lose',
-    limitTicks = 4000, idleTicks = 0, idleResult?: 'lose',
+    limitTicks = 4000, idleTicks = 0, idleResult?: IdleResult,
     observe: { lock?(locked: boolean, tick: number): void; link?(id: string, tick: number): void;
         attack?(id: string, target: any, units: any[]): void } = {}) {
     const kills: Kill[] = [];
@@ -402,7 +402,7 @@ export function* walkMission(game: any, actions: Pick<ActionsApi, 'orderUnits'>,
                     const end = game.currentTick + idleTicks;
                     yield* advance(() => false, end);
                     checkIdle(path, fired, game.localResult, idleResult);
-                    if (idleResult ? game.status !== GameStatus.Ended : game.currentTick !== end) throw Error('Short control ' + game.currentTick);
+                    if (idleResult === 'lose' ? game.status !== GameStatus.Ended : !game.localResult && game.currentTick !== end) throw Error('Short control ' + game.currentTick);
                     return { steps, fired, links: [], locks, lockTicks, kills, landed, unreachable: [...unreachable].sort(), boarded: [], result: game.localResult, tick: game.currentTick };
                 }
             }
@@ -428,6 +428,8 @@ export function* walkMission(game: any, actions: Pick<ActionsApi, 'orderUnits'>,
             for (const order of [prepare, action].flat()) {
                 if (!order) continue;
                 if (!opened || locks.at(-1) || fired.has(id)) throw Error('Unexpected input or trigger state ' + id);
+                // The last men of a paradrop can still hang a few ticks above the ground.
+                if (order.kind === 'capture') yield* advance(() => drops.every(o => !o.isSpawned || o.tileElevation === 0), deadline);
                 if (order.kind === 'capture') landed = drops.filter(o => o.rules.engineer && o.isSpawned && o.tileElevation === 0).length;
                 const before = kills.length;
                 const operation = perform(player, order);

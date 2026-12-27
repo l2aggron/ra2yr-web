@@ -149,6 +149,13 @@ test('Parliament idle must lose and cannot reach the treaty', () => {
     runner.checkIdle(path, new Map(), 'lose', 'lose');
 });
 
+test('an overrun idle player may lose or hold, and never wins', () => {
+    runner.checkIdle([], new Map(), 'lose', 'overrun');
+    runner.checkIdle([], new Map(), undefined, 'overrun');
+    expect(() => runner.checkIdle([], new Map(), 'win', 'overrun')).toThrow('Idle result win');
+    expect(() => runner.checkIdle(paths.sov04dmd.win, new Map([['0921E84C', 1]]), 'lose', 'overrun')).toThrow('0921E84C');
+});
+
 test('defence clears only units within the radius', () => {
     const { player, victims, destroyed } = fixture();
     victims[0].tile.rx = 3;
@@ -321,7 +328,8 @@ if (map && paths[map]) {
             const idle = Math.ceil(winTick * 1.2);
             const report = runMission(game, [...path.win, ...path.pathB ?? []], 'win', path.limitTicks, idle, path.idleResult);
             console.info(map, 'control ticks', idle, 'end', report.tick);
-            expect(report.result).toBe(path.idleResult);
+            if (path.idleResult === 'overrun') expect(report.result).not.toBe('win');
+            else expect(report.result).toBe(path.idleResult);
             if (map === 'all06umd') expect(report.fired.has('048BB6BC')).toBe(true);
         } finally {
             game.dispose();

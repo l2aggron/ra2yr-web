@@ -145,7 +145,10 @@ const timeLapse: Step[] = [
     ], true),
 ];
 
-export const paths: Record<string, { win: Step[]; lose: Step[]; pathB?: Step[]; limitTicks?: number; idleResult?: 'lose' }> = {
+/** How an idle player ends: 'lose' must happen inside the control; 'overrun' may, when the enemy razes an undefended base. */
+export type IdleResult = 'lose' | 'overrun';
+
+export const paths: Record<string, { win: Step[]; lose: Step[]; pathB?: Step[]; limitTicks?: number; idleResult?: IdleResult }> = {
     all01umd: {
         limitTicks: 6000,
         win: [
@@ -243,6 +246,8 @@ export const paths: Record<string, { win: Step[]; lose: Step[]; pathB?: Step[]; 
     },
     sov04dmd: {
         limitTicks: 8500,
+        // Yuri's tanks reach the base at tick 5000 and end it near tick 10160; the control runs to 10202.
+        idleResult: 'overrun',
         win: [
             ...romanov,
             { id: '0921E84C', within: 2300,
