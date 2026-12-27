@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
+import { runExpired } from './wallLimit.mjs';
+
 const num = (value, fallback) =>
     value === undefined || value === '' ? fallback : Number(value);
 const bool = (value) => /^(1|true|yes|on)$/i.test(value ?? '');
@@ -102,7 +104,9 @@ function pruneMode() {
     return 'dry';
 }
 
+let keepGoing = bool(process.env.E2E_KEEP_GOING);
 export const config = {
+    wallLimitMinutes: num(process.env.E2E_WALL_LIMIT_MIN, 20),
     // 127.0.0.1, not `localhost`: on Windows the name resolves to ::1 first,
     // while vite binds IPv4 only — the probe then reports "no dev server" at a
     // URL a browser opens fine. `hostCandidates` below is the fallback for the
@@ -219,7 +223,9 @@ export const config = {
     outDir: process.env.E2E_OUT_DIR ?? sharedOutDir(),
     // A failed `expect` is recorded and the scenario carries on; the runner then
     // fails it with every failed label. One run per mechanism break, not per AC.
-    keepGoing: bool(process.env.E2E_KEEP_GOING),
+    // Direct report helpers must also stop collecting failures after timeout.
+    get keepGoing() { return keepGoing && !runExpired(); },
+    set keepGoing(value) { keepGoing = value; },
     // Starts Chromium without WebGL, to exercise the runner's fail-fast on it.
     disableWebgl: bool(process.env.E2E_DISABLE_WEBGL),
     // Only used to print the dev-server command when the port does not answer.

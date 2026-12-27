@@ -28,6 +28,8 @@ import { MATRIX_CELLS, selectCells, cellLabel, cellRow, summary } from '../lib/m
 export const description =
     'Every side pairing: 12 full skirmishes against the built-in bot at speed 6 (9 wins, 3 losses), each to the score screen, one verdict row per cell';
 export const boot = 'menu';
+// Three times the speed-6 budget (9 x 14,400 win ticks + 3 x 29,400 loss ticks at 60 ticks/s), rounded up.
+export const wallLimitMinutes = 182;
 export const map = 'riverram.map';
 
 const stringify = (value) => (typeof value === 'string' ? value : JSON.stringify(value));

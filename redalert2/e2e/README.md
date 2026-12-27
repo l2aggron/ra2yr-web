@@ -117,6 +117,7 @@ the economy run fail on the map rather than on the miner (2026-09-07).
 | `E2E_GAME_SPEED` | `6` | game speed every scenario runs at (the speed network games use; the skirmish lobby's own default is 5) |
 | `E2E_MAP` | the scenario's `map` export, else the lobby's remembered map | map file name the skirmish boots on, as `MapList.getByName` knows it (`bayopigs.map`; an `.mmx`/`.yro` archive's `.pkt` section name, lowercased, plus `.map`). Set through localStorage `_r_lastMap` (`StorageKey.LastMap`) before the lobby opens; the boot fails if the lobby reports another map. It overrides the map for EVERY scenario in the run, including the ones whose casts are laid out by MCV-relative offsets and tuned to their default map, so it is meant for a single-scenario run |
 | `E2E_ZOOM` | `2` | camera zoom the game is framed at from its first frame (the engine's maximum is 2); see **Framing** |
+| `E2E_WALL_LIMIT_MIN` | `20` | positive minutes for each scenario's `run`, including self-managed launches. Managed boot has its own deadline. A scenario can override this with `export const wallLimitMinutes = 45`. On expiry the runner reports FAIL with game state when available, closes browsers and continues. |
 | `E2E_BOOT_TIMEOUT_MS` | `300000` | how long a cold boot may take before the scenario fails |
 | `E2E_CLOSE_TIMEOUT_MS` | `30000` | how long a browser gets to exit before it is killed over CDP |
 | `E2E_SETTLE_BETWEEN_MS` | `5000` | pause between scenarios so a closing browser does not collide with the next launch |

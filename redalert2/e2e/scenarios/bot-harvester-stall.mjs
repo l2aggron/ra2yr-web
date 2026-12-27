@@ -61,6 +61,8 @@ import { AiDifficulty } from '../../src/game/gameopts/GameOpts.ts';
 export const description =
     'Bot-owned miners at a bot refinery, skirmish at speed 6: none stands still with a live task (AC-8 AC-9 AC-11 AC-12 AC-13)';
 export const boot = 'menu';
+// Three times the speed-6 budget (9,000 setup ticks + 10/60/240/120 s probes + 10,800 observation ticks at 60 ticks/s), rounded up.
+export const wallLimitMinutes = 38;
 export const map = 'riverram.map';
 
 const env = process.env;

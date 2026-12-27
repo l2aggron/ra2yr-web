@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { runWithWallLimit } from './lib/wallLimit.mjs';
 import { config, hostCandidates, pageUrl, serverCommand, useHost } from './lib/config.mjs';
 import { launch, NO_WEBGL, toMenu, toSkirmish, toMission, closeContext, saveVideo } from './lib/browser.mjs';
 import { sample, actionMark } from './lib/game.mjs';
@@ -90,7 +91,7 @@ async function runScenario(entry) {
     if (boot === 'self') {
         takeFailures();
         try {
-            await module.run({ launch, config, expect, table, section, log, sample });
+            await runWithWallLimit(module, { launch, config, expect, table, section, log, sample }, closeContext);
             return conclude(name, null);
         } catch (error) {
             return conclude(name, error);
@@ -180,7 +181,7 @@ async function runScenario(entry) {
             actionMark.at = null;
             runAt = Date.now();
             takeFailures();
-            await module.run({ page, context, missionErrors, config, expect, table, section, log, sample, launch });
+            await runWithWallLimit(module, { page, context, missionErrors, config, expect, table, section, log, sample, launch }, closeContext);
             ran = true;
         } catch (error) {
             const noWebgl = NO_WEBGL.test(String(error));

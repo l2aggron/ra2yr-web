@@ -61,6 +61,8 @@ import { sideForces, parseForce } from '../lib/matchMatrix.mjs';
 export const description =
     'A full skirmish against the built-in bot at speed 6 to the score screen: bot liveness, a decisive attack, the engine ends the match, the score table shows it';
 export const boot = 'menu';
+// Three times the speed-6 budget (5,400 window + 24,000 loss ticks at 60 ticks/s), rounded up.
+export const wallLimitMinutes = 25;
 export const map = 'riverram.map';
 
 const GAME_ENDED = 2; // GameStatus.Ended (src/game/Game.ts:49)
@@ -122,8 +124,7 @@ const STALL_MS = 10_000;
 /**
  * Phase C's wait: poll once a second until the engine ends the match or the
  * tick deadline passes, calling `each(now)` per poll. A game loop that stops
- * advancing (the regression this scenario guards) would otherwise hang the run
- * forever, because the runner has no per-scenario timeout: the run fails red when
+ * advancing (the regression this scenario guards) fails early when
  * the tick has not moved for STALL_MS of wall time, naming the tick it stuck at.
  */
 const waitForEnd = async (page, expect, deadline, each = async () => {}) => {

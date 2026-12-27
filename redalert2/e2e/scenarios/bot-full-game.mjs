@@ -57,6 +57,8 @@ import { NO_TEAM_ID } from '../../src/game/gameopts/constants.ts';
 
 export const description = 'Bots play a whole match against each other under an observer at speed 6: economy, army, superweapons, assault, end (per-bot verdicts)';
 export const boot = 'menu';
+// Three times the speed-6 budget (43,200 ticks at 60 ticks/s), rounded up.
+export const wallLimitMinutes = 36;
 export const map = 'riverram.map';
 // Page console lines the run log keeps: the engine's "Handled error:" from
 // ErrorHandler and the bot manager's caught errors.
