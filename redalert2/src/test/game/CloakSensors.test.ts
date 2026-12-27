@@ -237,10 +237,10 @@ test('small AC-8 selection survives overlap and clears on leaving the last disc'
 });
 
 const { dir } = locateGameRes();
-test.skipIf(!dir)('sov06lmd AC-1/2/4/5 retail SQD, DEST and the NAPSIS removal ring', async () => {
+test.skipIf(!dir)('sov04dmd AC-1/2/4/5 retail SQD, DEST and the NAPSIS removal ring', async () => {
     const { createHeadlessGame, loadHeadlessEngine, loadMapFile } = await import('@/test/support/headlessGame');
     const { createCampaignGameOpts } = await import('@/game/gameopts/CampaignGameOpts');
-    const name = 'sov06lmd.map';
+    const name = 'sov04dmd.map';
     const mapFile = loadMapFile(await loadHeadlessEngine(dir!), name);
     const game = await createHeadlessGame({
         mapFile, gameOpts: createCampaignGameOpts(name, 6), gameId: 'cloak-sensors',
@@ -251,7 +251,9 @@ test.skipIf(!dir)('sov06lmd AC-1/2/4/5 retail SQD, DEST and the NAPSIS removal r
         const enemy = game.getCombatants().find((p: Player) => !game.alliances.haveSharedIntel(player, p));
         const squid = game.createUnitForPlayer(game.rules.getObject('SQD', ObjectType.Vehicle), enemy);
         const dest = game.createUnitForPlayer(game.rules.getObject('DEST', ObjectType.Vehicle), player);
-        game.spawnObject(squid, game.map.getTileAtWaypoint(1));
+        // A Cloakable object that spawns off the playfield starts Cloaked (SPEC-CLK-29).
+        game.spawnObject(squid, game.map.tiles.getAll().find((t: any) =>
+            t.landType === LandType.Water && !game.map.isWithinBounds(t)));
         const free = (t: any) => t && game.map.isWithinBounds(t) && t.landType === LandType.Water &&
             !game.map.tileOccupation.getObjectsOnTile(t).length;
         const offset = (t: any) => game.map.tiles.getByMapCoords(t.rx + 5, t.ry);
