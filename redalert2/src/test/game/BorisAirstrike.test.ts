@@ -1417,23 +1417,53 @@ describe('Boris airstrike - the retreat over real ticks (AC-18, AC-19; MoveTask 
         expect(Math.min(...speeds)).toBeGreaterThan(planeRules.speed * 0.99);
     });
 
-    test('5.5bd AC-3 every exit cell ends the flight at cruise, one inside the turning circle too', () => {
-        const cells = edgeCells(0, makeFlightWorld());
-        expect(cells.length).toBe(USABLE.width);
-        for (const cell of cells) {
-            const { game, trait, boris, planes } = launchFlight();
-            while (laneY(planes[0]) < 3 * 256) flightTick(game, trait, boris, planes);
-            trait.getRetreatCells = () => [cell];
-            trait[NotifyTargetChange.onTargetChange](boris, game, undefined);
-            const speeds: number[] = [];
-            let ticks = 0;
-            for (; ticks < 1000 && planes.some((plane: any) => plane.isSpawned); ticks++) {
-                flightTick(game, trait, boris, planes);
-                speeds.push(...planes.filter((plane: any) => plane.isSpawned).map(horizSpeed));
+    for (const side of [0, 1, 2, 3]) {
+        test('5.5bd AC-3 every exit cell ends the flight at cruise, one inside the turning circle too, side ' + side, () => {
+            const beyond = [
+                (tile: any) => tile.dy < USABLE.y,
+                (tile: any) => tile.dx >= USABLE.x + USABLE.width,
+                (tile: any) => tile.dy >= USABLE.y + USABLE.height,
+                (tile: any) => tile.dx < USABLE.x,
+            ][side];
+            const cells = edgeCells(side, makeFlightWorld());
+            expect(cells.length).toBe(side % 2 ? USABLE.height : USABLE.width);
+            for (const cell of cells) {
+                const { game, trait, boris, planes } = launchFlight();
+                // Side 0 is recalled near its own edge: some of its cells lie inside the turning circle.
+                while (laneY(planes[0]) < (side === 0 ? 3 : 6) * 256) flightTick(game, trait, boris, planes);
+                trait.retreatSide = side as any;
+                trait.getRetreatCells = () => [cell];
+                trait[NotifyTargetChange.onTargetChange](boris, game, undefined);
+                const speeds: number[] = [];
+                const lastTile = new Map<any, any>();
+                let ticks = 0;
+                for (; ticks < 1000 && planes.some((plane: any) => plane.isSpawned); ticks++) {
+                    flightTick(game, trait, boris, planes);
+                    for (const plane of planes) {
+                        if (!plane.isSpawned) continue;
+                        speeds.push(horizSpeed(plane));
+                        lastTile.set(plane, plane.tile);
+                    }
+                }
+                expect({ cell: [cell.x, cell.y], left: ticks < 1000, over: planes.every((plane: any) => beyond(lastTile.get(plane))) })
+                    .toEqual({ cell: [cell.x, cell.y], left: true, over: true });
+                expect(Math.min(...speeds)).toBeGreaterThan(planeRules.speed * 0.99);
             }
-            expect({ cell: [cell.x, cell.y], left: ticks < 1000 }).toEqual({ cell: [cell.x, cell.y], left: true });
-            expect(Math.min(...speeds)).toBeGreaterThan(planeRules.speed * 0.99);
-        }
+        });
+    }
+
+    test('5.5bd AC-2 planes recalled in the border, before they flew in, still take a new target', () => {
+        const { game, trait, boris, planes } = launchFlight({ x: 4, y: 15 });
+        for (let i = 0; i < 25; i++) flightTick(game, trait, boris, planes);
+        expect(planes.every((plane: any) => plane.tile.dy < USABLE.y)).toBe(true);
+        trait[NotifyTargetChange.onTargetChange](boris, game, undefined);
+        for (let i = 0; i < 12; i++) flightTick(game, trait, boris, planes);
+        const other = makeBuilding(game.tileAt(18, 17));
+        trait.startMission(boris, other, game);
+        expect(trait.getPlanes().map((plane: any) => plane.obj)).toEqual(planes);
+        for (let i = 0; i < 1000 && planes.some((plane: any) => plane.isSpawned); i++) flightTick(game, trait, boris, planes);
+        expect(game.fired.length).toBe(4);
+        expect(planes.every((plane: any) => !plane.isSpawned)).toBe(true);
     });
 
     test('5.5bd AC-3 a MiG that crosses another edge in its turn still flies home over its own', () => {

@@ -44,10 +44,16 @@ const isBeyondSide = (area: { x: number; y: number; width: number; height: numbe
         : side === 1 ? tile.dx >= area.x + area.width
         : side === 2 ? tile.dy >= area.y + area.height
         : tile.dx < area.x;
+/** Whether a velocity points out across that side: dy grows with x + z, dx with x - z. */
+const isOutward = (side: number, velocity: { x: number; z: number }): boolean =>
+    side === 0 ? velocity.x + velocity.z < 0
+        : side === 1 ? velocity.x - velocity.z > 0
+        : side === 2 ? velocity.x + velocity.z > 0
+        : velocity.x - velocity.z < 0;
 interface MoveOptions {
     targetOffset?: Vector2;
     allowOutOfBoundsTarget?: boolean;
-    /** Ends the move once the unit is beyond this side of the usable area (0 top, 1 right, 2 bottom, 3 left). */
+    /** Ends the move once the unit is beyond this side of the usable area and flies outward (0 top, 1 right, 2 bottom, 3 left). */
     endBeyondSide?: number;
     forceMove?: boolean;
     strictCloseEnough?: boolean;
@@ -524,7 +530,8 @@ export class MoveTask extends Task {
         // MoveTrait drops the locomotor while a task other than a move is in front.
         if (!unit.moveTrait.locomotor) return true;
         if (this.options?.endBeyondSide !== undefined && !this.isCancelling() &&
-            isBeyondSide(this.game.map.mapBounds.getLocalSize(), this.options.endBeyondSide, unit.tile)) {
+            isBeyondSide(this.game.map.mapBounds.getLocalSize(), this.options.endBeyondSide, unit.tile) &&
+            isOutward(this.options.endBeyondSide, unit.moveTrait.velocity)) {
             unit.moveTrait.lastMoveResult = MoveResult.Success;
             return true;
         }

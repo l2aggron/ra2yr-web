@@ -559,7 +559,10 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
      * `leavingOver` ends the flight beyond that side of the usable area as well
      * as on the cell: a FlyBy plane circles a cell inside its turning circle and
      * never meets it, but such a circle always crosses the side that the cell
-     * lies beyond. Another side crossed in the turn does not end the flight.
+     * lies beyond. Another side crossed in the turn does not end the flight, nor
+     * does a plane recalled before it has flown in: a re-aim may follow.
+     * ceiling: the cells are drawn from the usable area at launch; a trigger that
+     * moves that side outward past a circled cell would keep the plane circling.
      */
     private redirect(plane: StrikePlane, waypoints: any[], game: any, leavingOver?: ScreenSide): void {
         const flight = plane.flight;
