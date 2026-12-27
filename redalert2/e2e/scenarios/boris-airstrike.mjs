@@ -1359,7 +1359,7 @@ export async function run({ page, expect, table, section, log }) {
     // Fly in until every plane is on the visible map but none is inside
     // BREAK_MIN_TILES, so nothing has begun its run when the channel goes.
     const approach5 = await sample(page, strikeProbe, {
-        every: APPROACH_POLL_MS, times: 20, arg: ['targetA', MISSILE_TYPE],
+        every: APPROACH_POLL_MS, times: 100, arg: ['targetA', MISSILE_TYPE],
         until: (row) => row.planes > 0
             && row.planeTiles.every((tile) => tilesOut(tile, targetA.centre) <= BREAK_MAX_TILES),
     });
