@@ -14,6 +14,14 @@ export function weaponShooter(owner: any, weapon?: any): any {
 export function firingHouse(obj: any): any {
     return weaponShooter(obj).owner;
 }
+/**
+ * Retail keeps a parked tank on the map as a target of its own. Here the bunker stands for both, so it is
+ * friendly only when its building and its tank are.
+ */
+export function isFriendlyTarget(target: any, isFriendly: (obj: any) => boolean): boolean {
+    const tank = target.tankBunkerTrait?.getUnit?.();
+    return isFriendly(target) && (!tank || isFriendly(tank));
+}
 interface GameObject {
     team?: { focus?: unknown };
     berserkTrait?: { isActive(): boolean };
@@ -203,7 +211,7 @@ export class WeaponTargeting {
                 this.targetChecks.push((target, context, alliances, forcefire, passive) => !((!forcefire || this.warheadRules.mindControl) &&
                     (passive || this.gameObject.team?.focus !== target || !this.gameObject.berserkTrait?.isActive()) &&
                     target?.isTechno() &&
-                    alliances?.isAlliedWithObject(this.gameObject, target)));
+                    !!alliances && isFriendlyTarget(target, obj => alliances.isAlliedWithObject(this.gameObject, obj))));
             }
             this.targetChecks.push((target, context, alliances) => !(target?.isTechno() &&
                 target.cloakableTrait?.isCloaked() &&

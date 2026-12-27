@@ -101,6 +101,10 @@ world('captured bunker scans for the tank and fires after losing its order', asy
     ];
     const hostile = check();
     shoot();
+    // The captor's units answer the tank inside their own bunker.
+    const answers = () => target.attackTrait.shouldRetaliate(target, game, 1, bunker, gun.warhead);
+    expect(target.primaryWeapon.targeting.canTarget(bunker, bunker.tile, game, false, true)).toBe(true);
+    expect(answers()).toBe(true);
     game.changeObjectOwner(target, tank.owner);
     expect([hostile, check()]).toEqual([[true, true], [false, false]]);
 });

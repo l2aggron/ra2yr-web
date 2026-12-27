@@ -2,7 +2,7 @@ import { fnv32a } from '@/util/math';
 import { ArmorType } from "@/game/type/ArmorType";
 import { X87Chop } from "@/game/math/X87Chop";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
-import { firingHouse, weaponShooter } from "@/game/WeaponTargeting";
+import { firingHouse, isFriendlyTarget, weaponShooter } from "@/game/WeaponTargeting";
 import { WeaponType } from "@/game/WeaponType";
 import { AttackTask } from "@/game/gameobject/task/AttackTask";
 import { HuntTask } from "@/game/gameobject/task/HuntTask";
@@ -816,7 +816,7 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
     shouldRetaliate(e: any, t: any, i: number, r: any, s: any): boolean {
         const shooter = weaponShooter(e);
         if (i < 1 ||
-            e === r || t.areFriendly(shooter, r) ||
+            e === r || isFriendlyTarget(r, (obj) => t.areFriendly(shooter, obj)) ||
             !e.rules.canRetaliate ||
             !e.primaryWeapon ||
             (shooter.ammoTrait && !shooter.ammoTrait.ammo && shooter.rules.manualReload) ||

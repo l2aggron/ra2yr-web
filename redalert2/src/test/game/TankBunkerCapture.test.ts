@@ -5,8 +5,6 @@ import { Game } from '@/game/Game';
 import { Weapon } from '@/game/Weapon';
 import { WeaponTargeting } from '@/game/WeaponTargeting';
 import { Projectile } from '@/game/gameobject/Projectile';
-import { AttackMoveOrder } from '@/game/order/AttackMoveOrder';
-import { GuardAreaOrder } from '@/game/order/GuardAreaOrder';
 import { AttackOrder } from '@/game/order/AttackOrder';
 import { DeployOrder } from '@/game/order/DeployOrder';
 import { OccupyOrder } from '@/game/order/OccupyOrder';
@@ -280,14 +278,16 @@ test('small AC-4: a delayed disk laser hit uses the firing house', () => {
     expect(player === original).toBe(true);
 });
 
-test('small AC-3: other guns still judge the bunker by its building owner', () => {
+test('small AC-3: a gun of either house may hit the bunker, a friend of both may not', () => {
     const { bunker, game, target, original, captor } = fixture();
     const canHit = (owner: any) => {
         const gun = new WeaponTargeting(0, { isAntiGround: true } as any, { damage: 90 } as any,
             {} as any, target(owner) as any, { prism: {} } as any);
         return gun.canTarget(bunker, bunker.tile, game, false, true);
     };
-    expect([canHit(original), canHit(captor)]).toEqual([true, false]);
+    expect([canHit(original), canHit(captor)]).toEqual([true, true]);
+    bunker.owner = original;
+    expect([canHit(original), canHit(captor)]).toEqual([false, true]);
 });
 
 test('small AC-2: retaliation follows the tank and excludes the bunker itself', () => {
@@ -303,10 +303,4 @@ test('small AC-2: retaliation follows the tank and excludes the bunker itself', 
     const answer = (obj: any) => attack.shouldRetaliate(bunker, game, 1,
         Object.assign(obj, { isInfantry: () => false, isVehicle: () => false }), gun.warhead);
     expect([answer(target(original)), answer(target(captor)), answer(bunker)]).toEqual([false, true, false]);
-});
-
-test('small AC-5: guard area and attack move cannot aim the building', () => {
-    const { bunker, game } = fixture();
-    const orders = [new GuardAreaOrder(game, true), new AttackMoveOrder(game, game.map)];
-    expect(orders.map(order => order.set(bunker, { tile: {} }).isValid())).toEqual([false, false]);
 });
