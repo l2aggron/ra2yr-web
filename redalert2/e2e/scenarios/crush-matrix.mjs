@@ -458,6 +458,10 @@ export async function run({ page, expect, section, log, table }) {
         expect(builtDown.length === 1 && builtDown[0].id === builtIds[3] &&
             builtDown[0].deathType === DeathType.Crush && builtDown[0].crusherId === null && !builtDown[0].crush,
             'AC-7: exactly one GAWALL section falls by crush without killer credit', builtDown);
+        const wallTick = builtDown[0]?.tick ?? -1;
+        const noseUp = snap.trace.bfrt.filter((row) => row.rockFacing === 180 && row.tick <= wallTick && wallTick - row.tick <= 60);
+        expect(noseUp.length > 0, 'AC-4: the BFRT tilts nose up within 60 ticks before the GAWALL falls',
+            { wallTick: wallTick - start, facings: snap.trace.bfrt.filter((r) => r.tick <= wallTick).slice(-8).map((r) => [r.tick - start, r.rockFacing]) });
         expect(bfrtEnd !== null, 'AC-10: the BFRT reaches the far side of the column (the path is not blocked)', lastOf(snap.trace, 'bfrt'));
         expect(rhinoOnWall.length === 0, 'AC-7: the Rhino never enters a tile of an intact wall (the port\'s rule; retail\'s Destroyer zone differs)',
             { entered: rhinoOnWall.slice(0, 3) });

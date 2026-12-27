@@ -1762,8 +1762,10 @@ export class Building {
             this.turretRotateSound?.stop(),
             this.poweredSound?.stop(),
             this.gameObject.isDestroyed))
+            // A crushed wall is a cell overlay in retail and goes without an animation (0x480CB0).
             return this.gameObject.deathType === n.DeathType.Temporal ||
-                this.gameObject.deathType === n.DeathType.None
+                this.gameObject.deathType === n.DeathType.None ||
+                (this.objectRules.wall && this.gameObject.deathType === n.DeathType.Crush)
                 ? void 0
                 : void (this.objectRules.explosion?.length &&
                     this.createExplosionAnims(t));

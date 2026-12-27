@@ -88,3 +88,17 @@ describe('crushed vehicle Explosion= anim (0x738680)', () => {
         }
     });
 });
+
+test('built walls: a crushed wall goes without an Explosion= anim, a shot wall keeps it', async () => {
+    const { Building } = await import('@/engine/renderable/entity/Building');
+    const shown = (wall: boolean, deathType: DeathType) => {
+        let anims = 0;
+        const renderable: any = Object.assign(Object.create(Building.prototype), {
+            objectRules: { wall, explosion: ['TWLT070'] }, plugins: [], animSounds: new Map(),
+            gameObject: { isDestroyed: true, deathType }, createExplosionAnims: () => anims++,
+        });
+        renderable.onRemove({});
+        return anims;
+    };
+    expect([shown(true, DeathType.Crush), shown(true, DeathType.Demolish), shown(false, DeathType.Crush)]).toEqual([0, 1, 1]);
+});

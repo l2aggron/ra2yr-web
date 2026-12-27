@@ -579,7 +579,7 @@ describe('built walls', () => {
     });
 });
 
-test('all04dmd built GAWALL AC-5/6: stock overlay sound, shot loss and no crush credit', async () => {
+test('all04dmd built GAWALL AC-5/6: stock overlay name, no crush credit, no loss (Insignificant)', async () => {
     const { createCampaignGameOpts } = await import('@/game/gameopts/CampaignGameOpts');
     const { createHeadlessGame, loadHeadlessEngine, loadMapFile, locateGameRes } = await import('@/test/support/headlessGame');
     const name = 'all04dmd.map';
@@ -601,9 +601,6 @@ test('all04dmd built GAWALL AC-5/6: stock overlay sound, shot loss and no crush 
         return wall;
     };
     const losses = () => enemy.getUnitsLost(ObjectType.Building);
-    const before = losses();
-    game.destroyObject(place(2), { player, obj: fortress });
-    const shot = losses() - before;
     const wall = place(1);
     expect(wall.art.toOverlay).toBe('GAWALL');
 
@@ -614,7 +611,7 @@ test('all04dmd built GAWALL AC-5/6: stock overlay sound, shot loss and no crush 
     fortress.moveTrait.handleTileChange(tile(0), undefined, false, game);
     expect(wall.isDestroyed).toBe(true);
     expect(wall.deathType).toBe(DeathType.Crush);
-    expect(losses() - oldLoss).toBe(shot);
+    expect(losses()).toBe(oldLoss);
     expect(credit()).toEqual(oldCredit);
 }, 120000);
 
