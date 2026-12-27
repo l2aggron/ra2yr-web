@@ -1,3 +1,4 @@
+import { weaponShooter } from "@/game/WeaponTargeting";
 import { DeathType } from "@/game/gameobject/common/DeathType";
 import { InfDeathType } from "@/game/gameobject/infantry/InfDeathType";
 import { StanceType } from "@/game/gameobject/infantry/StanceType";
@@ -452,7 +453,7 @@ export class Warhead {
         }
         const hitPointsBefore = healthTrait.getHitPoints();
         healthTrait.inflictDamage(damage, weaponInfo, gameWorld);
-        this.addHitAnger(target, weaponInfo?.obj, hitPointsBefore - healthTrait.getHitPoints(), gameWorld);
+        this.addHitAnger(target, weaponInfo?.obj, hitPointsBefore - healthTrait.getHitPoints(), gameWorld, weaponInfo?.weapon);
         gameWorld.traits.filter(NotifyAttack).forEach((trait: any) => {
             trait[NotifyAttack.onAttack](target, weaponInfo?.obj, gameWorld);
         });
@@ -541,7 +542,7 @@ export class Warhead {
      * HealthTrait.healBy, which adds none; the upgrade path is the same call
      * from that branch with the healed hit points negated.
      */
-    private addHitAnger(target: GameObject, attacker: GameObject | undefined, applied: number, gameWorld: GameWorld): void {
+    private addHitAnger(target: GameObject, attacker: GameObject | undefined, applied: number, gameWorld: GameWorld, weapon?: WeaponRules): void {
         if (!attacker || attacker.isDestroyed || !attacker.isTechno() || !target.isTechno() || this.rules.temporal) {
             return;
         }
@@ -554,7 +555,7 @@ export class Warhead {
         }
         const victimHouse = target.owner;
         const amount = Math.trunc(X87Chop.mul(target.rules.cost ?? 0, X87Chop.div(applied, strength)));
-        victimHouse.updateAnger(amount, attacker.owner, (other) => gameWorld.alliances.areAllied(victimHouse, other));
+        victimHouse.updateAnger(amount, weaponShooter(attacker, weapon).owner, (other) => gameWorld.alliances.areAllied(victimHouse, other));
     }
     /**
      * The InfDeath=9 death of InfantryClass::ReceiveDamage @0x517FA0, in
@@ -588,7 +589,7 @@ export class Warhead {
         // ColorSchemes[house->ColorSchemeIndex]->+0x30C`, which AnimClass::Render
         // draws with (asm loc_4232A3). The renderer remaps the anim with it.
         // The house is the attacker's owner first (:353-363), the argument house otherwise.
-        infantry.deathAnimRemapHouse = weaponInfo?.obj?.owner ?? weaponInfo?.player;
+        infantry.deathAnimRemapHouse = weaponInfo?.obj ? weaponShooter(weaponInfo.obj, weaponInfo.weapon).owner : weaponInfo?.player;
     }
     /**
      * The InfDeath=8 death of InfantryClass::ReceiveDamage @0x517FA0, in
@@ -617,7 +618,7 @@ export class Warhead {
             return;
         }
         // :293-301: killer->Owner, or the house argument when there is no killer object.
-        gameWorld.gasCloudTrait.playAnimation(animName, infantry.tile, gameWorld, weaponInfo?.obj?.owner ?? weaponInfo?.player);
+        gameWorld.gasCloudTrait.playAnimation(animName, infantry.tile, gameWorld, weaponInfo?.obj ? weaponShooter(weaponInfo.obj, weaponInfo.weapon).owner : weaponInfo?.player);
     }
     /**
      * Retail TechnoClass::ReceiveDamage @0x701B67 swaps the hit between a bunker

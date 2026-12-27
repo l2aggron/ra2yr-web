@@ -1,5 +1,7 @@
 import '@/game/gameobject/trait/HarvesterTrait';
 import { expect, test } from 'bun:test';
+import { OccupyOrder } from '@/game/order/OccupyOrder';
+import { DeployOrder } from '@/game/order/DeployOrder';
 import { Engine } from '@/engine/Engine';
 import { ObjectType } from '@/engine/type/ObjectType';
 import type { MapFile } from '@/data/MapFile';
@@ -85,9 +87,10 @@ async function fight(name = 'HTNK', elite = false, dx = 4, dy = 0, mode?: number
     return { game, tank, bunker, target, task, bearing, shots, shoot, observe, spawn };
 }
 
-world('captured bunker targets by its current house', async () => {
-    const { game, tank, bunker, target } = await fight('HTNK', false, 4, 0, 0);
+world('captured bunker scans for the tank and fires after losing its order', async () => {
+    const { game, tank, bunker, target, task, shoot } = await fight('HTNK', false, 4, 0, 0);
     game.changeObjectOwner(bunker, target.owner);
+    expect(bunker.unitOrderTrait.getTasks().includes(task)).toBe(false);
     expect(tank.owner !== bunker.owner).toBe(true);
     const gun = bunker.primaryWeapon;
     // Only this candidate competes for the shot, regardless of nearby starting units.
@@ -96,10 +99,57 @@ world('captured bunker targets by its current house', async () => {
         gun.targeting.canTarget(target, target.tile, game),
         bunker.attackTrait.scanForTarget(bunker, gun, game).target === target,
     ];
-    const friendly = check();
+    const hostile = check();
+    shoot();
     game.changeObjectOwner(target, tank.owner);
-    expect([friendly, check()]).toEqual([[false, false], [true, true]]);
+    expect([hostile, check()]).toEqual([[true, true], [false, false]]);
 });
+
+world('captured bunker admits a controlled tank and keeps it after release', async () => {
+    const { game, bunker, target, spawn } = await fight('HTNK', false, 4, 0, 0);
+    const original = target.owner;
+    bunker.tankBunkerTrait.release(game);
+    const clone = spawn(ObjectType.Infantry, 'YURI', bunker.owner, -3, 2);
+    clone.mindControllerTrait.control(target, game);
+    const order = new OccupyOrder(game).set(target, game.createTarget(bunker, bunker.tile));
+    expect(order.isValid() && order.isAllowed()).toBe(true);
+    game.limboObject(target, { keepRendered: true, inTankBunker: true });
+    bunker.tankBunkerTrait.store(target, game);
+    expect(target.owner === bunker.owner && target.mindControllableTrait.isActive()).toBe(true);
+    clone.mindControllerTrait.releaseAll(game);
+    expect(original.getOwnedObjects(true).includes(target)).toBe(true);
+    expect(bunker.owner.getOwnedObjects(true).includes(target)).toBe(false);
+    expect(bunker.tankBunkerTrait.getUnit() === target && target.owner === original).toBe(true);
+    bunker.attackTrait.scanTechnosAround = () => [bunker, clone];
+    expect(bunker.attackTrait.scanForTarget(bunker, bunker.primaryWeapon, game).target === clone).toBe(true);
+});
+
+world('captured bunker deploy releases the original tank', async () => {
+    const { game, tank, bunker, target } = await fight();
+    const owner = tank.owner;
+    game.changeObjectOwner(bunker, target.owner);
+    const order = new DeployOrder(game, false);
+    order.sourceObject = bunker;
+    bunker.unitOrderTrait.addOrder(order);
+    for (let i = 0; i < 10 && !tank.isSpawned; i++) game.update();
+    expect(tank.isSpawned && !tank.isDestroyed && tank.owner === owner).toBe(true);
+});
+
+for (const loser of ['tank', 'building']) {
+    world('captured bunker defeat of ' + loser, async () => {
+        const { game, tank, bunker, target } = await fight();
+        const owner = tank.owner;
+        game.changeObjectOwner(bunker, target.owner);
+        game.removeAllPlayerAssets(loser === 'tank' ? owner : bunker.owner);
+        if (loser === 'tank') {
+            expect(tank.isDestroyed && !bunker.isDestroyed).toBe(true);
+            expect(bunker.tankBunkerTrait.isOccupied()).toBe(false);
+            expect(bunker.primaryWeapon === undefined).toBe(true);
+        } else {
+            expect(bunker.isDestroyed && tank.isSpawned && !tank.isDestroyed && tank.owner === owner).toBe(true);
+        }
+    });
+}
 
 world('warping the bunker releases FV Weapon11 immediately', async () => {
     const { game, tank, bunker, target } = await fight('FV', false, 2, 0, 10);

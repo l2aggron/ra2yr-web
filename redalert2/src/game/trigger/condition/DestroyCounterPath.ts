@@ -1,3 +1,5 @@
+import { weaponShooter } from '@/game/WeaponTargeting';
+
 /**
  * Which retail loss-counter path an ObjectDestroy event takes. Retail 0x5F5390 (c:418993-419000)
  * calls RegisterKill(HouseClass*) 0x703230 when a source house exists and there is no destroyer
@@ -49,5 +51,5 @@
  */
 export function isHousePath(attackerInfo: any): boolean {
     const destroyer = attackerInfo?.destroyer ?? attackerInfo?.obj;
-    return !!attackerInfo?.player && (!destroyer || destroyer.owner !== attackerInfo.player);
+    return !!attackerInfo?.player && (!destroyer || weaponShooter(destroyer, attackerInfo.weapon).owner !== attackerInfo.player);
 }

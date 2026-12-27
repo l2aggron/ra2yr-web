@@ -6,8 +6,13 @@ import { NavalTargeting } from "@/game/type/NavalTargeting";
 import { SpeedType } from "@/game/type/SpeedType";
 import { WeaponType } from "@/game/WeaponType";
 /** The bunker owns orders and bullets. Its occupant supplies the firing traits. */
-export function weaponShooter(owner: any): any {
+export function weaponShooter(owner: any, weapon?: any): any {
+    // A copied gun remembers who fired even if another tank has parked since.
+    if (owner.tankBunkerTrait && weapon?.effectSource) return weapon.effectSource;
     return owner.tankBunkerTrait?.getUnit?.() ?? owner;
+}
+export function firingHouse(obj: any): any {
+    return weaponShooter(obj).owner;
 }
 interface GameObject {
     team?: { focus?: unknown };
@@ -156,12 +161,15 @@ export class WeaponTargeting {
         this.initConditions();
     }
     private initConditions(): void {
+        if (this.holder !== this.gameObject) {
+            this.targetChecks.push(target => target !== this.holder);
+        }
         if (!this.projectileRules.isAntiGround) {
             this.targetChecks.push((target) => !!target);
         }
         const prismType = this.generalRules.prism.type;
         if (this.gameObject.name === prismType && this.weaponType === WeaponType.Secondary) {
-            this.targetChecks.push((target, context, alliances, forcefire, shift) => !(!shift || !target?.isBuilding() || target.name !== prismType || target.owner !== this.holder.owner));
+            this.targetChecks.push((target, context, alliances, forcefire, shift) => !(!shift || !target?.isBuilding() || target.name !== prismType || target.owner !== this.gameObject.owner));
         }
         else if (this.warheadRules.electricAssault) {
             // Forced or team-directed: own or allied building (SelectWeapon K, c:625765-771). Passive:
@@ -172,15 +180,15 @@ export class WeaponTargeting {
                     return false;
                 }
                 if (forcefire || (!shift && this.gameObject.team?.focus === target)) {
-                    return !!alliances?.areFriendly(target, this.holder);
+                    return !!alliances?.areFriendly(target, this.gameObject);
                 }
-                return !!shift && target.owner === this.holder.owner;
+                return !!shift && target.owner === this.gameObject.owner;
             });
         }
         else if (this.weaponRules.damage < 0) {
-            this.targetChecks.push((target, context, alliances) => !!(target !== this.gameObject && target !== this.holder &&
+            this.targetChecks.push((target, context, alliances) => !!(target !== this.gameObject &&
                 target?.isUnit() &&
-                alliances?.areFriendly(target, this.holder) &&
+                alliances?.areFriendly(target, this.gameObject) &&
                 target.healthTrait && target.healthTrait.health < 100 &&
                 this.gameObject.isAircraft() === target.isAircraft()));
         }
@@ -195,11 +203,11 @@ export class WeaponTargeting {
                 this.targetChecks.push((target, context, alliances, forcefire, passive) => !((!forcefire || this.warheadRules.mindControl) &&
                     (passive || this.gameObject.team?.focus !== target || !this.gameObject.berserkTrait?.isActive()) &&
                     target?.isTechno() &&
-                    alliances?.isAlliedWithObject(this.holder, target)));
+                    alliances?.isAlliedWithObject(this.gameObject, target)));
             }
             this.targetChecks.push((target, context, alliances) => !(target?.isTechno() &&
                 target.cloakableTrait?.isCloaked() &&
-                !alliances?.alliances.haveSharedIntel(this.holder.owner, target.owner)));
+                !alliances?.alliances.haveSharedIntel(this.gameObject.owner, target.owner)));
             if (this.weaponRules.limboLaunch) {
                 this.targetChecks.push((target, context, alliances, forcefire, shift) => !(shift && target &&
                     (target.isVehicle() || target.isAircraft()) &&

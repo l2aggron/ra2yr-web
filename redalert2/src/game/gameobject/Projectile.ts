@@ -2,6 +2,7 @@ import { MindControlCaptureEvent } from '@/game/event/MindControlCaptureEvent';
 import { RadarTrait } from "@/game/trait/RadarTrait";
 import { GameObject } from './GameObject';
 import { ObjectType } from '@/engine/type/ObjectType';
+import { weaponShooter } from '@/game/WeaponTargeting';
 import { Weapon } from '@/game/Weapon';
 import { WeaponType } from '@/game/WeaponType';
 import { FacingUtil } from './unit/FacingUtil';
@@ -132,11 +133,15 @@ export class Projectile extends GameObject {
         if (this.ownerExpired) {
             return undefined;
         }
-        return this.bulletOwner?.owner ?? this.fromPlayer;
+        return this.bulletShooter?.owner ?? this.fromPlayer;
+    }
+    private get bulletShooter(): any {
+        const owner = this.bulletOwner;
+        return owner && weaponShooter(owner, this.fromWeapon);
     }
     /** Retail PointerExpired 0x4684E0 (c:83357-83359): `obj` leaves, and if it is the Owner, Owner = null. */
     expireOwner(obj: any): void {
-        if (obj && this.bulletOwner === obj) {
+        if (obj && (this.bulletOwner === obj || this.bulletShooter === obj)) {
             this.ownerExpired = true;
         }
     }
@@ -1263,7 +1268,7 @@ export class Projectile extends GameObject {
             // random cell (c:84937-84961). Owner is read now, so its current house counts, and
             // a shooter that died or went into limbo in flight is no Owner (PointerExpired
             // c:83357-83359, `ownerExpired`).
-            const owner = this.bulletOwner;
+            const owner = this.bulletShooter;
             const shrapnelTargets = new Set<any>();
             while (Math.floor(shrapnelCount) > 0) {
                 const tile = tileFinder.getNextTile();
@@ -1272,7 +1277,7 @@ export class Projectile extends GameObject {
                 const objects = game.map.tileOccupation
                     .getObjectsOnTileByLayer(tile, shrapnelProjectile.isAntiAir ? LayerType.Air : LayerType.Ground)
                     .filter((obj: any) => owner &&
-                    obj !== owner &&
+                    obj !== owner && obj !== this.bulletOwner &&
                     game.isValidTarget(obj) &&
                     (obj.isTerrain() ||
                         (obj.isTechno() &&
@@ -1358,7 +1363,7 @@ export class Projectile extends GameObject {
         const sub = game.createLooseProjectile(weaponName, this.fromPlayer, target);
         // Retail child +0xB0 = parent +0xB0 (0x46A310 c:84823-84830): null after the parent's
         // Owner expired, so the child blasts for no house either.
-        sub.inheritedOwner = this.bulletOwner;
+        sub.inheritedOwner = this.bulletShooter;
         sub.ownerExpired = this.ownerExpired;
         sub.isShrapnel = !!options.isShrapnel;
         if (options.speed !== undefined) {

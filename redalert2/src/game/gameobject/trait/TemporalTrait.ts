@@ -1,3 +1,4 @@
+import { weaponShooter } from '@/game/WeaponTargeting';
 import { DeathType } from '@/game/gameobject/common/DeathType';
 import { AttackTask } from '@/game/gameobject/task/AttackTask';
 import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
@@ -47,7 +48,7 @@ export class TemporalTrait {
                     const killer = weapon.effectSource === attacker && weapon.gameObject
                         ? weapon.gameObject
                         : attacker;
-                    world.destroyObject(gameObject, { player: killer.owner, obj: killer, weapon }, true);
+                    world.destroyObject(gameObject, { player: weaponShooter(killer, weapon).owner, obj: killer, weapon }, true);
                     this.eraseTicks = undefined;
                     break;
                 }

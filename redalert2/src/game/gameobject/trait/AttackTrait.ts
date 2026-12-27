@@ -2,7 +2,7 @@ import { fnv32a } from '@/util/math';
 import { ArmorType } from "@/game/type/ArmorType";
 import { X87Chop } from "@/game/math/X87Chop";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
-import { weaponShooter } from "@/game/Weapon";
+import { firingHouse, weaponShooter } from "@/game/WeaponTargeting";
 import { WeaponType } from "@/game/WeaponType";
 import { AttackTask } from "@/game/gameobject/task/AttackTask";
 import { HuntTask } from "@/game/gameobject/task/HuntTask";
@@ -130,6 +130,19 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         }
         return t.some((e) => (e?.getCooldownTicks() ?? 0) > 0);
     }
+    restartBunkerScan(building: any, game: any): void {
+        // A normal cancel lets FireUp finish. A change of house must cut it short.
+        this.endOpportunityFire(building);
+        this.retaliateTarget = undefined;
+        for (const task of building.unitOrderTrait.getTasks()) {
+            if (!(task instanceof AttackTask)) continue;
+            if (task.status === TaskStatus.NotStarted) building.unitOrderTrait.removeTask(task);
+            else task.cancel();
+        }
+        this.attackState = AttackState.Idle;
+        this.setCurrentTarget(building, undefined, game);
+        this.expirePassiveScanCooldown();
+    }
     expirePassiveScanCooldown(): void {
         this.passiveScanCooldownTicks = 0;
     }
@@ -210,7 +223,7 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         const techno = !!obj?.isTechno();
         if (techno && obj.rules.berserkFriendly && weaponShooter(unit).berserkTrait?.isActive()) return true;
         const weapon = this.chosenWeapon(unit, obj, tile, game);
-        if (!weapon || (obj?.cloakableTrait?.isCloaked() && !game.alliances.haveSharedIntel(unit.owner, obj.owner))) {
+        if (!weapon || (obj?.cloakableTrait?.isCloaked() && !game.alliances.haveSharedIntel(firingHouse(unit), obj.owner))) {
             return false;
         }
         const warhead = weapon.warhead.rules;
@@ -252,7 +265,7 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
     selectWeaponFromList(e: any, t: any, i: any, r: any[], s: any, a: boolean, n: boolean, o: boolean): any {
         if ((!t?.isInfantry() && !t?.isVehicle()) ||
             !t.disguiseTrait ||
-            this.canAttackThroughDisguise(e, t, t.disguiseTrait, s, a, n, o)) {
+            this.canAttackThroughDisguise(weaponShooter(e), t, t.disguiseTrait, s, a, n, o)) {
             if (!(n &&
                 t?.isAircraft() &&
                 t.missileSpawnTrait &&
@@ -352,14 +365,14 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         if (secondary.rules.drainWeapon &&
             techno?.rules.drainable &&
             !shooter.drainTrait?.isActive() &&
-            !s.areFriendly(techno, e)) {
+            !s.areFriendly(techno, shooter)) {
             return 1;
         }
         // K (c:625765-771): an ElectricAssault Secondary at an Overpowerable building.
         // Own or allied building (IsAlliedWithObjectSimpleHouse, c:625765-771).
         if (techno?.isBuilding() &&
             techno.overpoweredTrait &&
-            s.areFriendly(techno, e) &&
+            s.areFriendly(techno, shooter) &&
             secondary.warhead.rules.electricAssault) {
             return 1;
         }
@@ -583,7 +596,7 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
                     let t = undefined;
                     let i;
                     let r;
-                    if (!h && a.guardMode && e && a.owner.isCombatant()) {
+                    if (!h && a.guardMode && e && firingHouse(a).isCombatant()) {
                         t = a.armedTrait?.computeGuardScanRange();
                         i = a.guardArea?.tile;
                         r = 50;
@@ -768,7 +781,7 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
     }
     shouldPassiveAcquire(e: any): boolean {
         const shooter = weaponShooter(e);
-        if ((!e.owner.isCombatant() && e.rules.needsEngineer) ||
+        if ((!shooter.owner.isCombatant() && e.rules.needsEngineer) ||
             !e.rules.canPassiveAquire ||
             !e.primaryWeapon ||
             (shooter.ammoTrait && !shooter.ammoTrait.ammo && shooter.rules.manualReload)) {
@@ -803,7 +816,7 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
     shouldRetaliate(e: any, t: any, i: number, r: any, s: any): boolean {
         const shooter = weaponShooter(e);
         if (i < 1 ||
-            t.areFriendly(e, r) ||
+            e === r || t.areFriendly(shooter, r) ||
             !e.rules.canRetaliate ||
             !e.primaryWeapon ||
             (shooter.ammoTrait && !shooter.ammoTrait.ammo && shooter.rules.manualReload) ||
@@ -835,7 +848,7 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
      * sniping a computer unit from across the map makes it turn and come for you.
      */
     private canReachAttacker(e: any, attacker: any, weapon: any, world: any): boolean {
-        if (e.owner.isAi) {
+        if (firingHouse(e).isAi) {
             return true;
         }
         if (this.tileDistanceTo(e, attacker) <= e.sight + 0.5) {
@@ -872,7 +885,7 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
      * someone else (a queued order) still runs afterwards.
      */
     canOverrideOrder(unit: any): boolean {
-        if (!unit.owner.isAi ||
+        if (!firingHouse(unit).isAi ||
             !unit.isUnit() ||
             unit.rules.movementZone === MovementZone.Fly ||
             !unit.moveTrait ||
@@ -946,7 +959,7 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
             this.overrideAttacker = undefined;
             this.overrideResumedTask = undefined;
         }
-        return !!unit.owner.isAi &&
+        return !!firingHouse(unit).isAi &&
             (this.currentTarget?.obj === attacker || this.overrideAttacker === attacker);
     }
     /**
@@ -965,7 +978,7 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         if (!current || current === attacker || !world.isValidTarget(current)) {
             return true;
         }
-        if (!e.owner.isAi) {
+        if (!firingHouse(e).isAi) {
             return false;
         }
         return this.threatCoefficients(e, attacker, world) >=
@@ -1119,7 +1132,8 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
      * anger nodes, Player.updateAnger.
      */
     computeThreat(candidate: any, shooter: any, weapon: any, distanceLeptons: number, game: any, coordsGiven: boolean = false): number {
-        const coefficients = shooter.owner.hasThreatNode
+        const house = firingHouse(shooter);
+        const coefficients = house.hasThreatNode
             ? shooter.rules.threatCoefficients
             : game.rules.general.threat.dumb;
         // Retail scores the candidate with Weapon(SelectWeapon(shooter)) and
@@ -1143,7 +1157,7 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
             }
         }
         score = X87Chop.add(X87Chop.mul(coefficients.targetSpecialThreat, candidate.rules.specialThreatValue), score);
-        if (shooter.owner.enemyHouse !== undefined && shooter.owner.enemyHouse === candidate.owner) {
+        if (house.enemyHouse !== undefined && house.enemyHouse === candidate.owner) {
             score = X87Chop.add(score, game.rules.general.threat.enemyHouseThreatBonus);
         }
         score = X87Chop.add(X87Chop.mul(coefficients.myEffectiveness,
@@ -1213,7 +1227,7 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
             }
         }
         // EvaluateTarget, asm:1312855-1312870, before quarry bonuses.
-        const house = shooter.owner;
+        const house = firingHouse(shooter);
         if (score !== -Infinity && house?.allToHunt && house.enemyHouse && candidate.owner !== house.enemyHouse) return 1;
         return score;
     }

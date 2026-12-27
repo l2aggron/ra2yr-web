@@ -35,6 +35,7 @@ import { VeteranLevel } from "./gameobject/unit/VeteranLevel";
 import { ObjectSpawnEvent } from "./event/ObjectSpawnEvent";
 import { OreOverlayTypes } from "./map/OreOverlayTypes";
 import { Weapon } from "./Weapon";
+import { firingHouse } from "./WeaponTargeting";
 import { GameSpeed } from "./GameSpeed";
 import { DeathType } from "./gameobject/common/DeathType";
 import { BridgeHeadType } from "./map/Bridges";
@@ -680,7 +681,7 @@ export class Game {
         const projectile = this.createObject(ObjectType.Projectile, projectileName);
         projectile.fromWeapon = weapon;
         projectile.fromObject = fromObject;
-        projectile.fromPlayer = fromObject.owner;
+        projectile.fromPlayer = firingHouse(fromObject);
         projectile.target = target;
         projectile.isShrapnel = isShrapnel;
         return projectile;
@@ -1047,6 +1048,10 @@ export class Game {
                     trait[NotifyOwnerChange.onChange](obj, oldOwner, this);
                 });
                 obj.onOwnerChange(oldOwner, this);
+                const bunker = obj.limboData?.bunker ?? obj;
+                if (bunker.tankBunkerTrait?.isOccupied()) {
+                    bunker.attackTrait.restartBunkerScan(bunker, this);
+                }
             } finally {
                 this.assetHandOver = previous;
             }
@@ -1713,8 +1718,8 @@ function defeatWarhead(game: Game, player: any): Warhead | null {
  * One exception keeps the rule from before this walk: a man inside a Bio
  * Reactor that lives goes to the civilian house (bio-reactor SPEC-BIOR-38,
  * from the C&C wiki's trivia). game-end fork 7 gives the open question.
- * ceiling: only a transport drops the dead unit from its list. A garrison,
- * a Hospital, a Tank Bunker and a parasite victim of another house keep the
+ * ceiling: a transport and a Tank Bunker drop the dead unit. A garrison,
+ * a Hospital and a parasite victim of another house keep the
  * reference, as before this walk. So does a Bio Reactor in a game with no
  * civilian house. Upgrade path: a drop method on each of those traits,
  * called here.

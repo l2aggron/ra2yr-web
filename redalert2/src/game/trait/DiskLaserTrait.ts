@@ -1,3 +1,4 @@
+import { weaponShooter } from "@/game/WeaponTargeting";
 import { NotifyTick } from "@/game/trait/interface/NotifyTick";
 import { Coords } from "@/game/Coords";
 import { Vector3 } from "@/game/math/Vector3";
@@ -149,7 +150,7 @@ export class DiskLaserTrait {
         const elevation = target.obj ? target.obj.tileElevation : (target.getBridge()?.tileElevation ?? 0);
         const zone = new CollisionHelper(game.map.tileOccupation).computeDetonationZone(tile, elevation, CollisionType.None);
         link.weapon.warhead.detonate(game, link.damage, tile, elevation, target.getWorldCoords().clone(), zone, CollisionType.None, target, {
-            player: link.firer.owner,
+            player: weaponShooter(link.firer, link.weapon).owner,
             weapon: link.weapon,
             obj: link.firer,
         }, false, undefined, undefined, false, false);

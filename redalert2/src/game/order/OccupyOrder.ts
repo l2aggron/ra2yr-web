@@ -92,8 +92,7 @@ export class OccupyOrder extends Order {
             unit.rules.locomotor !== LocomotorType.Fly &&
             unit.rules.locomotor !== LocomotorType.Hover &&
             unit.rules.movementZone !== MovementZone.Fly &&
-            this.game.areFriendly(unit, building) &&
-            !unit.mindControllableTrait?.isActive();
+            this.game.areFriendly(unit, building);
     }
     isAllowed(): boolean {
         const building = this.target.obj;

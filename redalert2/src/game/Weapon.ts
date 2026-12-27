@@ -6,7 +6,7 @@ import { ObjectRules } from "@/game/rules/ObjectRules";
 import { Coords } from "@/game/Coords";
 import { ObjectType } from "@/engine/type/ObjectType";
 export { weaponShooter } from "@/game/WeaponTargeting";
-import { WeaponTargeting, weaponShooter } from "@/game/WeaponTargeting";
+import { firingHouse, WeaponTargeting, weaponShooter } from "@/game/WeaponTargeting";
 import { WeaponType } from "@/game/WeaponType";
 import { Vector2 } from "@/game/math/Vector2";
 import { Vector3 } from "@/game/math/Vector3";
@@ -343,7 +343,7 @@ export class Weapon {
         // ceiling: UseFireParticles and IsRailgun take the same return
         // (asm:1320138-1320159) and no stock weapon sets them. Upgrade path:
         // parse both keys and add them to the test above.
-        const product = X87Chop.mul(this.rules.rof, this.gameObject.owner.rofMultiplier);
+        const product = X87Chop.mul(this.rules.rof, firingHouse(this.gameObject).rofMultiplier);
         let rateOfFire = Math.trunc(engine ? X87Chop.add(product, engine.generateRandomInt(0, 2)) : product);
         // Step 2, the promotion (asm:1320225-1320269): fild; fmul
         // Rules.VeteranROF (qword +0x690); RoundToInt, which truncates. A
@@ -716,7 +716,7 @@ export class Weapon {
         }
         const bonusSource = this.effectSource ?? this.gameObject;
         const crateFirepower = bonusSource.crateBonuses?.firepower ?? 1;
-        return X87Chop.mul(this.gameObject.owner.firepowerMultiplier, crateFirepower);
+        return X87Chop.mul(firingHouse(this.gameObject).firepowerMultiplier, crateFirepower);
     }
     /**
      * The weapon's share of ArmedTrait.getHash (SPEC-NET-HASHCOV-2), in debugGetState key order.

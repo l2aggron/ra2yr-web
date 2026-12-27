@@ -1,3 +1,4 @@
+import { firingHouse } from "@/game/WeaponTargeting";
 import { Order } from "@/game/order/Order";
 import { OrderType } from "@/game/order/OrderType";
 import { PointerType } from "@/engine/type/PointerType";
@@ -76,7 +77,9 @@ export class AttackOrder extends Order {
         return allUnitsInRange ? PointerType.AttackRange : PointerType.AttackNoRange;
     }
     isValid(): boolean {
-        if (!this.sourceObject.attackTrait)
+        // ceiling: the old owner cannot select the parked tank here. Retail lets
+        // that owner aim it directly. Expose the tank to selection to support this.
+        if (!this.sourceObject.attackTrait || firingHouse(this.sourceObject) !== this.sourceObject.owner)
             return false;
         if (this.forceAttack &&
             this.game.mapShroudTrait
@@ -161,7 +164,7 @@ export class AttackOrder extends Order {
         return true;
     }
     isAllowed(): boolean {
-        return !this.sourceObject.attackTrait.isDisabled();
+        return firingHouse(this.sourceObject) === this.sourceObject.owner && !this.sourceObject.attackTrait.isDisabled();
     }
     process(): any[] {
         if (this.isC4) {

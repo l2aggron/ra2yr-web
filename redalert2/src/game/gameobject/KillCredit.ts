@@ -1,3 +1,4 @@
+import { weaponShooter } from '@/game/WeaponTargeting';
 import { NotifyTargetDestroy } from '@/game/trait/interface/NotifyTargetDestroy';
 
 /**
@@ -14,8 +15,8 @@ import { NotifyTargetDestroy } from '@/game/trait/interface/NotifyTargetDestroy'
  * the live shooter (BunkerLinkedItem) so it takes the Trainable branch, while
  * here the bunker borrows the gun and the credit has to be handed back.
  */
-function getKillCreditTarget(killer: any): any {
-    return killer.garrisonTrait?.getFiringOccupant() ?? killer.tankBunkerTrait?.getUnit() ?? killer;
+function getKillCreditTarget(killer: any, weapon: any): any {
+    return killer.garrisonTrait?.getFiringOccupant() ?? weaponShooter(killer, weapon);
 }
 
 /**
@@ -23,7 +24,7 @@ function getKillCreditTarget(killer: any): any {
  * held the weapon.
  */
 export function registerKillCredit(killer: any, victim: any, weapon: any, gameManager: any): void {
-    const scoredFor = getKillCreditTarget(killer);
+    const scoredFor = getKillCreditTarget(killer, weapon);
     scoredFor.traits.filter(NotifyTargetDestroy).forEach((trait: NotifyTargetDestroy) => {
         trait[NotifyTargetDestroy.onDestroy](scoredFor, victim, weapon, gameManager);
     });

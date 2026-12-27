@@ -1,6 +1,7 @@
 import { MindControlReleaseEvent } from '@/game/event/MindControlReleaseEvent';
 import { fnv32a, pushHashString } from '@/util/math';
 import { NotifyTick } from './interface/NotifyTick';
+import { NotifyDestroy } from './interface/NotifyDestroy';
 import { NotifyUnspawn } from './interface/NotifyUnspawn';
 import { GameObject } from '@/game/gameobject/GameObject';
 import { World } from '@/game/World';
@@ -99,7 +100,13 @@ export class MindControllableTrait {
         this.linkDrawFrames = 0;
         this.permanent = true;
     }
+    [NotifyDestroy.onDestroy](gameObject: GameObject): void {
+        // A parked tank dies without another Unspawn.
+        if (gameObject.limboData?.inTankBunker) this.controller?.mindControllerTrait.cleanTarget(gameObject);
+    }
     [NotifyUnspawn.onUnspawn](gameObject: GameObject, world: World): void {
+        // Retail keeps the dug-in tank on the map. Parking preserves the capture node.
+        if (gameObject.limboData?.inTankBunker) return;
         if (this.controller) {
             this.controller.mindControllerTrait.cleanTarget(gameObject);
             if (!gameObject.isDestroyed && gameObject.limboData) {
