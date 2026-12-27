@@ -396,7 +396,7 @@ function straightLocomotor() {
  * MoveTask.onStart/onTick - for up to `maxTicks`. Returns the tiles it stood on
  * and how many paths the planner computed.
  */
-function drive(world: World, mover: any, rx: number, ry: number, maxTicks = 300) {
+function drive(world: World, mover: any, rx: number, ry: number, maxTicks = 300, options?: any) {
     let pathComputations = 0;
     const computePath = world.terrain.computePath.bind(world.terrain);
     (world.terrain as any).computePath = (...args: any[]) => {
@@ -404,7 +404,7 @@ function drive(world: World, mover: any, rx: number, ry: number, maxTicks = 300)
         return (computePath as any)(...args);
     };
     mover.moveTrait.locomotor = straightLocomotor();
-    const task = new MoveTask(world.game, world.tileAt(rx, ry), false);
+    const task = new MoveTask(world.game, world.tileAt(rx, ry), false, options);
     mover.unitOrderTrait.addTask(task);
     const visited: string[] = [mover.tile.id];
     let ticks = 0;
@@ -496,14 +496,29 @@ describe('a CrusherAll mover over a Kremlin wall line (AC-10, AC-18)', () => {
         }
     });
 
-    test('5.9k AC-8: a Fortress shut in by its own wall stops before it, with no replan loop', () => {
-        const { world, walls } = builtWalls('me', [0, 1, 2, 3, 4]);
-        const bfrt = spawnUnit(world, BATTLE_FORTRESS, 'vehicle', 2, 2, { owner: 'me' });
-        const run = drive(world, bfrt, 8, 2);
-        expect(run.finished).toBe(true);
-        expect(bfrt.tile.rx).toBe(4);
-        expect(walls.some((w) => w.isDestroyed)).toBe(false);
-        expect(run.pathComputations).toBeLessThanOrEqual(2);
+    test('5.9k AC-8: a Fortress shut in by its own wall ends its move on its side, under every order tolerance', () => {
+        // MoveOrder passes [General] CloseEnough = 2.25 cells.
+        for (const options of [undefined, { closeEnoughTiles: 2.25 }]) {
+            for (const target of [6, 8]) {
+                const { world, walls } = builtWalls('me', [0, 1, 2, 3, 4]);
+                const bfrt = spawnUnit(world, BATTLE_FORTRESS, 'vehicle', 2, 2, { owner: 'me' });
+                const run = drive(world, bfrt, target, 2, 2000, options);
+                expect(run.finished).toBe(true);
+                expect(bfrt.tile.rx).toBe(4);
+                expect(walls.some((w) => w.isDestroyed)).toBe(false);
+                expect(run.pathComputations).toBeLessThanOrEqual(3);
+            }
+        }
+    });
+
+    test('5.9k AC-8: the wall of a house that the mover treats as an ally is closed, the reverse edge does not count', () => {
+        for (const [from, to, fallen] of [['me', 'friend', 0], ['friend', 'me', 1]] as const) {
+            const { world, walls } = builtWalls('friend', [0, 1, 2, 3]);
+            world.game.isAlliedWithObject = (a: any, b: any) => a.owner === b.owner || (a.owner === from && b.owner === to);
+            const bfrt = spawnUnit(world, BATTLE_FORTRESS, 'vehicle', 2, 2, { owner: 'me' });
+            expect(drive(world, bfrt, 8, 2).finished).toBe(true);
+            expect(walls.filter((w) => w.isDestroyed)).toHaveLength(fallen);
+        }
     });
 
     // The move task's and the planner's queries. DriveLocomotor.ts:113 asks for

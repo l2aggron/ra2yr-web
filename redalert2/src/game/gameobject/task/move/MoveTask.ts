@@ -1114,6 +1114,7 @@ export class MoveTask extends Task {
     private isFriendlyWall(unit: Unit, obj: GameObject): boolean {
         return obj.isBuilding() && isWallObject(obj) && !obj.rules.crushable && this.game.isAlliedWithObject(unit, obj);
     }
+    // ceiling: a wall under a high deck would count for canDriveOver and not here; no wall can be built there.
     private hasFriendlyWall(unit: Unit, node: PathNode): boolean {
         return !node.onBridge && this.game.map.getGroundObjectsOnTile(node.tile).some((obj) => this.isFriendlyWall(unit, obj));
     }
@@ -1184,6 +1185,17 @@ export class MoveTask extends Task {
                 : undefined;
             const unitIslandId = islandMap?.get(unit.tile, unitOnBridge);
             const moveHelper = new MovePositionHelper(map);
+            // Behind a friendly wall lies the same island for CrusherAll, but no way: without this test the
+            // vehicle takes one tile after another there as its new target and paces along the wall.
+            let reachable: ReturnType<typeof map.terrain.getReachableMap> | undefined;
+            const isReachable = (tile: Tile, onBridge: boolean): boolean => {
+                if (!crossesAllWalls || !islandMap) return true;
+                reachable ??= map.terrain.getReachableMap({
+                    tile: unit.tile,
+                    onBridge: unitOnBridge ? map.tileOccupation.getBridgeOnTile(unit.tile) : undefined
+                }, unit.rules.speedType, unit.isInfantry(), true, allowOffMap(unit, map), (node) => this.hasFriendlyWall(unit, node));
+                return reachable.has(tile, onBridge);
+            };
             const finder = new RadialTileFinder(map.tiles, map.mapBounds, preferredTile, { width: 1, height: 1 }, 0, 5, (tile) => {
                 const bridge = !forceGroundLayer
                     ? map.tileOccupation.getBridgeOnTile(tile)
@@ -1193,7 +1205,8 @@ export class MoveTask extends Task {
                         (islandMap?.get(tile, !!bridge) === unitIslandId &&
                             !map.terrain.findObstacles({ tile, onBridge: bridge }, unit).length &&
                             moveHelper.isEligibleTile(tile as any, bridge, preferredBridge as any, preferredTile as any))) &&
-                    this.canStopAtTile(unit, tile, !!bridge));
+                    this.canStopAtTile(unit, tile, !!bridge) &&
+                    (unit.zone === ZoneType.Air || isReachable(tile, !!bridge)));
             });
             return finder.getNextTile();
         }

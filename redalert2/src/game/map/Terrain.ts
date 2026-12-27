@@ -480,6 +480,22 @@ export class Terrain {
             }
         };
     }
+    /** The nodes that `start` reaches with the `isClosed` ones shut. An island id knows no house, so it cannot tell. */
+    getReachableMap(start: PathNode, speedType: SpeedType, isInfantry: boolean, crushesAllWalls: boolean, allowOffMap: boolean, isClosed: (node: PathNode) => boolean) {
+        const graph = this.computePassabilityGraph(speedType, isInfantry, crushesAllWalls, allowOffMap);
+        const first = graph.getNode(this.getNodeId(start.tile, !!start.onBridge));
+        const reached = new Set<string>(first ? [first.id] : []);
+        const queue = first ? [first] : [];
+        while (queue.length) {
+            for (const neighbor of queue.pop()!.neighbors) {
+                if (!reached.has(neighbor.id) && !isClosed(neighbor.data)) {
+                    reached.add(neighbor.id);
+                    queue.push(neighbor);
+                }
+            }
+        }
+        return { has: (tile: Tile, onBridge: boolean): boolean => reached.has(this.getNodeId(tile, onBridge)) };
+    }
     public getPassableSpeed(tile: Tile, speedType: SpeedType, onBridge: boolean, bridgeLevel: boolean, ignoredBlockers: GameObject[] = [], skipBlockerCheck = false, crushesAllWalls = false, allowOffMap = false): number {
         if (!allowOffMap && !this.mapBounds.isWithinBounds(tile))
             return 0;
