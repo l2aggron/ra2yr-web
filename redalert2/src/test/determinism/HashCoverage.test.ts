@@ -29,6 +29,7 @@ import { MoveTrait } from '@/game/gameobject/trait/MoveTrait';
 import { TurretTrait } from '@/game/gameobject/trait/TurretTrait';
 import { AmmoTrait } from '@/game/gameobject/trait/AmmoTrait';
 import { VeteranTrait } from '@/game/gameobject/trait/VeteranTrait';
+import { ReturnToMinerTask } from '@/game/gameobject/task/harvester/ReturnToMinerTask';
 import { UnitOrderTrait } from '@/game/gameobject/trait/UnitOrderTrait';
 import { HealthTrait } from '@/game/gameobject/trait/HealthTrait';
 import { HarvesterTrait } from '@/game/gameobject/trait/HarvesterTrait';
@@ -531,10 +532,11 @@ const TABLE: TraitCase[] = [
         name: 'UnitOrderTrait',
         make: () => {
             const orders = [{ orderType: OrderType.Move }, { orderType: OrderType.Guard }];
+            const chase = set(new ReturnToMinerTask({}), { status: TaskStatus.Running, targetTile: { rx: 5, ry: 7 } });
             return set(new UnitOrderTrait({} as any), {
                 orders,
                 queuedOrders: new Set([orders[1]]),
-                tasks: [{ status: TaskStatus.Running }, { status: TaskStatus.NotStarted }],
+                tasks: [chase, { status: TaskStatus.NotStarted }],
                 waypointPath: { waypoints: [{}, {}] },
             });
         },
@@ -542,6 +544,8 @@ const TABLE: TraitCase[] = [
             { field: 'orders length', stateKey: 'orders', mutate: (t) => t.orders.push({ orderType: OrderType.Move }) },
             { field: 'orders orderType', stateKey: 'orders', mutate: (t) => (t.orders[0].orderType = OrderType.Attack) },
             { field: 'queuedOrders size', stateKey: 'queuedOrders', mutate: (t) => t.queuedOrders.add(t.orders[0]) },
+            { field: 'ReturnToMinerTask rx', stateKey: 'taskFields', mutate: (t) => bump(t.tasks[0].targetTile, 'rx') },
+            { field: 'ReturnToMinerTask ry', stateKey: 'taskFields', mutate: (t) => bump(t.tasks[0].targetTile, 'ry') },
             { field: 'tasks length', stateKey: 'tasks', mutate: (t) => t.tasks.pop() },
             { field: 'tasks status', stateKey: 'tasks', mutate: (t) => (t.tasks[1].status = TaskStatus.Running) },
             { field: 'waypointPath (absent)', stateKey: 'waypoints', mutate: (t) => (t.waypointPath = undefined) },
@@ -1044,10 +1048,12 @@ const TABLE_REST: TraitCase[] = [
     {
         ac: 'AC-2',
         name: 'SlaveMinerTrait',
-        make: () => set(new SlaveMinerTrait(), { slaves: new Set([ref(1), ref(2)]), respawnTimers: [10, 20], idleTicks: 3, relocating: false, travelState: 1, nextTravelPass: 40 }),
+        make: () => set(new SlaveMinerTrait(), { slaves: new Set([ref(1), ref(2)]), aboard: 2, respawnTimers: [10, 20], idleTicks: 3, relocating: false, travelState: 1, nextTravelPass: 40 }),
         fields: [
             { field: 'slaves size', stateKey: 'slaves', mutate: (t) => t.slaves.add(ref(3)) },
             { field: 'slaves id', stateKey: 'slaves', mutate: (t) => (t.slaves = new Set([ref(1), ref(4)])) },
+            { field: 'firstDeployment', stateKey: 'firstDeployment', mutate: (t) => flip(t, 'firstDeployment') },
+            { field: 'aboard', stateKey: 'aboard', mutate: (t) => bump(t, 'aboard') },
             { field: 'respawnTimers length', stateKey: 'respawnTimers', mutate: (t) => t.respawnTimers.pop() },
             { field: 'respawnTimers value', stateKey: 'respawnTimers', mutate: (t) => (t.respawnTimers[1] = 19) },
             { field: 'idleTicks', stateKey: 'idleTicks', mutate: (t) => bump(t, 'idleTicks') },

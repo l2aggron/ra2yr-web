@@ -39,6 +39,10 @@ function generalRulesFrom(extra: string): GeneralRules {
 }
 
 describe('rules reads', () => {
+    test('AC-3 ApproachTargetResetMultiplier keeps fractional cells', () => {
+        expect(generalRulesFrom('ApproachTargetResetMultiplier=2.75').approachTargetResetMultiplier).toBe(2.75);
+        expect(generalRulesFrom('').approachTargetResetMultiplier).toBe(1.5);
+    });
     test('AC-1 [YAREFN] SlaveReloadRate=25 reads as slaveReloadRate 25', () => {
         // rulesmd.ini:13276
         expect(techno('[YAREFN]\nSlaveReloadRate=25\n', 'YAREFN', ObjectType.Building).slaveReloadRate).toBe(25);
@@ -166,6 +170,7 @@ function makeHarvester(world: World, opts: HarvesterOptions): any {
         rules: { speedType: 0, slaved: infantry, harvester: true, harvestRate: opts.harvestRate ?? (infantry ? 150 : 1) },
         owner,
         harvesterTrait: new HarvesterTrait(opts.storage ?? 20),
+        resetGuardModeToIdle() {},
         moveTrait: {},
     };
     unit.unitOrderTrait = new UnitOrderTrait(unit);
@@ -260,7 +265,7 @@ describe('SlaveReloadRate: the rest after payment', () => {
     });
 
     test('AC-4 a slave re-aimed during its rest is left with exactly one GatherOreTask', () => {
-        // SlaveMinerTrait.restartGather (an adoption) cancels the queue and adds
+        // SlaveMinerTrait.restartGather (a pack-up) cancels the queue and adds
         // a fresh gather while the WaitTicksTask is running; the gather queued
         // behind the wait has not started, so cancelling it must drop it.
         const world = makeWorld({});
@@ -272,12 +277,12 @@ describe('SlaveReloadRate: the rest after payment', () => {
         expect(tasksOf(slave).filter((t: any) => t instanceof GatherOreTask)).toHaveLength(1);
     });
 
-    test('AC-7 a harvester that is not enslaved goes back out with no pause', () => {
+    test('AC-10 a freed slave cannot deposit its old load', () => {
         const world = makeWorld({});
         const freed = makeHarvester(world, { rx: 12, minerRx: 11, freed: true });
         const log = runPayment(world, freed, 2);
-        expect(log.payTick).toBeGreaterThan(0);
-        expect(log.gatherStartTick).toBe(log.payTick);
+        expect(log.payTick).toBe(-1);
+        expect(log.gatherStartTick).toBe(-1);
         // A vehicle dumps one ore type per cycle (task 5.5g, SPEC-HARV-17):
         // its ore is paid on E+16, the gate pass 15 ticks on (E+31) finds the
         // store empty, and it leaves the dock and starts out on the next tick.
@@ -313,11 +318,11 @@ describe('HarvestRate: the bale pace', () => {
         expect(gaps(world.bales.map((b) => b.tick))).toEqual([150, 150, 150]);
     });
 
-    test('AC-8 the pace is the infantry type\'s HarvestRate, freed or enslaved, down to 1', () => {
+    test('AC-8 the pace is the infantry type\'s HarvestRate, while enslaved, down to 1', () => {
         for (const harvestRate of [7, 1]) {
             const world = makeWorld({ 10: 50 });
-            const freed = makeHarvester(world, { rx: 10, minerRx: 11, freed: true, harvestRate });
-            digBales(world, freed, 4);
+            const slave = makeHarvester(world, { rx: 10, minerRx: 11, harvestRate });
+            digBales(world, slave, 4);
             expect(gaps(world.bales.map((b) => b.tick))).toEqual([harvestRate, harvestRate, harvestRate]);
         }
     });
@@ -419,12 +424,11 @@ describe('SlaveMinerSlaveScan: the slave scan radius', () => {
         expect(move?.targetTile.rx).toBe(30);
     });
 
-    test('AC-15 a harvester that is not enslaved keeps TiberiumShortScan / TiberiumLongScan', () => {
+    test('AC-15 a vehicle harvester keeps TiberiumShortScan / TiberiumLongScan', () => {
         const general = { tiberiumShortScan: 6, tiberiumLongScan: 32, slaveMinerSlaveScan: 14 };
         // Ore 20 rings out: past the slave radius, inside TiberiumLongScan.
         for (const opts of [
             { rx: 20, infantry: false },
-            { rx: 20, minerRx: 20, freed: true },
         ] as HarvesterOptions[]) {
             const world = makeWorld({ 40: 5 }, general);
             expect(gatherDestination(world, makeHarvester(world, opts))).toBe(40);

@@ -349,6 +349,7 @@ import { RangeHelper } from '@/game/gameobject/unit/RangeHelper';
 import { RepairBuildingTask } from '@/game/gameobject/task/RepairBuildingTask';
 import { RepairOrder } from '@/game/order/RepairOrder';
 import { ResignGameActionFactory } from '@/game/action/factories/ResignGameActionFactory';
+import { ReturnToMinerTask } from '@/game/gameobject/task/harvester/ReturnToMinerTask';
 import { ReturnOreTask } from '@/game/gameobject/task/harvester/ReturnOreTask';
 import { RobotControlTrait } from '@/game/gameobject/trait/RobotControlTrait';
 import { RulesApi } from '@/game/api/RulesApi';
@@ -940,6 +941,7 @@ export const classes = new Map<string, Function>([
     ['RepairOrder', RepairOrder],
     ['ResignGameActionFactory', ResignGameActionFactory],
     ['ReturnOreTask', ReturnOreTask],
+    ['ReturnToMinerTask', ReturnToMinerTask],
     ['RobotControlTrait', RobotControlTrait],
     ['RulesApi', RulesApi],
     ['ScatterOrder', ScatterOrder],

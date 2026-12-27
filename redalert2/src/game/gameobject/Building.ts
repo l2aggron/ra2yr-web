@@ -50,6 +50,7 @@ export class Building extends Techno {
     public c4ChargeTrait?: C4ChargeTrait;
     public delayedKillTrait?: DelayedKillTrait;
     public cabHutTrait?: CabHutTrait;
+    public slaveMinerTrait?: SlaveMinerTrait;
     public crewedTrait?: CrewedTrait;
     public turretTrait?: TurretTrait;
     public overpoweredTrait?: OverpoweredTrait;
@@ -151,7 +152,8 @@ export class Building extends Techno {
             building.traits.add(new FreeUnitTrait());
         }
         if (rules.enslaves) {
-            building.traits.add(new SlaveMinerTrait());
+            building.slaveMinerTrait = new SlaveMinerTrait(rules.slavesNumber);
+            building.traits.add(building.slaveMinerTrait);
         }
         if (rules.bunker) {
             building.tankBunkerTrait = new TankBunkerTrait(building);

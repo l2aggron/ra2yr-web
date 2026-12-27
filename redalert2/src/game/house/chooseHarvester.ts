@@ -1,3 +1,4 @@
+import { isFreedSlave } from '@/game/gameobject/unit/isEnslaved';
 import { ObjectType } from "@/engine/type/ObjectType";
 import type { Game } from "@/game/Game";
 import { productionTechLevel } from '@/game/player/production/Production';
@@ -47,6 +48,7 @@ export function chooseHarvester(house: Player, game: Game, noOre: boolean): Tech
     let gatherers = 0, destinations = 0;
     for (const obj of house.getOwnedObjects()) {
         const type = (obj as unknown as { rules: TechnoRules }).rules;
+        if (isFreedSlave(obj)) continue;
         if (type.resourceGatherer) gatherers++;
         if (type.resourceDestination) destinations++;
     }

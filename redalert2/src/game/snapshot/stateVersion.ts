@@ -4,4 +4,5 @@
 // 20: a tile carries belowCliff, and the land of cells below cliffs changed.
 // 21: a radiation site carries its own duration, time left and timer; cell levels are fractional.
 // 22: AttackTask carries the drive onto a crushable target and the tick of its next try.
-export const STATE_VERSION = 22;
+// 23: both miner forms carry the workforce, boarding count and mobile return task.
+export const STATE_VERSION = 23;

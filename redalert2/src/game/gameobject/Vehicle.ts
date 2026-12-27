@@ -45,6 +45,7 @@ interface VehicleRules {
     crewed: boolean;
     harvester: boolean;
     enslaves?: string;
+    slavesNumber?: number;
     deploysInto?: string;
     storage?: any;
     passengers: boolean;
@@ -78,6 +79,7 @@ export class Vehicle extends Techno {
     private rockingSeq: number = 0;
     public moveTrait!: MoveTrait;
     public crashableTrait?: CrashableTrait;
+    public slaveMinerTrait?: SlaveMinerTrait;
     public crewedTrait?: CrewedTrait;
     public harvesterTrait?: HarvesterTrait;
     public transportTrait?: TransportTrait;
@@ -113,7 +115,8 @@ export class Vehicle extends Techno {
         // machine the building does (Building.factory adds it on Enslaves);
         // DeploysInto is what makes the wake-up actionable.
         if (rules.enslaves && rules.deploysInto) {
-            vehicle.traits.add(new SlaveMinerTrait());
+            vehicle.slaveMinerTrait = new SlaveMinerTrait(rules.slavesNumber);
+            vehicle.traits.add(vehicle.slaveMinerTrait);
         }
         if (rules.passengers) {
             vehicle.transportTrait = new TransportTrait(vehicle);

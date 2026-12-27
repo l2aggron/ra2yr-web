@@ -78,6 +78,7 @@ export class MorphIntoTask extends Task {
             unit.dispose();
             [newObject] = constructionWorker.placeAt(this.morphInto.name, tile);
             newObject.healthTrait.health = unit.healthTrait.health;
+            unit.slaveMinerTrait?.handOver(newObject, this.game);
             // Retail TechnoClass::Deploy 0x7393C0 (asm:1421102-1421115) plays the vehicle's
             // own DeploySound here; BuildingSlam belongs to sidebar placement only.
             this.game.events.dispatch(new BuildingPlaceEvent(newObject, unit));
@@ -96,6 +97,7 @@ export class MorphIntoTask extends Task {
             newObject.healthTrait.health = unit.healthTrait.health;
             const foundationCenter = unit.art.foundationCenter;
             this.game.spawnObject(newObject, this.game.map.tiles.getByMapCoords(unit.tile.rx + foundationCenter.x, unit.tile.ry + foundationCenter.y));
+            unit.slaveMinerTrait?.handOver(newObject, this.game);
             followUpTasks.forEach((task: any) => newObject.unitOrderTrait.addTask(task));
         }
         newObject.purchaseValue = unit.purchaseValue;

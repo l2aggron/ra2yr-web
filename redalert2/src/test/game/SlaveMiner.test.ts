@@ -164,12 +164,12 @@ describe('AC-2 / AC-3 enslaved slaves take no orders', () => {
         expect(orderedUnits([enslaved, free])).toEqual([free]);
     });
 
-    test('a slave freed by undeploy or by the miner dying is orderable again', () => {
-        const undeployed = slave(player, undefined);
+    test('a slave freed by the miner dying is orderable again', () => {
+        const released = slave(player, undefined);
         const bereaved = slave(player, { isDestroyed: true, isSpawned: false });
         const unspawned = slave(player, { isDestroyed: false, isSpawned: false });
-        expect(orderedUnits([undeployed, bereaved, unspawned]))
-            .toEqual([undeployed, bereaved, unspawned]);
+        expect(orderedUnits([released, bereaved, unspawned]))
+            .toEqual([released, bereaved, unspawned]);
     });
 
     test('isEnslaved is true only while the owning miner is alive and on the map', () => {
@@ -539,7 +539,7 @@ describe('rework AC-R5 a miner whose slaves were killed makes new ones', () => {
             rules: { enslaves: 'SLAV', slavesNumber: 5, slaveRegenRate: 500, ...overrides },
             unitOrderTrait: { hasTasks: () => false, addTasks: () => undefined },
         };
-        const trait: any = new SlaveMinerTrait();
+        const trait: any = new SlaveMinerTrait(building.rules.slavesNumber);
         trait[NotifyBuildStatus.onStatusChange](BuildStatus.BuildUp, building, context);
         const alive = () => spawned.filter((slave: any) => !slave.isDestroyed).length;
         const tick = (times: number) => {
@@ -756,73 +756,13 @@ describe('rework AC-R7 the workforce follows the miner to its new patch', () => 
         expect(gatherDestination(slave)).toBe(45);
     });
 
-    test('a freed slave and an ordinary harvester still go back to the site they remember', () => {
-        // isEnslaved is the gate: no live miner owns these, so the generic
-        // "return to the patch you were working" behaviour is untouched.
-        expect(gatherDestination(harvesterAt(6, 5))).toBe(5);
-        expect(gatherDestination(harvesterAt(6, 5, {
-            slaveOwnerMiner: { isSpawned: false, isDestroyed: false },
-        }))).toBe(5);
+    test('an ordinary harvester still goes back to the site it remembers', () => {
         expect(gatherDestination(harvesterAt(44, 5, { rules: { harvester: true, speedType: 0 } }))).toBe(5);
     });
 
-    /** Redeploys a miner at `rx` and lets it adopt the orphans it finds. */
-    const adopt = (rx: number, orphans: any[]) => {
-        const context: any = gatherWorld(tiles);
-        Object.assign(context.rules, {
-            hasObject: () => true,
-            getObject: () => ({ name: 'SLAV', speedType: 0 }),
-        });
-        context.getWorld = () => ({ getAllObjects: () => orphans });
-        const building: any = {
-            id: 1,
-            name: 'YAREFN',
-            tile: tiles.getByMapCoords(rx, 0),
-            getFoundation: () => ({ width: 1, height: 1 }),
-            buildStatus: BuildStatus.Ready,
-            isSpawned: true,
-            isDestroyed: false,
-            owner: yuri,
-            // One slot, filled by the orphan, so nothing is spawned on top.
-            rules: { enslaves: 'SLAV', slavesNumber: 1 },
-        };
-        new SlaveMinerTrait()[NotifyBuildStatus.onStatusChange](BuildStatus.BuildUp, building, context);
-        return building;
-    };
-
-    const recordingOrderTrait = () => {
-        const trait: any = {
-            cancelCount: 0,
-            queued: [] as any[],
-            cancelAllTasks: () => { trait.cancelCount++; },
-            addTask: (task: any) => trait.queued.push(task),
-            getTasks: () => [],
-        };
-        return trait;
-    };
-
-    test('adoption restarts an empty slave that was gathering at the old patch', () => {
-        const orderTrait = recordingOrderTrait();
-        const slave = harvesterAt(6, 5, { unitOrderTrait: orderTrait });
-        const miner = adopt(44, [slave]);
-
-        expect(slave.slaveOwnerMiner).toBe(miner);
-        // Retail's Guard sweep (0x6B0490) at the end of PackingUp: the run the
-        // slave had already committed to is dropped, and the fresh one starts
-        // from the miner - the task it was running still held the old tile.
-        expect(orderTrait.cancelCount).toBe(1);
-        expect(orderTrait.queued.map((task: any) => task.constructor)).toEqual([GatherOreTask]);
-        expect(gatherDestination(slave, orderTrait.queued[0])).toBe(45);
-    });
-
-    test('a loaded slave keeps its return trip instead of being sent back out', () => {
-        const orderTrait = recordingOrderTrait();
-        const slave = harvesterAt(6, 5, { unitOrderTrait: orderTrait });
-        slave.harvesterTrait.isEmpty = () => false;
-        adopt(44, [slave]);
-
-        expect(orderTrait.cancelCount).toBe(0);
-        expect(orderTrait.queued).toEqual([]);
+    test('a mobile master leaves the slave searching around its own cell', () => {
+        const slave = harvesterAt(6, 45, { slaveOwnerMiner: { ...minerAt(44), isVehicle: () => true } });
+        expect(gatherDestination(slave)).toBe(5);
     });
 });
 
@@ -998,10 +938,11 @@ describe('AC-9 killing the miner frees its slaves to the killer', () => {
             rules: { enslaves: 'SLAV', slavesNumber: 5, slaveRegenRate: 500 },
             unitOrderTrait: { hasTasks: () => false, addTasks: () => undefined },
         };
-        const trait: any = new SlaveMinerTrait();
+        const trait: any = new SlaveMinerTrait(building.rules.slavesNumber);
         trait[NotifyBuildStatus.onStatusChange](BuildStatus.BuildUp, building, context);
         const handovers: any[] = [];
         const world = {
+            getCivilianPlayer: () => house('neutral'),
             changeObjectOwner: (obj: any, newOwner: any) => {
                 handovers.push(newOwner);
                 obj.owner = newOwner;
@@ -1041,12 +982,12 @@ describe('AC-9 killing the miner frees its slaves to the killer', () => {
             .toEqual(['yuri', 'yuri', 'allies', 'allies', 'allies']);
     });
 
-    test('nobody to credit the kill to leaves the workforce where it was', () => {
-        expect(workforce(yuri).kill(undefined)).toEqual(Array(5).fill('yuri'));
-        expect(workforce(yuri).kill({})).toEqual(Array(5).fill('yuri'));
+    test('a kill without credit frees the workforce to Civilian', () => {
+        expect(workforce(yuri).kill(undefined)).toEqual(Array(5).fill('neutral'));
+        expect(workforce(yuri).kill({})).toEqual(Array(5).fill('neutral'));
     });
 
-    test('the owner killing its own miner keeps its slaves - it liberates nobody', () => {
+    test('the owner killing its own miner frees its slaves without an owner change', () => {
         const { kill, handovers } = workforce(yuri);
         expect(kill({ obj: { owner: yuri } })).toEqual(Array(5).fill('yuri'));
         // The house list alone cannot tell "kept" from "handed to itself", and
@@ -1056,18 +997,16 @@ describe('AC-9 killing the miner frees its slaves to the killer', () => {
 
     test('a defeated or non-combatant killer inherits nothing', () => {
         expect(workforce(yuri).kill({ obj: { owner: house('allies', { defeated: true }) } }))
-            .toEqual(Array(5).fill('yuri'));
+            .toEqual(Array(5).fill('neutral'));
         expect(workforce(yuri).kill({ obj: { owner: house('neutral', { isCombatant: () => false }) } }))
-            .toEqual(Array(5).fill('yuri'));
+            .toEqual(Array(5).fill('neutral'));
     });
 
     test('the dead miner keeps no claim on the slaves it lost', () => {
         const allies = house('allies');
-        const { kill, spawned, building } = workforce(yuri);
+        const { kill, spawned } = workforce(yuri);
         kill({ obj: { owner: allies } });
-        // isEnslaved reads the back-reference, and the miner behind it is dead,
-        // so the freed slaves take orders from their new owner.
-        expect(spawned.every((slave: any) => slave.slaveOwnerMiner === building)).toBe(true);
+        expect(spawned.every((slave: any) => slave.slaveOwnerMiner === undefined)).toBe(true);
         expect(spawned.some((slave: any) => isEnslaved(slave))).toBe(false);
         expect(spawned.every((slave: any) => canTakeOrders(slave))).toBe(true);
     });

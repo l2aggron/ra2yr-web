@@ -476,7 +476,7 @@ describe('campaign AC-14: a campaign house adds no AIVirtualPurifiers', () => {
         const owner: any = { isAi: true, difficultyIndex: 0, credits: 0, buildings: [], powerTrait: undefined };
         const count = (isCampaign: boolean): number => {
             const game: any = { isCampaign, map: { tileOccupation: {} }, rules: { general: { aiVirtualPurifiers: [4, 2, 0] } } };
-            return (new ReturnOreTask(game, { owner } as any) as any).purifierCount(owner);
+            return (ReturnOreTask as any).purifierCount(game, owner);
         };
         expect(count(true)).toBe(0);
         expect(count(false)).toBe(4);

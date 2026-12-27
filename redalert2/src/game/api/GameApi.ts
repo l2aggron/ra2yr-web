@@ -1,3 +1,5 @@
+import { isFreedSlave } from '@/game/gameobject/unit/isEnslaved';
+
 import { PowerLevel } from "@/game/player/trait/PowerTrait";
 import { MapApi } from "@/game/api/MapApi";
 import { ObjectType } from "@/engine/type/ObjectType";
@@ -6,6 +8,14 @@ import { RulesApi } from "@/game/api/RulesApi";
 import { PlayerData } from "@/game/api/interface/PlayerData";
 import type { GameObjectData } from "@/game/api/interface/GameObjectData";
 import type { UnitData } from "@/game/api/interface/UnitData";
+
+// Bot filters and unit data must see the same per-unit role without changing type rules.
+function unitRules(obj: any): any {
+    return isFreedSlave(obj)
+        ? Object.assign(Object.create(obj.rules), { harvester: false, resourceGatherer: false })
+        : obj.rules;
+}
+
 interface WeaponData {
     type: string;
     rules: any;
@@ -114,7 +124,7 @@ export class GameApi {
         return this.game
             .getWorld()
             .getAllObjects()
-            .filter((obj: any) => obj.isTechno() && obj.isSpawned && filter(obj.rules))
+            .filter((obj: any) => obj.isTechno() && obj.isSpawned && filter(unitRules(obj)))
             .map((obj: any) => obj.id);
     }
     getNeutralUnits(filter: (rules: any) => boolean = () => true): any[] {
@@ -125,7 +135,7 @@ export class GameApi {
         }
         return civilian
             .getOwnedObjects()
-            .filter((obj: any) => filter(obj.rules))
+            .filter((obj: any) => filter(unitRules(obj)))
             .map((obj: any) => obj.id);
     }
     getUnitsInArea(area: any): any[] {
@@ -140,7 +150,7 @@ export class GameApi {
         if (type === "self") {
             return player
                 .getOwnedObjects()
-                .filter((obj: any) => filter(obj.rules))
+                .filter((obj: any) => filter(unitRules(obj)))
                 .map((obj: any) => obj.id);
         }
         let visibilityFilter: (obj: any) => boolean;
@@ -171,7 +181,7 @@ export class GameApi {
             .filter((obj: any) => obj.isTechno() &&
             obj.isSpawned &&
             !obj.isDestroyed &&
-            filter(obj.rules) &&
+            filter(unitRules(obj)) &&
             visibilityFilter(obj))
             .map((obj: any) => obj.id);
     }
@@ -196,7 +206,7 @@ export class GameApi {
                 continue;
             }
             for (const obj of enemy.getOwnedObjects()) {
-                if (!obj.isDestroyed && filter(obj.rules)) {
+                if (!obj.isDestroyed && filter(unitRules(obj))) {
                     result.push(obj.id);
                 }
             }
@@ -210,7 +220,7 @@ export class GameApi {
                 id: obj.id,
                 type: obj.type,
                 name: obj.name,
-                rules: obj.rules,
+                rules: unitRules(obj),
                 tile: obj.tile,
                 tileElevation: obj.tileElevation,
                 worldPosition: obj.position.worldPosition.clone(),

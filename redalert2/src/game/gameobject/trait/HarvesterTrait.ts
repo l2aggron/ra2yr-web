@@ -1,3 +1,5 @@
+import { isFreedSlave, hasMobileMiner } from '../unit/isEnslaved';
+import { ReturnToMinerTask } from '../task/harvester/ReturnToMinerTask';
 import { fnv32a } from '@/util/math';
 import { NotifyTick } from './interface/NotifyTick';
 import { ReturnOreTask } from '../task/harvester/ReturnOreTask';
@@ -45,6 +47,12 @@ export class HarvesterTrait {
         this.ticksSinceLastRefineryCheck = 0;
         this.ticksSinceLastOreCheck = 0;
     }
+    release(): void {
+        this.status = HarvesterStatus.Idle;
+        this.ore = this.gems = 0;
+        this.lastOreSite = undefined;
+        this.autoGatherOnNextIdle = false;
+    }
     [NotifySpawn.onSpawn](unit: any, world: any): void {
         if (unit.owner.isCombatant()) {
             world.afterTick(new StartHarvesterTask(world, unit), 'harvester-gather-on-spawn', unit);
@@ -52,6 +60,7 @@ export class HarvesterTrait {
         }
     }
     [NotifyOwnerChange.onChange](unit: any, oldOwner: any, world: any): void {
+        if (unit.rules?.slaved) return;
         if ((!oldOwner.isCombatant() && unit.owner.isCombatant()) ||
             world.alliances.areAllied(unit.owner, oldOwner)) {
             world.afterTick(new StartHarvesterTask(world, unit), 'harvester-gather-on-owner-change', unit);
@@ -63,6 +72,7 @@ export class HarvesterTrait {
         this.lookingForOreSiteSince = tick;
     }
     [NotifyTick.onTick](unit: any, world: any): void {
+        if (isFreedSlave(unit)) return;
         if (this.status !== HarvesterStatus.LookingForOreSite) {
             this.lookingForOreSiteSince = undefined;
         }
@@ -71,6 +81,9 @@ export class HarvesterTrait {
                 this.ticksSinceLastRefineryCheck = 0;
                 if (unit.unitOrderTrait.hasTasks()) {
                     this.ticksSinceLastRefineryCheck = -25 * GameSpeed.BASE_TICKS_PER_SECOND;
+                }
+                else if (hasMobileMiner(unit)) {
+                    unit.unitOrderTrait.addTask(new ReturnToMinerTask(world));
                 }
                 else if ([...unit.owner.buildings].some(b => b.rules.refinery) || this.lastGatherExplicit) {
                     unit.unitOrderTrait.addTask(new ReturnOreTask(world, undefined));
@@ -124,7 +137,7 @@ export class HarvesterTrait {
                 !unit.moveTrait?.isDisabled() &&
                 this.ticksSinceLastOreCheck++ > 20 * GameSpeed.BASE_TICKS_PER_SECOND) {
                 this.ticksSinceLastOreCheck = 0;
-                if ([...unit.owner.buildings].some((b: any) => b.rules.refinery)) {
+                if (hasMobileMiner(unit) || [...unit.owner.buildings].some((b: any) => b.rules.refinery)) {
                     // A Move order that ended off ore is served by this branch,
                     // so it consumes the flag the same way the fast path does.
                     this.autoGatherOnNextIdle = false;
@@ -210,6 +223,8 @@ export class HarvesterTrait {
 export class StartHarvesterTask {
     constructor(private readonly world: any, private readonly unit: any, private readonly resume?: HarvesterTrait) {}
     run(): void {
+        if (this.unit.rules?.slaved &&
+            (!this.unit.isSpawned || isFreedSlave(this.unit) || this.unit.unitOrderTrait.hasTasks())) return;
         const Task = this.resume?.isFull() ? ReturnOreTask : GatherOreTask;
         this.unit.unitOrderTrait.addTask(new Task(this.world, undefined));
     }

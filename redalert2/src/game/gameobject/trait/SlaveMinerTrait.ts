@@ -2,14 +2,16 @@ import { NotifyBuildStatus } from './interface/NotifyBuildStatus';
 import { NotifyTick } from './interface/NotifyTick';
 import { NotifyDestroy } from './interface/NotifyDestroy';
 import { NotifyOwnerChange } from './interface/NotifyOwnerChange';
-import { NotifyUnspawn } from './interface/NotifyUnspawn';
+import { NotifySell } from './interface/NotifySell';
 import { NotifyOrder } from './interface/NotifyOrder';
 import { BuildStatus } from '@/game/gameobject/BuildStatus';
 import type { Building } from '@/game/gameobject/Building';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { RadialBackFirstTileFinder } from '@/game/map/tileFinder/RadialBackFirstTileFinder';
 import { RadialTileFinder } from '@/game/map/tileFinder/RadialTileFinder';
-import { isEnslaved } from '@/game/gameobject/unit/isEnslaved';
+import { TriggerSoundFxEvent } from '@/game/event/TriggerSoundFxEvent';
+import { ReturnToMinerTask } from '../task/harvester/ReturnToMinerTask';
+import { ReturnOreTask } from '../task/harvester/ReturnOreTask';
 import { findDeployableCell } from '@/game/gameobject/unit/findDeployableCell';
 import { LandType } from '@/game/type/LandType';
 import { UndeployIntoTask } from '@/game/gameobject/task/morph/UndeployIntoTask';
@@ -36,18 +38,7 @@ enum TravelState {
     Deploying,
 }
 
-/**
- * Yuri's slave miner (Enslaves=SLAV): the building acts as a refinery (flags
- * derived in TechnoRules) and this trait manages its slave workforce —
- * spawned when the miner finishes, transferred with the miner on capture,
- * and freed to the attacker when the miner dies (retail behavior: killing a
- * slave miner liberates the surviving slaves to the liberator). On undeploy
- * the workforce is orphaned in place and re-adopted by the next miner that
- * deploys, so slaves survive a move without ever duplicating.
- *
- * The vehicle half carries the same trait (Vehicle.factory) but only the
- * wake-up: a mobile miner left idle looks for ore and deploys on it by itself.
- */
+/** One workforce follows both forms of a miner (SetOwner 0x6AF580). */
 export class SlaveMinerTrait {
     // Retail runs SlaveManagerClass::Update behind a 10-frame gate, and the
     // relocation decision (ProcessDeployAction case ScanningAgain) is the only
@@ -56,6 +47,11 @@ export class SlaveMinerTrait {
     /** Case 2 loads the manager's countdown with 30 after a refused deploy. */
     static readonly DEPLOY_RETRY_TICKS = 30;
 
+    // ceiling: count only. Retail restores health and SLAV has DontScore,
+    // but preserving veterancy would require a limbo object per slot.
+    constructor(private aboard = 0) {}
+
+    private firstDeployment = true;
     private slaves = new Set<any>();
     private respawnTimers: number[] = [];
     /** Mobile miner only: ticks spent with nothing queued, retail's time in Guard. */
@@ -77,6 +73,7 @@ export class SlaveMinerTrait {
             return;
         }
         if (miner.isVehicle?.()) {
+            this.regenerateSlaves(miner, game);
             this.tickMobile(miner, game);
         }
         else {
@@ -104,6 +101,9 @@ export class SlaveMinerTrait {
             return;
         }
         this.regenerateSlaves(building, game);
+        if (game.currentTick % SlaveMinerTrait.SCAN_PERIOD === 0) {
+            this.disembark(building, game);
+        }
         if (game.currentTick % SlaveMinerTrait.SCAN_PERIOD !== 0 ||
             !building.rules.undeploysInto ||
             (building.unitOrderTrait.hasTasks() && !building.unitOrderTrait.isOnlyAttacking())) {
@@ -316,7 +316,7 @@ export class SlaveMinerTrait {
             this.respawnTimers.length = 0;
             return;
         }
-        const missing = Math.max(0, rules.slavesNumber - this.slaves.size);
+        const missing = Math.max(0, rules.slavesNumber - this.slaves.size - this.aboard);
         while (this.respawnTimers.length < missing) {
             this.respawnTimers.push(0);
         }
@@ -335,38 +335,52 @@ export class SlaveMinerTrait {
             }
         }
         this.respawnTimers = stillWaiting;
-        if (!due) {
-            return;
+        this.aboard += due;
+        // Keep the exact deployed regeneration tick (SPEC-SLAV-22).
+        if (due && !building.isVehicle?.()) this.disembark(building, game, due);
+    }
+
+    private disembark(building: any, game: any, count = this.aboard): void {
+        if (!count) return;
+        const rules = this.slaveRulesFor(building, game);
+        if (!rules) return;
+        while (count-- > 0 && this.spawnSlave(building, game, rules)) {
+            this.aboard--;
         }
-        const slaveRules = this.slaveRulesFor(building, game);
-        for (let i = 0; i < due; i++) {
-            if (!slaveRules || !this.spawnSlave(building, game, slaveRules)) {
-                // Nowhere to put it right now: re-arm rather than lose the slot.
-                this.respawnTimers.push(0);
+    }
+
+    owns(slave: unknown): boolean {
+        return this.slaves.has(slave);
+    }
+
+    handOver(miner: any, game: any): void {
+        const next: SlaveMinerTrait = miner.slaveMinerTrait;
+        next.slaves = this.slaves;
+        next.respawnTimers = this.respawnTimers;
+        next.aboard = this.aboard;
+        next.firstDeployment = this.firstDeployment && !miner.isVehicle();
+        this.slaves = new Set();
+        this.respawnTimers = [];
+        this.aboard = 0;
+        for (const slave of next.aliveSlaves()) {
+            slave.slaveOwnerMiner = miner;
+            if (miner.isVehicle()) {
+                next.restartGather(slave, game);
+            }
+            else if (slave.unitOrderTrait.getTasks().some((t: any) => t instanceof ReturnToMinerTask)) {
+                slave.unitOrderTrait.cancelAllTasks();
+                slave.unitOrderTrait.addTask(new ReturnOreTask(game));
             }
         }
     }
 
-    /**
-     * An adopted slave starts its next run from the miner it now belongs to.
-     * Retail drops every slave's current mission the moment the master finishes
-     * packing up — `ProcessDeployAction` 0x6AFD60 case PackingUp calls the wake
-     * pass 0x6B0490, which is `TechnoClass::Guard` (vtable +0x3D0) on every
-     * non-dead slave — and the manager re-scans them afterwards. The same reset
-     * is taken here at the redeploy, where the master's new cell is known:
-     * `GatherOreTask.oreSearchOrigin` already points a slave at its miner, but a
-     * task that had picked its tile before the move still holds it, which is why
-     * the workforce kept walking to the patch the miner had left.
-     * A loaded slave keeps its `ReturnOreTask` — it aims at the owner's nearest
-     * refinery, which is this miner, and the origin reset applies once it has
-     * unloaded.
-     */
-    private restartGather(slave: any, context: any): void {
-        if (!slave.harvesterTrait?.isEmpty()) {
-            return;
-        }
-        slave.unitOrderTrait.cancelAllTasks();
-        slave.unitOrderTrait.addTask(new GatherOreTask(context));
+    private restartGather(slave: any, game: any): void {
+        const order = slave.unitOrderTrait;
+        order.clearOrders();
+        order.cancelAllTasks();
+        const Task = slave.harvesterTrait.isEmpty() ? GatherOreTask :
+            slave.slaveOwnerMiner.isVehicle?.() ? ReturnToMinerTask : ReturnOreTask;
+        order.addTask(new Task(game));
     }
 
     private slaveRulesFor(building: any, context: any): any {
@@ -397,9 +411,9 @@ export class SlaveMinerTrait {
             console.warn(`[SlaveMinerTrait] no spawn tile for a slave of "${building.name}"#${building.id}`);
             return false;
         }
-        context.spawnObject(slave, spawnTile);
         slave.slaveOwnerMiner = building;
         this.slaves.add(slave);
+        context.spawnObject(slave, spawnTile);
         return true;
     }
 
@@ -413,26 +427,9 @@ export class SlaveMinerTrait {
             (building.owner as any).isNeutral) {
             return;
         }
-        const rules: any = building.rules;
-        const slaveRules = this.slaveRulesFor(building, context);
-        if (!slaveRules) {
-            return;
-        }
-        // A redeployed miner first re-adopts its old workforce: slaves
-        // orphaned by an undeploy keep working for the next miner instead of
-        // being dismissed.
-        const orphans = context.getWorld().getAllObjects().filter((obj: any) => obj.isInfantry?.() &&
-            obj.rules.slaved &&
-            obj.owner === building.owner &&
-            !obj.isDestroyed &&
-            !isEnslaved(obj));
-        for (const orphan of orphans.slice(0, rules.slavesNumber)) {
-            orphan.slaveOwnerMiner = building;
-            this.slaves.add(orphan);
-            this.restartGather(orphan, context);
-        }
-        for (let i = this.slaves.size; i < rules.slavesNumber; i++) {
-            this.spawnSlave(building, context, slaveRules);
+        if (this.firstDeployment) {
+            this.firstDeployment = false;
+            this.disembark(building, context);
         }
     }
 
@@ -441,34 +438,47 @@ export class SlaveMinerTrait {
         for (const slave of this.aliveSlaves()) {
             if (slave.owner === oldOwner) {
                 world.changeObjectOwner(slave, building.owner);
+                this.restartGather(slave, world);
             }
         }
     }
 
-    [NotifyDestroy.onDestroy](building: any, world: any, attacker: any): void {
-        const liberator = attacker?.player ?? attacker?.obj?.owner ?? attacker?.owner;
-        for (const slave of this.aliveSlaves()) {
-            if (slave.owner === building.owner &&
-                liberator &&
-                liberator !== building.owner &&
-                !liberator.defeated &&
-                (liberator.isCombatant?.() ?? true)) {
-                world.changeObjectOwner(slave, liberator);
-            }
-        }
-        this.slaves.clear();
+    [NotifyDestroy.onDestroy](miner: any, world: any, attacker: any): void {
+        this.release(world, attacker?.player ?? attacker?.obj?.owner ?? attacker?.owner);
     }
 
-    [NotifyUnspawn.onUnspawn](building: any, world: any): void {
-        // Undeploy back into the mobile miner: the workforce is orphaned in
-        // place and re-adopted by the next miner that deploys (no duplicates:
-        // spawn tops up only past the adopted count).
-        for (const slave of this.aliveSlaves()) {
-            if (slave.slaveOwnerMiner === building) {
-                slave.slaveOwnerMiner = undefined;
+    [NotifySell.onSell](miner: any, world: any): void {
+        this.release(world);
+    }
+
+    board(slave: any, world: any): void {
+        if (!this.slaves.delete(slave)) throw new Error('Slave outside its manager roster');
+        this.aboard++;
+        world.unspawnObject(slave);
+        slave.dispose();
+    }
+
+    private release(world: any, killer?: any): void {
+        const survivors = this.aliveSlaves();
+        this.slaves.clear();
+        this.aboard = 0;
+        this.respawnTimers.length = 0;
+        if (!survivors.length) return;
+        const house = killer && !killer.defeated && (killer.isCombatant?.() ?? true)
+            ? killer : world.getCivilianPlayer();
+        for (const slave of survivors) {
+            slave.slaveOwnerMiner = undefined;
+            slave.unitOrderTrait?.stopSlaveWork();
+            slave.harvesterTrait?.release();
+            // Leave defeated assets in the house sweep (Game.removeAllPlayerAssets).
+            if (house && house !== slave.owner && !slave.owner.defeated) {
+                world.changeObjectOwner(slave, house);
             }
         }
-        this.slaves.clear();
+        const sound = world.rules?.audioVisual?.slavesFreeSound;
+        if (sound) {
+            world.events.dispatch(new TriggerSoundFxEvent(sound, survivors[0].tile));
+        }
     }
 
     private aliveSlaves(): any[] {
@@ -480,13 +490,15 @@ export class SlaveMinerTrait {
         for (const slave of this.slaves) {
             out.push(slave.id);
         }
-        out.push(this.respawnTimers.length, ...this.respawnTimers);
+        out.push(this.aboard, this.firstDeployment ? 1 : 0, this.respawnTimers.length, ...this.respawnTimers);
         out.push(this.idleTicks, this.relocating ? 1 : 0, this.travelState ?? -1, this.nextTravelPass);
         return fnv32a(out);
     }
-    debugGetState(): { slaves: number[]; respawnTimers: number[]; idleTicks: number; relocating: boolean; travelState: number; nextTravelPass: number } {
+    debugGetState(): { slaves: number[]; aboard: number; firstDeployment: boolean; respawnTimers: number[]; idleTicks: number; relocating: boolean; travelState: number; nextTravelPass: number } {
         return {
             slaves: [...this.slaves].map((slave) => slave.id),
+            aboard: this.aboard,
+            firstDeployment: this.firstDeployment,
             respawnTimers: [...this.respawnTimers],
             idleTicks: this.idleTicks,
             relocating: this.relocating,

@@ -998,3 +998,21 @@ test.skipIf(!locateGameRes().dir)('all01umd radiation AC-8 restored game keeps e
         fresh.dispose();
     }
 }, 120000);
+
+test('fixture slave manager restores the crew and the chase', () => {
+    const a = fixture(), b = fixture();
+    const Manager: any = classes.get('SlaveMinerTrait');
+    const Chase: any = classes.get('ReturnToMinerTask');
+    expect(Chase).toBeDefined();
+    const manager = a.world.manager = new Manager(1);
+    const slave = a.world.slave = { id: 17, slaveOwnerMiner: { manager }, task: new Chase(a) };
+    manager.slaves.add(slave);
+    manager.respawnTimers.push(3);
+    slave.task.targetTile = { rx: 7, ry: 9 };
+    restore(b, encode(a));
+    expect(b.world.manager.getHash()).toBe(manager.getHash());
+    expect(b.world.manager.debugGetState().aboard).toBe(1);
+    expect(b.world.manager.slaves.has(b.world.slave)).toBe(true);
+    expect(b.world.slave.slaveOwnerMiner.manager).toBe(b.world.manager);
+    expect(b.world.slave.task.getSimulationFields()).toEqual([7, 9]);
+});

@@ -63,6 +63,7 @@ export class AudioVisualRules {
     /** SuperClass::Launch case 11 (asm:1239156-165, Rules+0x254): plays at the target cell centre. */
     public psychicRevealActivateSound: string = '';
     /** InfantryClass::Mission_Enter 0x519630 (asm:500591-604, Rules+0x268): an infantryman walks into a Grinding building. */
+    public slavesFreeSound: string = '';
     public enterGrinderSound: string = '';
     /** InfantryClass::Mission_Enter 0x519630 (asm:501551-564, Rules+0x270): an infantryman walks into an InfantryAbsorb building. */
     public enterBioReactorSound: string = '';
@@ -152,6 +153,7 @@ export class AudioVisualRules {
         this.geneticMutatorActivateSound = str("GeneticMutatorActivateSound");
         this.psychicDominatorActivateSound = str("PsychicDominatorActivateSound");
         this.psychicRevealActivateSound = str("PsychicRevealActivateSound");
+        this.slavesFreeSound = str("SlavesFreeSound");
         this.enterGrinderSound = str("EnterGrinderSound");
         this.gateUp = ini.getString("GateUp") || undefined;
         this.gateDown = ini.getString("GateDown") || undefined;

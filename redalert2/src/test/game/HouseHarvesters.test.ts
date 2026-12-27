@@ -109,6 +109,13 @@ test('3.4b-2 AC-5 equality falls through to team', () => {
     f.add(true);
     expect(f.choose()).toBe('TANK');
 });
+test('AC-10 a freed worker with ResourceGatherer does not fill a harvester slot', () => {
+    const f = fixture();
+    f.add(true);
+    f.add(true);
+    f.house.getOwnedObjects().at(-1).rules.slaved = true;
+    expect(f.choose()).toBe('HARV');
+});
 test('3.4b-2 AC-6 no matching side uses slave cap', () => {
     const f = fixture();
     f.house.country.side = SideType.Yuri;

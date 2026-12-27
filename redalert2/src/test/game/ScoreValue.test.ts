@@ -384,7 +384,7 @@ describe('ore at a refinery scores 5 per bale (SPEC-END-13, row 46)', () => {
         const owner = house(2);
         const { task, harvesterTrait } = unloadSetup(owner, true, 3, 3);
         // Per type: 15 + trunc(fround(2 x .25 x 3) x 5 = 7.5) = 22, twice: 44 (one sum truncated would give 45).
-        task.payInOneStep(harvesterTrait);
+        ReturnOreTask.payInOneStep(task.game, owner, harvesterTrait);
         expect(owner.score).toBe(44);
         expect(harvesterTrait.ore + harvesterTrait.gems).toBe(0);
     });
@@ -392,7 +392,7 @@ describe('ore at a refinery scores 5 per bale (SPEC-END-13, row 46)', () => {
     test('AC-7: a slave with one tiberium type and no purifier scores the load only', () => {
         const owner = house(0);
         const { task, harvesterTrait } = unloadSetup(owner, true, 0, 4);
-        task.payInOneStep(harvesterTrait);
+        ReturnOreTask.payInOneStep(task.game, owner, harvesterTrait);
         expect(owner.score).toBe(20);
     });
 });

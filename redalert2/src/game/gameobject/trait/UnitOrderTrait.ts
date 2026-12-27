@@ -202,6 +202,20 @@ export class UnitOrderTrait implements NotifyTick, NotifyOwnerChange, NotifyTele
     getCurrentTask(): Task | undefined {
         return this.tasks[0];
     }
+    /** Liberation ends even a running gather and releases its reserved path. */
+    stopSlaveWork(): void {
+        this.clearOrders();
+        const finish = (task: Task) => {
+            if (task.status !== TaskStatus.Running && task.status !== TaskStatus.Cancelling) return;
+            task.children?.forEach(finish);
+            if (task instanceof MoveTask) task.forceCancel(this.gameObject as any);
+            else (task as any).onEnd(this.gameObject);
+        };
+        this.tasks.forEach(finish);
+        this.tasks.length = 0;
+        this.targetLinesTask = undefined;
+        this.targetLinesConfig = undefined;
+    }
     cancelAllTasks(): void {
         // Task.cancel leaves a task that has not started in the queue (and
         // throws for a group with children), so a cancel-then-add caller would

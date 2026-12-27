@@ -6,7 +6,7 @@ import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
 import { TurnTask } from "@/game/gameobject/task/TurnTask";
 import { WaitMinutesTask } from "@/game/gameobject/task/system/WaitMinutesTask";
 import { WaitTicksTask } from "@/game/gameobject/task/system/WaitTicksTask";
-import { isEnslaved } from "@/game/gameobject/unit/isEnslaved";
+import { isFreedSlave, isEnslaved } from "@/game/gameobject/unit/isEnslaved";
 import { TiberiumType } from "@/engine/type/TiberiumType";
 import { HarvesterTrait, HarvesterStatus } from "@/game/gameobject/trait/HarvesterTrait";
 import { TeleportMoveToRefineryTask } from "@/game/gameobject/task/harvester/TeleportMoveToRefineryTask";
@@ -65,7 +65,7 @@ export class ReturnOreTask extends Task {
         }
     }
     onTick(unit: any): boolean {
-        if (this.isCancelling())
+        if (this.isCancelling() || isFreedSlave(unit))
             return true;
         const harvesterTrait = unit.harvesterTrait;
         if (harvesterTrait.status === HarvesterStatus.LookingForRefinery)
@@ -74,8 +74,9 @@ export class ReturnOreTask extends Task {
             if (!this.target ||
                 !this.isValidTargetRefinery(this.target, unit) ||
                 unit.tile !== this.findRefineryDockingTile(this.target)) {
-                const refinery = this.forceTarget ?? this.findClosestReachableRefinery(unit);
-                if (!refinery) {
+                const refinery = isEnslaved(unit) && unit.slaveOwnerMiner.dockTrait
+                    ? unit.slaveOwnerMiner : this.forceTarget ?? this.findClosestReachableRefinery(unit);
+                if (!refinery || (isEnslaved(unit) && !this.isValidTargetRefinery(refinery, unit))) {
                     harvesterTrait.status = HarvesterStatus.LookingForRefinery;
                     return true;
                 }
@@ -191,7 +192,7 @@ export class ReturnOreTask extends Task {
         if (harvesterTrait.status !== HarvesterStatus.Unloading)
             return true;
         if (unit.isInfantry()) {
-            this.payInOneStep(harvesterTrait);
+            ReturnOreTask.payInOneStep(this.game, this.target.owner, harvesterTrait);
         }
         else if (!this.storeFoundEmpty) {
             if (this.dumpOneOreType(harvesterTrait)) {
@@ -281,7 +282,7 @@ export class ReturnOreTask extends Task {
         // GiveTiberium also adds 5 score per bale, truncated per call (c:210976).
         owner.score += Math.trunc(amount * 5);
         // The bonus is stored to a float before the second call (682749, 682770-682772).
-        const bonus = Math.fround(this.purifierCount(owner) * this.game.rules.general.purifierBonus * amount);
+        const bonus = Math.fround(ReturnOreTask.purifierCount(this.game, owner) * this.game.rules.general.purifierBonus * amount);
         if (bonus > 0) {
             owner.credits += Math.trunc(value * bonus);
             owner.score += Math.trunc(bonus * 5);
@@ -295,19 +296,18 @@ export class ReturnOreTask extends Task {
         return true;
     }
     /** An infantry harvester (a Yuri slave) pays its whole load at once. */
-    private payInOneStep(harvesterTrait: any): void {
-        const owner = this.target.owner;
-        const oreValue = harvesterTrait.ore * this.game.rules.getTiberium(TiberiumType.Ore).value +
-            harvesterTrait.gems * this.game.rules.getTiberium(TiberiumType.Gems).value;
+    static payInOneStep(game: any, owner: any, harvesterTrait: any): void {
+        const oreValue = harvesterTrait.ore * game.rules.getTiberium(TiberiumType.Ore).value +
+            harvesterTrait.gems * game.rules.getTiberium(TiberiumType.Gems).value;
         owner.credits += oreValue;
-        owner.credits += this.purifierCount(owner) * Math.floor(oreValue * this.game.rules.general.purifierBonus);
+        owner.credits += ReturnOreTask.purifierCount(game, owner) * Math.floor(oreValue * game.rules.general.purifierBonus);
         // Score: retail calls GiveTiberium per tiberium type aboard, the load and then the
         // purifier bonus (a float), each adding trunc(amount x 5) (c:243782-243784, c:210976).
         // ceiling: the credits above do not follow that per-type call; separate finding.
         for (const amount of [harvesterTrait.ore, harvesterTrait.gems]) {
             if (amount > 0) {
                 owner.score += Math.trunc(amount * 5);
-                const bonus = Math.fround(this.purifierCount(owner) * this.game.rules.general.purifierBonus * amount);
+                const bonus = Math.fround(ReturnOreTask.purifierCount(game, owner) * game.rules.general.purifierBonus * amount);
                 if (bonus > 0) {
                     owner.score += Math.trunc(bonus * 5);
                 }
@@ -316,7 +316,7 @@ export class ReturnOreTask extends Task {
         harvesterTrait.ore = 0;
         harvesterTrait.gems = 0;
     }
-    private purifierCount(owner: any): number {
+    private static purifierCount(game: any, owner: any): number {
         let purifierCount = [...owner.buildings].filter((building: any) => building.rules.orePurifier &&
             (!building.poweredTrait || !owner.powerTrait?.isLowPower())).length;
         // Retail UnitClass::Mission_Unload 0x73D630 (gamemd.exe.asm:1427795-
@@ -325,10 +325,10 @@ export class ReturnOreTask extends Task {
         // 4,2,0: +100% / +50% / +0% at PurifierBonus=0.25), indexed by the
         // house difficulty index (SPEC-DIFF-7). A campaign game (GameMode 0)
         // adds none.
-        if (owner.isAi && !this.game.isCampaign) {
+        if (owner.isAi && !game.isCampaign) {
             // ceiling: retail indexes the list without a bounds check; a list
             // shorter than the index reads past its end. We add nothing.
-            purifierCount += this.game.rules.general.aiVirtualPurifiers[owner.difficultyIndex] ?? 0;
+            purifierCount += game.rules.general.aiVirtualPurifiers[owner.difficultyIndex] ?? 0;
         }
         return purifierCount;
     }

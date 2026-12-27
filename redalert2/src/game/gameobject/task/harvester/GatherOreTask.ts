@@ -14,7 +14,8 @@ import { RangeHelper } from "@/game/gameobject/unit/RangeHelper";
 import { CallbackTask } from "@/game/gameobject/task/system/CallbackTask";
 import { MoveResult } from "@/game/gameobject/trait/MoveTrait";
 import { MovementZone } from "@/game/type/MovementZone";
-import { isEnslaved } from "@/game/gameobject/unit/isEnslaved";
+import { ReturnToMinerTask } from './ReturnToMinerTask';
+import { hasMobileMiner, isFreedSlave, isEnslaved } from "@/game/gameobject/unit/isEnslaved";
 // The vehicle bale clock is retail's animation stage (+0xF8 value, +0x10C rate).
 // MissionClass::Update runs before the stage steps (out/TechnoClass_Update_0x6F9E50.c
 // :301 against :481-489), so case 1's "value >= 9" gate (gamemd.exe.c:683383)
@@ -58,6 +59,7 @@ export class GatherOreTask extends Task {
         this.harvesterLoadRate = game.rules.general.harvesterLoadRate;
     }
     onStart(unit: any): void {
+        if (isFreedSlave(unit)) return;
         // Harvesters are vehicles OR Yuri's slaves (infantry).
         if (!unit.harvesterTrait) {
             throw new Error(`Unit ${unit.name} is not a harvester.`);
@@ -74,7 +76,7 @@ export class GatherOreTask extends Task {
         }
     }
     onTick(unit: any): boolean {
-        if (this.isCancelling())
+        if (this.isCancelling() || isFreedSlave(unit))
             return true;
         const harvester = unit.harvesterTrait;
         if (harvester.status === HarvesterStatus.MovingToOreSite) {
@@ -86,6 +88,7 @@ export class GatherOreTask extends Task {
             harvester.lastOreSite = this.target;
             if (!this.target) {
                 this.onFailedLongScan(unit);
+                if (hasMobileMiner(unit)) return true;
                 const refinery = this.getRefineryOnTile(unit.tile);
                 if (refinery && unit.unitOrderTrait.getTasks().length === 1) {
                     const canFly = unit.rules.movementZone === MovementZone.Fly;
@@ -214,7 +217,7 @@ export class GatherOreTask extends Task {
             }
         }
         const hasRefinery = [...unit.owner.buildings].some((building: any) => building.rules.refinery);
-        if (!hasRefinery && !this.explicitOrder) {
+        if (!hasRefinery && !this.explicitOrder && !hasMobileMiner(unit)) {
             return true;
         }
         if (unit.isInfantry()) {
@@ -254,11 +257,15 @@ export class GatherOreTask extends Task {
      */
     private oreSearchOrigin(unit: any): any {
         if (isEnslaved(unit)) {
-            return unit.slaveOwnerMiner.tile;
+            return hasMobileMiner(unit) ? unit.tile : unit.slaveOwnerMiner.tile;
         }
         return unit.harvesterTrait.lastOreSite ?? unit.tile;
     }
     private onFailedLongScan(unit: any): void {
+        if (hasMobileMiner(unit)) {
+            this.returnOreIfPossible(unit);
+            return;
+        }
         // ceiling: keep the SPEC-HARV-5 wake-up. Only production reads House+0x242.
         unit.harvesterTrait.enterLookingForOreSite(this.game.currentTick);
         const production = this.game.houseProduction;
@@ -354,7 +361,7 @@ export class GatherOreTask extends Task {
     }
     private returnOreIfPossible(unit: any): void {
         if (unit.unitOrderTrait.getTasks().length === 1) {
-            unit.unitOrderTrait.addTask(new ReturnOreTask(this.game));
+            unit.unitOrderTrait.addTask(hasMobileMiner(unit) ? new ReturnToMinerTask(this.game) : new ReturnOreTask(this.game));
         }
         else {
             // Something else is queued behind this gather (a parked MoveTask, a
