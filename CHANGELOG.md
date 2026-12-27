@@ -17,24 +17,127 @@ versioning is [semantic](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-Not released: `redalert2/package.json` still says `0.7.1`. Blocks marked
-**[OPEN QUESTION]** are unresolved; settle each and delete its block before this
-section is cut as a version. Which task each entry came from, and whether it has
-passed the user's review gate, is in
-[`kflow/wiki/unreleased-0-8-0-provenance.md`](kflow/wiki/unreleased-0-8-0-provenance.md).
+Not released: `redalert2/package.json` still says `0.7.1`.
 
-Thirty-nine behaviours, in four clusters. Bridges get their whole vocabulary for
-the first time — who can shoot whom across a deck, where a bullet stops, which
-side of the deck a blast kills, which layer a unit is drawn on and where its
-shadow lands. The Magnetron becomes an attack rather than a timer: it lifts
-aircraft, its hold can be shot at, its drop kills what it lands on and what it
-drops. Boris' airstrike, driven from its ini keys in 0.7.x, is now checked
-against the decompile — the right entry edge, a tint on the target, a sound, a
-retreat that does not fly back over the wreck. And a long tail of things that
-never rendered at all: the Terror Drone's sparks, the Mastermind's overload, the
-Psychic Dominator's dish, the Bio Reactor's occupancy look.
+This release turns a skirmish port into a game with a campaign. Both Yuri's
+Revenge campaigns start from the main menu, two or more players can finish a
+match over a local network without drifting apart, and a saved game stores the
+state of the match. Under that, the skirmish went through a type-by-type
+comparison with the retail binary.
 
-### Fixed
+### Known limitations
+
+- **Ten of the fourteen missions are not proven winnable by honest play.** Every
+  mission loads and reaches both its victory and its defeat in an automated run,
+  but that run destroys most enemies directly, so it proves the mission scripts
+  and not the balance. Four are won with only the forces that the map gives or
+  the player builds: Allied missions 1, 3 and 6, and Soviet mission 6.
+- **Only the two Yuri's Revenge campaigns are in.** The Red Alert 2 campaigns are
+  not.
+- **Computer opponents in a skirmish are still the bot, not retail's AI.** The
+  computer houses inside a mission do follow retail's teams and scripts.
+- **A room code needs a pairing server, and none is configured.** Without one the
+  code field is disabled. A match is set up with the pasted invite or the QR code.
+- **A save made during a match does not load in a build with another state
+  version.** The save at the start of each mission does.
+- **The mission movies come from the import script.** The import inside the browser
+  does not convert them.
+- **Some Magnetron cases and building animations still differ from retail**, among
+  them a lifted transport whose passengers should keep firing and a vehicle lifted
+  off a high bridge.
+
+### Added: the campaign
+
+- **Both Yuri's Revenge campaigns, seven Allied and seven Soviet missions**, from
+  Single Player in the main menu, with the retail choice of side and difficulty. A
+  victory leads to the next mission of the same side. A defeat offers the mission
+  again.
+- **The missions run on their own map data.** The map supplies the houses, their
+  alliances and credits, the preplaced units and buildings, the triggers, the
+  teams with their scripts, and the reinforcements by road, transport, paradrop or
+  chrono. Computer houses build the members that their teams lack, rebuild their
+  bases and answer an attack on them.
+- **The mission is told as retail tells it**: the loading picture with the
+  objectives, the briefing, the full-screen movies, the radar transmissions, the
+  text and the spoken lines, and the single-player score with rank and par time.
+- **Difficulty changes the campaign.** Firepower, armour, rate of fire, credits and
+  the triggers follow the chosen level.
+- **Base gates open for their owner and close again.**
+
+### Added: saving
+
+- **A save stores the state of the game instead of a replay of it.** This covers
+  campaign missions and skirmishes against bots. Loading does not run the match
+  again from its beginning. A skirmish with a custom bot or a custom bot difficulty
+  still saves a replay.
+- **Each mission leaves a save at its start.** It survives a new build.
+
+### Added: network play
+
+- **A match no longer drifts apart in silence.** The players compare a hash of the
+  whole game state as they play. A difference stops the match, names the tick and
+  saves a report on each machine.
+- **Commands are scheduled ahead by a delay measured from the connection**, so a
+  slower link does not stall every turn.
+- **A player who disconnects is handled the same way for everyone.** The others see
+  a waiting dialog, and after a timeout the drop applies on one agreed tick.
+- **Different builds, rules or mods cannot start a match together.** The room
+  refuses them with a reason.
+- **Two players can pair by a six-character room code** where a pairing server is
+  configured. The pasted invite and the QR code still work without one.
+
+### Changed: the skirmish, compared with retail
+
+The entries under **Fixed** below describe the first part of this work in detail.
+Since then every unit, building and superweapon of the three sides was compared
+with the retail binary. What a player is most likely to notice:
+
+- **Movement.** Hovercraft accelerate, bob and steer as in retail. Ships use their
+  own movement. Vehicles brake before a stop and react to slopes. MiGs fly through
+  their target and turn, and never hover. Crawling infantry is slower. The Chrono
+  Miner teleports as retail does.
+- **Stealth.** Cloaking and submerging go through retail's stages, and a detector
+  reveals a hidden unit only to its own house.
+- **Weapons and damage.** Units choose between two weapons, and pick targets by
+  threat, as retail does. The Prism Tower, the Tesla Coil and the Gattling Cannon
+  keep retail's timing. A Virus kill leaves its gas cloud. Radiation fades every
+  frame. Bridges collapse by a chance roll.
+- **Yuri.** Slave Miners, freed slaves, the Tank Bunker entry, the Chaos Drone gas,
+  the Bio Reactor crew and the Terror Drone follow retail through their whole
+  course. A captured unit can enter a transport.
+- **Superweapons.** The Force Shield covers only allied buildings in its radius. The
+  Psychic Dominator draws its shockwave. A launch raises its radar event. The lobby
+  now has superweapons on, which is retail's default.
+- **Economy.** Harvesting, unloading and ore values run at retail's rates. An oil
+  derrick pays on retail's schedule. Low power slows building half as much as
+  before.
+- **Buildings.** A destroyed or sold building leaves retail's crew, Yuri's
+  buildings included. The war factory holds the next vehicle until its door has
+  closed. A garrison leaves in retail's order.
+- **The end of a match.** Defeat with Short Game on and off, the wait before the
+  score screen, the score itself and the layout of its table follow retail.
+- **What you see and hear.** Vehicles are lit from the lower left, as in retail.
+  Order lines, lasers, tints, health pips, cursors and shadows on bridges were
+  redrawn from the binary. Eighteen Yuri's Revenge sounds that were never read now
+  play, and the announcer queues and interrupts its lines as retail does.
+- **The bot.** It rebuilds a lost refinery, keeps a second ore collector, uses
+  superweapons and attacks buildings. A full match of each side against each side
+  reaches the score screen.
+- **The menu of a Yuri game has Yuri's artwork**, not the Soviet one.
+
+### Fixed since then
+
+- **Four ways for a match to stop dead**: a Gap Generator being placed, a unit
+  retaliating against a target that had just died, a harvester on an Aboreus ore
+  cell, and an endless threat scan in two missions.
+- **Crates placed by the map did nothing when picked up.**
+- **Boris could not call an airstrike on a friendly building.** Retail allows it when
+  the attack is forced.
+- **Opening the in-game menu made the cursor jump.**
+- **F11 did not enter full screen on some scaled displays.**
+- **A damaged campaign save locked the game** with no message and no way back.
+
+### Fixed: the first part, in detail
 
 - **A computer-controlled unit sniped from outside its sight never turned
   round.** Retail `TechnoClass::ReceiveDamage` (`0x701900`) drops a retaliation
@@ -69,11 +172,6 @@ Psychic Dominator's dish, the Bio Reactor's occupancy look.
   Stated plainly, because it is a live economy change: every building whose
   output scales with health now does, for every house, damaged ordinary power
   plants included.
-> **[OPEN QUESTION — settle before cutting 0.8.0]** No task document claims this
-> change. It was recovered from `yr-bio-reactor-data-driven`'s `### Verified
-> (agent)` narrative, and it is the largest balance change in the release —
-> every damaged building of every house now pays less. Confirm it is intended
-> and give it an owning task, or revert it.
 
 - **The Bio Reactor showed both of its two looks at once, so deploying it
   changed nothing on screen.** `[YAPOWR]` declares `ActiveAnim=YAPOWR_A` for the
@@ -147,12 +245,6 @@ Psychic Dominator's dish, the Bio Reactor's occupancy look.
   `[General]`, where the stock 1.001 rules do not keep them, so the damage was
   sized off the faller's *maximum* strength — exactly 400 against a 400-hit-point
   target. Both keys moved to `CombatDamageRules`.
-> **[OPEN QUESTION — settle before cutting 0.8.0]** Its stub
-> `kflow/tasks/BACKLOG/yr-magnetron-landing-kill/` is still `status: backlog`
-> with no `## What shipped`, while master carries the fix its Goal asks for.
-> Either the task is done and nobody recorded it, or what shipped is not what it
-> asked for. Compare `yr-magnetron-drop-on-building`, which did get a
-> `## Finding` saying its ask had already landed.
 
 - **The dropped vehicle always survived, whatever it landed on.** Retail's
   Crashing handler (`0x54CA90`) kills a dropped vehicle when a Unit or Building
@@ -203,11 +295,8 @@ Psychic Dominator's dish, the Bio Reactor's occupancy look.
   inside the spawn loop. Retail also selects the designator only against a
   building whose type has `CanC4=yes`, where the port selected against any
   building.
-> **[OPEN QUESTION — settle before cutting 0.8.0]** Round 1 of Boris' airstrike
-> (`f723a84`, 2026-09-02 — the strike driven from its six ini keys) is an
-> ancestor of the 0.7.1 mirror commit and was released without a changelog
-> entry. The bullets above are round 2 only. Fold round 1 into this section
-> retroactively, or leave 0.7.x as shipped?
+  (The first part of this strike, driven from its six ini keys, already shipped in
+  0.7.x and was missing from that changelog.)
 
 - **A superweapon building that holds no super weapon kept its dish shut for the
   whole match.** The charge arm bailed out when `getSuperWeapon()` was undefined,
@@ -388,10 +477,6 @@ Psychic Dominator's dish, the Bio Reactor's occupancy look.
   written through the game's own debug-text HUD (raised to 20 px, previous lines
   sliding down and greying rather than being replaced) so a clip says what it is
   proving.
-> **[OPEN QUESTION — settle before cutting 0.8.0]** The debug-text HUD raised to
-> 20 px is an in-game element (`src/gui/.../DebugText.ts`), not test scaffolding.
-> It is filed here because it was raised to make recordings readable, and no task
-> claims it. Move it to **Fixed** as player-facing, or leave it as tooling?
 
 - **A limit watchdog that actually resumes.** A detached PowerShell process
   reads `quotaLimits.resetsAt` and `rateLimitType` out of the transcript, sleeps
