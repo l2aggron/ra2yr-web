@@ -430,6 +430,16 @@ function area() {
     return { picker, owner, add, grant: (type: P) => trait.grantPowerup(picker, { type, data: 2 }, tile, game) };
 }
 
+test("Zero water: a fixed Pod crate on water is Money outside a campaign and Pod inside one", () => {
+    for (const [isCampaign, type] of [[false, P.Money], [true, P.Pod]] as const) {
+        const { game, trait, crate, unit } = setup(18);
+        Object.assign(game, { isCampaign });
+        Object.assign(game.map, { getTileZone: () => ZoneType.Water });
+        expect(trait.peekInsideCrate(crate, game)).toBe(type);
+        expect(trait.pickupCrate(unit, crate, game)).toBe(type);
+    }
+});
+
 for (const type of [P.Armor, P.Firepower, P.Speed, P.Veteran, P.Cloak]) {
     test(`Retail AC-5 ${P[type]} reaches enemy and friendly ground units`, () => {
         const { add, grant, owner, picker } = area();
@@ -542,11 +552,13 @@ for (const edge of [false, true]) {
         try {
             pickup();
             const cells = [[4,4], [4,3], [5,3], [5,4], [5,5], [4,5], [3,5], [3,4], [3,3]];
-            const expected = cells.filter(([x, y]) => !edge || (x >= 4 && y >= 4));
+            // A cell outside the buildable area is a cell all the same. Only a missing one is skipped.
+            const expected = cells.filter(([x]) => !edge || x >= 4);
             expect(hits).toHaveBeenCalledTimes(expected.length);
             expect(getWarhead).toHaveBeenCalledWith("Gas");
             for (const [i, [x, y]] of expected.entries()) {
                 const [, damage, tile, elevation, center, , , target, source] = hits.mock.calls[i];
+                expect(hits.mock.calls[i][13]).toBe(false);
                 expect([damage, tile, elevation, center, target.obj, source]).toEqual([
                     73, cell(x, y), 0, Coords.tile3dToWorld(x + 0.5, y + 0.5, x + y), undefined, undefined,
                 ]);

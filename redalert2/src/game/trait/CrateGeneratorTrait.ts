@@ -211,8 +211,15 @@ export class CrateGeneratorTrait implements NotifyTick {
     }
     peekInsideCrate(crateObject: any, gameState?: any): PowerupType | undefined {
         const slot = this.crates.find(crate => crate.obj === crateObject);
-        return slot && !this.usesCampaignImage(crateObject, slot, gameState)
+        const type = slot && !this.usesCampaignImage(crateObject, slot, gameState)
             ? cratePowerupType(slot.powerup.type) : this.mapCrateType(crateObject, gameState);
+        return this.isBarredOnWater(type, crateObject.tile, gameState) ? PowerupType.Money : type;
+    }
+    /** Retail c:104035: outside a campaign a power-up without the water flag is Money on a water cell. */
+    private isBarredOnWater(type: PowerupType | undefined, tile: any, gameState: any): boolean {
+        const entry = gameState?.rules.powerups.powerups.find((p: any) => p.type === type);
+        return !!entry && !entry.waterAllowed && !gameState.isCampaign &&
+            gameState.map.getTileZone(tile, true) === ZoneType.Water;
     }
     pickupCrate(unit: any, crateObject: any, gameState: any): PowerupType | undefined {
         if (!gameState.isCampaign && unit.owner.country?.isPassive()) return undefined;
@@ -239,6 +246,9 @@ export class CrateGeneratorTrait implements NotifyTick {
             powerup = gameState.rules.powerups.powerups.find((p: any) => p.type === type);
         }
         const tile = crateObject.tile;
+        if (this.isBarredOnWater(powerup?.type, tile, gameState)) {
+            powerup = gameState.rules.powerups.powerups.find((p: any) => p.type === PowerupType.Money);
+        }
         gameState.unspawnObject(crateObject);
         crateObject.dispose();
         const soloMoney = solo ? gameState.rules.crateRules.soloCrateMoney : undefined;
@@ -475,12 +485,12 @@ export class CrateGeneratorTrait implements NotifyTick {
         const detonate = (cell: any) => {
             const center = Coords.tile3dToWorld(cell.rx + 0.5, cell.ry + 0.5, cell.z);
             warhead.detonate(gameState, damage, cell, 0, center, map.getTileZone(cell, true),
-                CollisionType.None, gameState.createTarget(undefined, cell), undefined, false, undefined, 0);
+                CollisionType.None, gameState.createTarget(undefined, cell), undefined, false, undefined, 0, false, false);
         };
         detonate(tile);
         for (const [dx, dy] of ADJACENT_CELLS) {
             const neighbor = map.tiles.getByMapCoords(tile.rx + dx, tile.ry + dy);
-            if (neighbor && map.mapBounds.isWithinBounds(neighbor)) detonate(neighbor);
+            if (neighbor) detonate(neighbor);
         }
     }
     private grantExplosionPowerup(unit: any, powerup: any, tile: any, gameState: any): boolean {
