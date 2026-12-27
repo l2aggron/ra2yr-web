@@ -11,6 +11,12 @@ const behavesLikeTable = {
     Railgun: 4,
 };
 export class ParticleRules {
+    public xVelocity!: number;
+    public yVelocity!: number;
+    public minZVelocity!: number;
+    public zVelocityRange!: number;
+    public colorList!: [number, number, number][];
+    public colorSpeed!: number;
     public image!: string;
     public maxDC!: number;
     public maxEC!: number;
@@ -28,6 +34,18 @@ export class ParticleRules {
     public deacc!: number;
     public behavesLike!: number;
     readIni(ini: any): this {
+        // ParticleTypeClass ctor 0x644BE0, velocities +0x2A0..0x2AC,
+        // ColorSpeed +0x2B0, empty ColorList +0x2B8 (count +0x2C8).
+        this.xVelocity = ini.getNumber("XVelocity", 1);
+        this.yVelocity = ini.getNumber("YVelocity", 1);
+        this.minZVelocity = ini.getNumber("MinZVelocity");
+        this.zVelocityRange = ini.getNumber("ZVelocityRange", 1);
+        this.colorSpeed = ini.getDouble("ColorSpeed");
+        this.colorList = [];
+        const colors: string = ini.getString("ColorList");
+        for (const [, r, g, b] of colors.matchAll(/\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)/g)) {
+            if (Math.max(+r, +g, +b) <= 255) this.colorList.push([+r, +g, +b]);
+        }
         this.image = ini.getString("Image");
         this.maxDC = ini.getNumber("MaxDC");
         this.maxEC = ini.getNumber("MaxEC");

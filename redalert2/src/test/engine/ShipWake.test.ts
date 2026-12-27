@@ -13,7 +13,7 @@ import { LocomotorType } from '@/game/type/LocomotorType';
 // The plugin reaches TrailerSmokeFx -> shader-particle-engine, whose UMD bundle
 // resolves a bare `THREE` global at module-evaluation time (the app publishes it
 // in setupThreeGlobal). bun test has neither a DOM nor that global, so both go
-// in place before the dynamic import (same shim as ParasiteSparkFx.test.ts).
+// in place before the dynamic import.
 (globalThis as any).window ??= globalThis;
 (globalThis as any).THREE ??= THREE;
 const { ShipWakeTrailPlugin, wakeCadence, wakeTicksBetween, SHIP_WAKE_INTERVAL_TICKS } = await import('@/engine/renderable/entity/plugin/ShipWakeTrailPlugin');

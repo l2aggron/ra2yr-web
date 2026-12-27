@@ -320,7 +320,7 @@ export class RenderableFactory {
             return new Overlay(entity as any, this.rules as any, this.art, this.imageFinder as any, palette, this.camera, this.lighting as any, this.debugWireframes as any, this.bridgeImageCache, this.mapRenderable?.getOverlayLayer(entity), this.useSpriteBatching) as any;
         }
         if (entity.isProjectile()) {
-            const projectile = new Projectile(entity, this.rules, this.imageFinder, this.voxels, this.voxelAnims, this.theater, palette, this.palettes.get("palette.pal"), this.camera, this.gameSpeed, this.lighting, this.lightingDirector, this.vxlBuilderFactory, this.useSpriteBatching, this.useMeshInstancing, this.getDeckNeighbourhood());
+            const projectile = new Projectile(entity, this.rules, this.imageFinder, this.voxels, this.voxelAnims, this.theater, palette, this.palettes.get("palette.pal"), this.camera, this.gameSpeed, this.lighting, this.lightingDirector, this.vxlBuilderFactory, this.useSpriteBatching, this.useMeshInstancing, this.getDeckNeighbourhood(), this.currentTick, this.mapRenderable?.getGameObject?.());
             plugins.forEach((plugin) => projectile.registerPlugin(plugin));
             return projectile;
         }

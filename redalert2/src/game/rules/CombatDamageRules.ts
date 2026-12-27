@@ -1,6 +1,7 @@
 import { X87Chop } from "@/game/math/X87Chop";
 import { ObjectRules } from './ObjectRules';
 export class CombatDamageRules {
+    public defaultSparkSystem!: string;
     private ballisticScatter: number = 0;
     // Retail Rules+0x1740, [CombatDamage] BridgeStrength, stock 1500: the top
     // of the per-blast bridge roll in MapClass::DamageArea 0x489280. Absent
@@ -104,6 +105,7 @@ export class CombatDamageRules {
     public v3EliteWarhead: string = '';
     public v3Warhead: string = '';
     readIni(ini: any): CombatDamageRules {
+        this.defaultSparkSystem = ini.getString("DefaultSparkSystem");
         this.ballisticScatter = ini.getDouble("BallisticScatter");
         this.bridgeStrength = ini.getNumber("BridgeStrength", 1000);
         this.c4Delay = ini.getDouble("C4Delay");

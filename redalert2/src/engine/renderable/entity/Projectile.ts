@@ -9,7 +9,7 @@ import { WeaponType } from "@/game/WeaponType";
 import { TeslaFx } from "@/engine/renderable/fx/TeslaFx";
 import { GameSpeed } from "@/game/GameSpeed";
 import { LineTrailFx } from "@/engine/renderable/fx/LineTrailFx";
-import { SparkFx } from "@/engine/renderable/fx/SparkFx";
+import { createSpark, type SparkGame } from "@/engine/renderable/fx/SparkSystemFx";
 import { RadBeamFx } from "@/engine/renderable/fx/RadBeamFx";
 import { magnetronWaves } from "@/engine/renderable/fx/MagnetronWave";
 import { BlobShadow } from "@/engine/renderable/entity/unit/BlobShadow";
@@ -55,7 +55,7 @@ export class Projectile {
     public vxlBuilder?: any;
     public lineTrailFx?: LineTrailFx;
     private deckNeighbourhood?: DeckNeighbourhood;
-    constructor(gameObject: any, rules: any, imageFinder: any, voxels: any, voxelAnims: any, theater: any, palette: any, specialPalette: any, camera: any, gameSpeed: any, lighting: any, lightingDirector: any, vxlBuilderFactory: any, useSpriteBatching: boolean, useMeshInstancing: boolean, deckNeighbourhood?: DeckNeighbourhood) {
+    constructor(gameObject: any, rules: any, imageFinder: any, voxels: any, voxelAnims: any, theater: any, palette: any, specialPalette: any, camera: any, gameSpeed: any, lighting: any, lightingDirector: any, vxlBuilderFactory: any, useSpriteBatching: boolean, useMeshInstancing: boolean, deckNeighbourhood?: DeckNeighbourhood, private readonly currentTick?: () => number, private readonly sparkMap?: SparkGame['map']) {
         this.deckNeighbourhood = deckNeighbourhood;
         this.gameObject = gameObject;
         this.rules = rules;
@@ -408,11 +408,11 @@ export class Projectile {
             renderableManager.addEffect(lineTrailFx);
             this.lineTrailFx = lineTrailFx;
         }
-        if (weaponRules.useSparkParticles) {
-            const position = this.gameObject.position.worldPosition.clone();
-            const duration = 20 / GameSpeed.BASE_TICKS_PER_SECOND;
-            const sparkFx = new SparkFx(position, new THREE.Color(1, 1, 1), duration, this.gameSpeed);
-            renderableManager.addEffect(sparkFx);
+        if (weaponRules.useSparkParticles && this.currentTick && this.sparkMap) {
+            const tick = this.currentTick;
+            const game = { rules: this.rules, map: this.sparkMap, get currentTick() { return tick(); } };
+            const fx = createSpark(game, weaponRules.attachedParticleSystem, this.gameObject.position.worldPosition, fromObject);
+            if (fx) renderableManager.addEffect(fx);
         }
     }
     onRemove(renderableManager: any): void {

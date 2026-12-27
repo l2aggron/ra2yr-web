@@ -2,15 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 
-// SparkFx reaches shader-particle-engine, whose UMD bundle resolves a bare
-// `THREE` global at module-evaluation time; see ParasiteSparkFx.test.ts.
-(globalThis as any).window ??= globalThis;
-(globalThis as any).THREE ??= THREE;
-
 const { EventType } = await import('@/game/event/EventType');
 const { Coords } = await import('@/game/Coords');
 const { MindControlOverloadSparkFxHandler } = await import('@/engine/renderable/fx/handler/MindControlOverloadSparkFxHandler');
-const { SparkFx } = await import('@/engine/renderable/fx/SparkFx');
 type EventType = number;
 
 // Task yr-mastermind-overload-anim, AC-7.
@@ -18,7 +12,7 @@ type EventType = number;
 // Retail CaptureManagerClass::HandleOverload (gamemd.exe 0x471A50): on every
 // damaging overload tick the controller spawns FIVE Rules->DefaultSparkSystem
 // particle systems at Location + (Random(-200,200), Random(-200,200), +100).
-// The port renders each as one SparkFx off EventType.MindControlOverloadDamage.
+// The port renders each as one SparkSystemFx off EventType.MindControlOverloadDamage.
 
 class EventBusStub {
     public handlers = new Map<EventType, ((event: any) => void)[]>();
@@ -38,7 +32,11 @@ const stubController = (worldPosition = new THREE.Vector3(1000, 20, 3000)) => ({
 function harness() {
     const events = new EventBusStub();
     const effects: any[] = [];
-    const handler = new MindControlOverloadSparkFxHandler({ events, speed: { value: 1 } } as any, { addEffect: (fx: any) => effects.push(fx) } as any);
+    const handler = new MindControlOverloadSparkFxHandler({ events, currentTick: 4, rules: {
+        combatDamage: { defaultSparkSystem: 'Custom' }, audioVisual: { gravity: 6 },
+        getParticleSystem(name: string) { expect(name).toBe('Custom'); return { holdsWhat: 'Spark', particleCap: 6, sparkSpawnFrames: 1 }; },
+        getParticle: () => ({ colorList: [[255,255,255], [255,0,0]] }),
+    } } as any, { addEffect: (fx: any) => effects.push(fx) } as any);
     handler.init();
     return { events, effects, handler };
 }
@@ -53,16 +51,16 @@ describe('MindControlOverloadSparkFxHandler', () => {
         events.dispatch(EventType.MindControlOverloadDamage, overload(controller));
 
         expect(effects.length).toBe(5);
-        const lift = Coords.tileHeightToWorld(100 / (Coords.LEPTONS_PER_TILE / 2));
+        const lift = Coords.tileHeightToWorld(100 / 104);
         expect(lift).toBeGreaterThan(0);
         for (const spark of effects) {
-            expect(spark).toBeInstanceOf(SparkFx);
-            expect(Math.abs(spark.pos.x - 1000)).toBeLessThanOrEqual(200);
-            expect(Math.abs(spark.pos.z - 3000)).toBeLessThanOrEqual(200);
-            expect(spark.pos.y).toBeCloseTo(20 + lift, 6);
+            expect(spark.get3DObject().name).toBe('fx_spark');
+            expect(Math.abs(spark.get3DObject().position.x - 1000)).toBeLessThanOrEqual(200);
+            expect(Math.abs(spark.get3DObject().position.z - 3000)).toBeLessThanOrEqual(200);
+            expect(spark.get3DObject().position.y).toBeCloseTo(20 + lift, 6);
         }
         // the burst is spread, not five copies of one point
-        const distinct = new Set(effects.map((s: any) => `${s.pos.x},${s.pos.z}`));
+        const distinct = new Set(effects.map((s: any) => `${s.get3DObject().position.x},${s.get3DObject().position.z}`));
         expect(distinct.size).toBeGreaterThan(1);
         // the controller's own position is not mutated
         expect(controller.position.worldPosition.y).toBe(20);

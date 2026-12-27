@@ -26,7 +26,7 @@
 // DroneJump ROF=60 ticks (the same integrator, a third of the amplitude).
 //
 // Game speed: 6 (the harness default, 60 ticks/s), so a 60-frame cadence is
-// one second of wall time. Knobs: E2E_POLL_MS (poll period, default 60 ms),
+// one second of wall time. Knobs: E2E_POLL_MS (poll period, default 25 ms),
 // E2E_VICTIMS (controlled units for the 100-damage tier, default 7),
 // E2E_VICTIM_TYPES (comma list of enemy vehicle types to try, first that the
 // rules know wins).
@@ -43,7 +43,7 @@ export const description =
 
 export const consoleFilter = /overload|Overload|spark|rock/;
 
-const POLL_MS = Number(process.env.E2E_POLL_MS ?? 60);
+const POLL_MS = Number(process.env.E2E_POLL_MS ?? 25);
 const VICTIMS = Number(process.env.E2E_VICTIMS ?? 7);
 // Unarmed vehicles, so nothing shoots the controller and pollutes its hp
 // series; the first type the rules know is used.
@@ -58,9 +58,8 @@ const TICKS_PER_SECOND = 60;
 const POLL_TICKS = Math.ceil(POLL_MS / 1000 * TICKS_PER_SECOND);
 const GAP_JITTER_TICKS = 15;
 const SPARKS_PER_TICK = 5;
-// A SparkFx lives (20 base ticks + 1 s) / 4 at speed 6 -- under a second. Bursts
-// from the last damaging tick before a release are still on scene for that long.
-const SPARK_LIFE_MS = 1000;
+// About 20 game ticks per burst. Allow 30 for the last particles to land.
+const SPARK_LIFE_MS = 30000 / TICKS_PER_SECOND;
 // Phase 1 watches this many hits before the release; the rest of the hp is
 // spent on the lethal phase. [MIND] Strength=500 and the acquisition itself
 // costs a hit or two, so three leaves enough for the death to be a real burn.
@@ -128,21 +127,16 @@ const probe = ([mindId, victimId, mindWorld, victimWorld]) => {
     // Both the overload burst and the Terror Drone's own damage tick draw the
     // same `fx_spark` primitive (MindControlOverloadSparkFxHandler and
     // ParasiteSparkFxHandler), so a scene-wide count credits the drone's
-    // sparks to the Mastermind. They are told apart by where they are: a
-    // SparkFx mesh sits at the scene origin with the emitter's world position
-    // baked into the particle buffer, so the first particle's coordinates say
-    // where the burst is. The two hulls stand nine tiles apart and neither
-    // moves, so "nearer to" is unambiguous.
+    // sparks to the Mastermind. The root carries the emitter's world position,
+    // even after its last point has fallen and only the light remains.
     const sparkIds = [];
     const victimSparkIds = [];
     const distance2 = (x, y, z, to) =>
         (x - to.x) * (x - to.x) + (y - to.y) * (y - to.y) + (z - to.z) * (z - to.z);
     const walk = (object) => {
         if (object.name === 'fx_spark') {
-            const particles = object.geometry?.attributes?.position?.array;
-            const nearVictim = !!particles && particles.length >= 3
-                && distance2(particles[0], particles[1], particles[2], victimWorld)
-                    < distance2(particles[0], particles[1], particles[2], mindWorld);
+            const { x, y, z } = object.position;
+            const nearVictim = distance2(x, y, z, victimWorld) < distance2(x, y, z, mindWorld);
             (nearVictim ? victimSparkIds : sparkIds).push(object.uuid);
         }
         object.children?.forEach(walk);

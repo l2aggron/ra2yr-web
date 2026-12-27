@@ -15,10 +15,6 @@ import { WeaponType } from '@/game/WeaponType';
 // The test drives the real Projectile.onCreate and the real Anim; only the SHP
 // builder (it needs a canvas) is replaced by a fake that builds a plain mesh.
 
-// Projectile reaches shader-particle-engine, a UMD bundle that needs a bare
-// `THREE` global at module evaluation (see ParasiteSparkFx.test.ts).
-(globalThis as any).window ??= globalThis;
-(globalThis as any).THREE ??= THREE;
 const { Projectile } = await import('@/engine/renderable/entity/Projectile');
 type Anim = InstanceType<typeof import('@/engine/renderable/entity/Anim').Anim>;
 const { Anim } = await import('@/engine/renderable/entity/Anim');
@@ -78,10 +74,11 @@ function deckMap() {
 }
 
 /** Runs the real Projectile.onCreate for a shot by `firer`; returns the muzzle anim data. */
-function fire(firer: any, map: any, worldPos = new THREE.Vector3(10, 7, 10)) {
+function fire(firer: any, map: any, worldPos = new THREE.Vector3(10, 7, 10), welding = false) {
     const meshes: THREE.Mesh[] = [];
     const restore = installFakeShp(meshes);
     const created: { position: THREE.Vector3 }[] = [];
+    const effects: any[] = [];
     const manager = {
         createTransientAnim(name: string, cb: (a: Anim) => void) {
             const anim = new Anim(name, objectArt as any, { x: 0, y: 0 }, { findByObjectArt: () => ({}) } as any,
@@ -91,14 +88,20 @@ function fire(firer: any, map: any, worldPos = new THREE.Vector3(10, 7, 10)) {
             created.push({ position: anim.getPosition().clone() });
             return anim;
         },
-        addEffect() { },
+        addEffect(fx: any) { effects.push(fx); },
     };
     const self: any = {
-        plugins: [], rules: { general: { prism: { type: 'PRISM' } } }, objectArt: {},
-        deckNeighbourhood: map,
+        plugins: [], currentTick: () => 1, gameSpeed: { value: 1 }, rules: {
+            getParticleSystem(name: string) {
+                expect(name).toBe('WeldingSys');
+                return { holdsWhat: 'Spark', particleCap: 6, sparkSpawnFrames: 20, oneFrameLight: true };
+            },
+            getParticle: () => ({ colorList: [[255,255,255],[0,0,0]] }), audioVisual: { gravity: 6 },
+            general: { prism: { type: 'PRISM' } } }, objectArt: {},
+        deckNeighbourhood: map, sparkMap: map,
         gameObject: {
             fromObject: firer,
-            fromWeapon: { type: WeaponType.Primary, rules: { anim: ['VTMUZZLE'] }, warhead: { rules: {} } },
+            fromWeapon: { type: WeaponType.Primary, rules: { anim: ['VTMUZZLE'], useSparkParticles: welding, attachedParticleSystem: 'WeldingSys' }, warhead: { rules: {} } },
             fromPlayer: { color: { asHex: () => 0 } },
             position: { worldPosition: worldPos },
         },
@@ -108,7 +111,7 @@ function fire(firer: any, map: any, worldPos = new THREE.Vector3(10, 7, 10)) {
     } finally {
         restore();
     }
-    return { created, meshes };
+    return { created, meshes, effects };
 }
 
 const firerOf = (over: any) => ({
@@ -165,4 +168,15 @@ describe('the muzzle anim takes its firer bridge bucket', () => {
         const { meshes } = fire(firerOf({ tile: deckTile, tileElevation: DECK, onBridge: true }), map);
         expect(meshes[0].renderOrder).toBe(0);
     });
+});
+
+test('AC-14 one attached system per firer at the muzzle until disposed', () => {
+    const { map } = deckMap();
+    const firer = firerOf({});
+    const shot = () => fire(firer, map, new THREE.Vector3(2,3,4), true).effects;
+    const [first] = shot();
+    expect(first.get3DObject().position.toArray()).toEqual([2,3,4]);
+    expect(shot()).toHaveLength(0);
+    first.dispose();
+    expect(shot()).toHaveLength(1);
 });

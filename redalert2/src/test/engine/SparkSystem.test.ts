@@ -1,0 +1,168 @@
+import { expect, test } from 'bun:test';
+import { IniSection } from '@/data/IniSection';
+import { ParticleRules } from '@/game/rules/ParticleRules';
+import { ParticleSystemRules } from '@/game/rules/ParticleSystemRules';
+import * as THREE from 'three';
+
+const system = () => new ParticleSystemRules().readIni(new IniSection('SparkSys').fromJson({
+    HoldsWhat: 'Spark', ParticleCap: '6', SparkSpawnFrames: '1', LightSize: '15', SpawnSparkPercentage: '100%',
+}));
+const particle = () => new ParticleRules().readIni(new IniSection('Spark').fromJson({
+    XVelocity: '10', YVelocity: '10', MinZVelocity: '18', ZVelocityRange: '4',
+    ColorList: '(255,255,255),(155,155,55), (55,55,55)', ColorSpeed: '50%',
+}));
+test('AC-7/10 spark keys and constructor defaults', () => {
+    expect(system()).toMatchObject({ particleCap: 6, sparkSpawnFrames: 1, lightSize: 15, spawnSparkPercentage: 1 });
+    expect(particle()).toMatchObject({ colorList: [[255,255,255],[155,155,55],[55,55,55]], colorSpeed: 0.5 });
+    expect(new ParticleRules().readIni(new IniSection('empty'))).toMatchObject({
+        xVelocity: 1, yVelocity: 1, minZVelocity: 0, zVelocityRange: 1,
+    });
+});
+
+async function model(over = {}, random = () => 0, ground = 0, building = false) {
+    const { SparkSystem } = await import('@/engine/renderable/fx/sparkSystem');
+    return new SparkSystem(Object.assign(system(), over), particle(), { x: 0, y: 0, z: 0 },
+        6, random, () => ground, () => building);
+}
+
+test('AC-8 signed remainders and count range', async () => {
+    for (const n of [0, 1, 2]) {
+        const draws = [n, -9, 9, 3];
+        const m = await model({}, () => ((draws.shift() ?? 0) >>> 0) / 2**32);
+        m.step();
+        expect(m.particles).toHaveLength(3 + n);
+        expect(m.particles[0]).toMatchObject({ x: -9, y: 9, z: 15 });
+    }
+});
+test('AC-9/10 birth, colour transitions and death before draw', async () => {
+    const m = await model({ lightSize: 0 });
+    for (const [z, red] of [[12,205],[18,155],[18,155],[12,105],[0,55]]) {
+        m.step();
+        expect(m.particles[0].z).toBe(z);
+        expect(m.particles[0].color[0]).toBe(red);
+    }
+    m.step();
+    expect(m.particles).toHaveLength(0);
+    expect(m.done).toBe(true);
+    for (const blocked of [await model({}, () => 0, 13), await model({}, () => 0, -137, true)]) {
+        blocked.step();
+        expect(blocked.particles).toHaveLength(0);
+    }
+});
+test('AC-12 light survives particles through tick ten', async () => {
+    const m = await model();
+    expect(Array.from({length: 11}, () => { m.step(); return m.light; })).toEqual([1,10,14,12,11,9,7,5,3,1,0]);
+    expect(m.done).toBe(true);
+});
+test('AC-14 WeldingSys flickers and spawns through tick 20, then drains', async () => {
+    const m = await model({ oneFrameLight: true, sparkSpawnFrames: 20 });
+    const levels = new Set<number>();
+    for (let i = 1; i <= 20; i++) {
+        m.step();
+        levels.add(m.light);
+        expect(m.particles.some(p => p.z === 12)).toBe(true);
+    }
+    expect(levels.size).toBeGreaterThan(1);
+    expect(m.flicker).toBe(17);
+    for (let i = 0; i < 5; i++) m.step();
+    expect(m.light).toBe(0);
+    expect(m.done).toBe(true);
+});
+test('AC-11 points follow display scale and catch up only on game ticks', async () => {
+    const { SparkSystemFx } = await import('@/engine/renderable/fx/SparkSystemFx');
+    let tick = 1;
+    const fx = new SparkSystemFx(await model(), new THREE.Vector3(), () => tick);
+    fx.create3DObject();
+    const points = fx.get3DObject();
+    (points.onBeforeRender as any)({ getPixelRatio: () => 2 }, null, { zoom: 3 });
+    expect(points.material.uniforms.pixel.value).toBe(6);
+    expect(points.material).toMatchObject({ transparent: true, depthTest: true, depthWrite: false });
+    tick += 2;
+    fx.update();
+    fx.update();
+    expect(points.geometry.drawRange.count).toBe(3);
+    expect(points.geometry.getAttribute('color').getX(0)).toBeCloseTo(155/255);
+    expect(points.getObjectByName('fx_spark_light')?.visible).toBe(true);
+    fx.dispose();
+});
+
+test('AC-7/14 system names and spawn direction come from ini', async () => {
+    const { CombatDamageRules } = await import('@/game/rules/CombatDamageRules');
+    const { WeaponRules } = await import('@/game/rules/WeaponRules');
+    const section = new IniSection('test').fromJson({ DefaultSparkSystem: 'Custom', AttachedParticleSystem: 'WeldingSys',
+        SpawnDirection: '1,-2,3', OneFrameLight: 'yes' });
+    expect(new CombatDamageRules().readIni(section).defaultSparkSystem).toBe('Custom');
+    expect(new WeaponRules(section).attachedParticleSystem).toBe('WeldingSys');
+    expect(new ParticleSystemRules().readIni(section)).toMatchObject({ spawnDirection: [1,-2,3], oneFrameLight: true, particleCap: 50 });
+});
+
+test('AC-8/14 a skipped frame leaves a forced last spawn with restored speed', async () => {
+    const m = await model({ spawnDirection: [24,0,0], sparkSpawnFrames: 2, spawnSparkPercentage: 0 }, () => .5);
+    m.step();
+    expect(m.particles).toHaveLength(0);
+    expect(m.done).toBe(false);
+    m.step();
+    const { vx, vy, vz } = m.particles[0];
+    expect(vx).toBeGreaterThan(0);
+    expect(Math.hypot(vx, vy, vz + 6)).toBeCloseTo(Math.hypot(-8, -8, 18));
+});
+
+test('AC-7 unknown system logs once and produces no drawable', async () => {
+    const { createSpark } = await import('@/engine/renderable/fx/SparkSystemFx');
+    const game: any = { rules: { getParticleSystem() { throw new Error('unknown'); } } };
+    const warn = console.warn;
+    const messages: string[] = [];
+    try {
+        console.warn = message => messages.push(String(message));
+        for (let i = 0; i < 2; i++) expect(createSpark(game, 'Missing', new THREE.Vector3())).toBeUndefined();
+        expect(messages).toEqual(['[spark] Cannot draw Missing']);
+    } finally {
+        console.warn = warn;
+    }
+});
+
+test('0x6440A0 defaults for omitted system fields', () => {
+    expect(new ParticleSystemRules().readIni(new IniSection('empty'))).toMatchObject({
+        particleCap: 50, sparkSpawnFrames: 0, spawnSparkPercentage: 0, lightSize: 0,
+        oneFrameLight: false, spawnDirection: [0,0,0],
+    });
+});
+
+test('AC-14 WeldingSys changes radius even on a skipped spawn frame', async () => {
+    // rulesmd.ini:25927 and :26067
+    const { SparkSystem } = await import('@/engine/renderable/fx/sparkSystem');
+    const welding = new ParticleSystemRules().readIni(new IniSection('WeldingSys').fromJson({
+        HoldsWhat: 'WeldingSpark', ParticleCap: '15', SparkSpawnFrames: '20', LightSize: '25',
+        OneFrameLight: 'true', SpawnSparkPercentage: '.4',
+    }));
+    const spark = new ParticleRules().readIni(new IniSection('WeldingSpark').fromJson({
+        XVelocity: '16', YVelocity: '16', MinZVelocity: '40', ZVelocityRange: '15',
+        ColorList: '(0,128,255),(255,255,255),(200,200,150),(80,80,80),(0,0,0)', ColorSpeed: '.13',
+    }));
+    const m = new SparkSystem(welding, spark, { x: 0, y: 0, z: 0 }, 6, () => .5, () => 0, () => false);
+    m.step();
+    expect(m.flicker).toBe(32);
+    for (let i = 1; i < 19; i++) m.step();
+    expect(m.particles).toHaveLength(0);
+    expect(m.flicker).toBe(41);
+    m.step();
+    expect(m.particles.length).toBeGreaterThanOrEqual(7);
+    expect(m.light).toBeGreaterThan(0);
+});
+
+test('AC-8 count and upward speed use magnitudes of signed random draws', async () => {
+    const m = await model({}, () => 1 - 1 / 2**32);
+    m.step();
+    expect(m.particles).toHaveLength(4);
+    expect(m.particles[0].z).toBe(13);
+});
+
+test('AC-14 light uses the same level table at index 24 for full intensity', async () => {
+    // Two batches reach cap. Hold the index at the fourth table sample.
+    const m = await model({ oneFrameLight: true, sparkSpawnFrames: 2 }, () => .75);
+    m.step();
+    expect(m.flicker).toBe(29);
+    m.flicker = 24;
+    m.step();
+    expect(m.light).toBe(12);
+});

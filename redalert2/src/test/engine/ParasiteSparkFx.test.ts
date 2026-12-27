@@ -2,14 +2,6 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 
-// SparkFx reaches shader-particle-engine, whose UMD bundle resolves a bare
-// `THREE` global at module-evaluation time; in the app setupThreeGlobal
-// publishes it on `window`. bun test has neither a DOM nor that global, and the
-// CJS bundle is evaluated before any top-level statement of an importing
-// module, so both have to be in place before the dynamic imports below.
-(globalThis as any).window ??= globalThis;
-(globalThis as any).THREE ??= THREE;
-
 const { EventType } = await import('@/game/event/EventType');
 const { ParasiteSparkFxHandler } = await import('@/engine/renderable/fx/handler/ParasiteSparkFxHandler');
 type EventType = number;
@@ -23,7 +15,7 @@ type EventType = number;
 // that particle burst plus the Rocker=yes tilt IS the whole retail visual of an
 // infestation -- there is no drone sprite and no explosion anim to draw.
 //
-// The port models the burst with SparkFx, driven off EventType.InflictDamage by
+// The port models the burst with SparkSystemFx, driven off EventType.InflictDamage by
 // ParasiteSparkFxHandler. The bug the user hit was that the handler was never
 // constructed anywhere, so the ticks dealt damage in silence.
 
@@ -53,10 +45,10 @@ function stubVictim({ health = 100, worldPosition = new THREE.Vector3(10, 20, 30
     return victim;
 }
 
-const stubParasite = ({ organic = false } = {}) => ({
+const stubParasite = ({ organic = false, naval = false } = {}) => ({
     isVehicle: () => true,
     isAircraft: () => false,
-    rules: { organic },
+    rules: { organic, naval },
     position: { worldPosition: new THREE.Vector3() },
     healthTrait: { health: 100 },
 });
@@ -64,7 +56,11 @@ const stubParasite = ({ organic = false } = {}) => ({
 function harness() {
     const events = new EventBusStub();
     const effects: any[] = [];
-    const handler = new ParasiteSparkFxHandler({ events, speed: { value: 1 } } as any, { addEffect: (fx: any) => effects.push(fx) } as any);
+    const handler = new ParasiteSparkFxHandler({ events, currentTick: 4, rules: {
+        combatDamage: { defaultSparkSystem: 'Custom' }, audioVisual: { gravity: 6 },
+        getParticleSystem(name: string) { expect(name).toBe('Custom'); return { holdsWhat: 'Spark', particleCap: 6, sparkSpawnFrames: 1 }; },
+        getParticle: () => ({ colorList: [[255,255,255], [255,0,0]] }),
+    } } as any, { addEffect: (fx: any) => effects.push(fx) } as any);
     handler.init();
     return { events, effects, handler };
 }
@@ -72,7 +68,7 @@ function harness() {
 const damage = (victim: any, attackerObj: any) => ({ target: victim, attacker: { obj: attackerObj } });
 
 describe('ParasiteSparkFxHandler', () => {
-    test('spawns one spark burst per damage tick dealt by the parasite riding the victim', () => {
+    test('AC-7 spawns one spark burst per damage tick dealt by the parasite riding the victim', () => {
         const { events, effects } = harness();
         const victim = stubVictim();
         const drone = stubParasite();
@@ -82,13 +78,8 @@ describe('ParasiteSparkFxHandler', () => {
         events.dispatch(EventType.InflictDamage, damage(victim, drone));
 
         expect(effects.length).toBe(2);
-        // Retail spawns the system at the victim's coords; the port lifts it
-        // half a tile so the sparks read on top of the hull.
-        const spark: any = effects[0];
-        expect(spark.constructor.name).toBe('SparkFx');
-        expect(spark.pos.x).toBe(10);
-        expect(spark.pos.z).toBe(30);
-        expect(spark.pos.y).toBeGreaterThan(20);
+        expect(effects[0].get3DObject().position.toArray()).toEqual([10,20,30]);
+        expect(effects[0].get3DObject().name).toBe('fx_spark');
     });
 
     test('ignores damage from anyone other than the victim\'s own parasite', () => {
@@ -102,10 +93,19 @@ describe('ParasiteSparkFxHandler', () => {
         expect(effects.length).toBe(0);
     });
 
-    test('draws nothing for an organic parasite - retail routes the squid and the dog to the grapple branch', () => {
+    test('AC-13 organic land parasites spark', () => {
         const { events, effects } = harness();
         const victim = stubVictim();
-        const squid = stubParasite({ organic: true });
+        const rider = stubParasite({ organic: true });
+        victim.parasiteableTrait.parasite = rider;
+        events.dispatch(EventType.InflictDamage, damage(victim, rider));
+        expect(effects).toHaveLength(1);
+    });
+
+    test('AC-13 naval organic parasites do not spark', () => {
+        const { events, effects } = harness();
+        const victim = stubVictim();
+        const squid = stubParasite({ naval: true, organic: true });
         victim.parasiteableTrait.parasite = squid;
 
         events.dispatch(EventType.InflictDamage, damage(victim, squid));

@@ -95,10 +95,10 @@ const ROWS: Row[] = [
     ["PositionPerturbationCoefficient", "ParticleSystemType", "f64", 1005151, null],
     ["MovementPerturbationCoefficient", "ParticleSystemType", "f64", 1005160, null],
     ["VelocityPerturbationCoefficient", "ParticleSystemType", "f64", 1005169, null],
-    ["SpawnSparkPercentage", "ParticleSystemType", "f64", 1005218, null],
+    ["SpawnSparkPercentage", "ParticleSystemType", "f64", 1005218, "game/rules/ParticleSystemRules.ts"],
     ["Velocity", "ParticleType", "f32", 1006358, "game/rules/ParticleRules.ts"],
     ["Deacc", "ParticleType", "f32", 1006366, "game/rules/ParticleRules.ts"],
-    ["ColorSpeed", "ParticleType", "f64", 1006433, null],
+    ["ColorSpeed", "ParticleType", "f64", 1006433, "game/rules/ParticleRules.ts"],
     ["ScrollMultiplier", "AudioVisual", "f64", 1067000, null],
     ["ConditionRed", "AudioVisual", "f64", 1068031, "game/rules/AudioVisualRules.ts"],
     ["ConditionYellow", "AudioVisual", "f64", 1068041, "game/rules/AudioVisualRules.ts"],
@@ -383,8 +383,8 @@ describe('retail ReadDouble key fixture', () => {
             ROWS.filter((row) => row[2] === store && (row[4] !== null) === isRead).length;
         expect(ROWS.length).toBe(319);
         expect(new Set(ROWS.map(([key, section]) => `${section}:${key}`)).size).toBe(319);
-        expect([count('f32', true), count('f64', true), count('coord', true), count('derived', true)]).toEqual([58, 100, 18, 28]);
-        expect([count('f32', false), count('f64', false), count('coord', false), count('derived', false)]).toEqual([28, 69, 4, 14]);
+        expect([count('f32', true), count('f64', true), count('coord', true), count('derived', true)]).toEqual([58, 102, 18, 28]);
+        expect([count('f32', false), count('f64', false), count('coord', false), count('derived', false)]).toEqual([28, 67, 4, 14]);
     });
 
     test('AC-5: no listed key is read by getNumber or getFixed', () => {

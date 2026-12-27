@@ -1,5 +1,6 @@
 import { ObjectRules } from './ObjectRules';
 export class WeaponRules {
+    public attachedParticleSystem!: string;
     private rules: any;
     public ambientDamage!: number;
     public anim!: string[];
@@ -74,6 +75,7 @@ export class WeaponRules {
         this.parse();
     }
     private parse(): void {
+        this.attachedParticleSystem = this.rules.getString("AttachedParticleSystem");
         this.ambientDamage = this.rules.getNumber("AmbientDamage");
         this.anim = this.rules.getArray("Anim");
         this.areaFire = this.rules.getBool("AreaFire");
