@@ -11,6 +11,8 @@ export interface TagChange {
     object: { readonly id: number; tag?: unknown };
     from: unknown;
     to: unknown;
+    /** The object that `object` replaces: the tag moves only while this one still holds it. */
+    source?: { readonly id: number };
 }
 export interface TagRelease {
     type: typeof TAG_RELEASE;

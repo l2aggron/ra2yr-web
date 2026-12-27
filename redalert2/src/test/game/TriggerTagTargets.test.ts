@@ -277,4 +277,38 @@ describe.skipIf(!res.dir)('real campaign', () => {
         manager.update(game);
         expect(manager.getGlobalVariable(3)).toBe(true);
     }, 120000);
+    for (const human of [true, false]) test('1.4b-3b AC-1,4 a member of a live team passes the team tag on, human ' + human, async () => {
+        const { game, team, obj, manager } = await campaign(48, human, 'SMCV');
+        const { tag } = team;
+        const task: any = new DeployIntoTask(game);
+        task.onStart(obj);
+        task.children.length = 0;
+        expect(task.onTick(obj)).toBe(true);
+        const yard = obj.replacedBy;
+        expect(obj.team).toBeUndefined();
+        expect(yard.tag).toBe(tag);
+        team.destroy();
+        manager.update(game);
+        expect(manager.isTagLive(tag)).toBe(true);
+        expect(manager.getGlobalVariable(3)).toBe(false);
+        game.destroyObject(yard);
+        manager.update(game);
+        expect(manager.getGlobalVariable(3)).toBe(true);
+    }, 120000);
+});
+test('1.4b-3b AC-2 a tag that a hit detached in the same tick does not move', () => {
+    const h = scene(6, R.OnceAll);
+    h.team.addMember(h.b);
+    h.step();
+    const { tag } = h.team;
+    h.emit(hit(h.a));
+    h.a.tag = undefined;
+    h.c.tag = tag;
+    h.manager.tagMoved(h.a, h.c, tag);
+    h.step();
+    expect(h.c.tag).toBeUndefined();
+    expect(h.manager.holderTag.get(h.b).instanceCount).toBe(1);
+    h.emit(hit(h.b));
+    h.step();
+    expect(fireTicks(h, 'W')).toHaveLength(1);
 });

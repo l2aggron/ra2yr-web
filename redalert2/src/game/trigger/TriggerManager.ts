@@ -394,14 +394,29 @@ export class TriggerManager {
         this.pendingGameEvents.push({ type: TAG_CHANGE, object, from, to } satisfies TagChange);
     }
 
+    /** A morph hands the tag of `source` to `object` (SPEC-TRIG-184). */
+    tagMoved(source: { readonly id: number }, object: TagChange["object"], tag: unknown): void {
+        this.pendingGameEvents.push({ type: TAG_CHANGE, object, from: undefined, to: tag, source } satisfies TagChange);
+    }
+
     releaseTeamTag(tag: TagRelease["tag"]): void {
         this.pendingGameEvents.push({ type: TAG_RELEASE, tag } satisfies TagRelease);
     }
 
-    private changeHolder({ object, from, to }: TagChange): void {
+    private changeHolder({ object, from, to, source }: TagChange): void {
         const holder = object as unknown as MapObject;
         const held = this.holderTag.get(holder);
         const next = this.tagInstances.get(to);
+        if (source) {
+            const old = source as unknown as MapObject;
+            if (!next || this.holderTag.get(old) !== next) {
+                // An earlier raise of this update detached the old object, so there was no tag to move.
+                if (object.tag === to) object.tag = undefined;
+                return;
+            }
+            next.attached.delete(old);
+            this.holderTag.delete(old);
+        }
         if (held && (held === this.tagInstances.get(from) || next)) {
             held.attached.delete(holder);
             this.holderTag.delete(holder);
@@ -990,7 +1005,10 @@ export class TriggerManager {
         const fields: number[] = [];
         for (const event of this.pendingGameEvents) {
             fields.push(event.type);
-            if (event.type === TAG_CHANGE) fields.push(event.object.id);
+            if (event.type === TAG_CHANGE) {
+                fields.push(event.object.id);
+                if (event.source) fields.push(event.source.id);
+            }
         }
         return fields;
     }
