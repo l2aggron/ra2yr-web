@@ -2,8 +2,8 @@
 seed 12345
 only
 global gas 0xA8ED78 0xCC 4
-field sequence 0x6C4 4
-field crawling 0x6DB 1
+field sequence 0x6C4 4 15
+field crawling 0x6DB 1 15
 at 5 create sniper VIRUS 0 62 22
 at 5 create victim E2 2 62 28 64 -64
 at 5 create scared ENGINEER 2 62 28 64 64

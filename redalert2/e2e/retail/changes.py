@@ -18,7 +18,7 @@ def main():
                 print(row['frame'], name, 'gone')
                 del last[name]
             for name, o in now.items():
-                new = {f: o[f] for f in fields}
+                new = {f: o[f] for f in fields if f in o}
                 old = last.get(name, {})
                 diff = ['%s %s -> %s' % (f, old.get(f, ''), v) for f, v in new.items() if old.get(f) != v]
                 if diff:

@@ -15,7 +15,10 @@
  *   at F move NAME CX CY
  *   at F health NAME N
  *   dump FROM TO STEP                   which frames are written
- *   field NAME OFFSET SIZE              one more field of every object, SIZE 1, 2, 4 or 8 (double)
+ *   field NAME OFFSET SIZE [CLASS]      one more field of every object, SIZE 1, 2, 4 or 8 (double).
+ *                                       CLASS limits it to one WhatAmI number: 1 unit, 2 aircraft,
+ *                                       6 building, 15 infantry. An offset above 0x6C0 needs it: in
+ *                                       another class it is another field, or a pointer of this run
  *   global NAME ADDRESS OFFSET SIZE     *(ADDRESS) + OFFSET, one value of each frame
  *   only                                write the objects that the scene created, not the whole map
  *   end F                               stop the process after frame F
@@ -35,12 +38,12 @@ enum { FRAME = 0xA8ED84, FIXED_SEED = 0xA8ED98, SCENARIO_INIT = 0xA8E7AC, MAP = 
        TYPE_ITEMS = 0xA8EB00 + 4, TYPE_COUNT = 0xA8EB00 + 16,
        HOUSE_ITEMS = 0xA80228 + 4, HOUSE_COUNT = 0xA80228 + 16,
        CELL_ITEMS = 0x87F924, FLOOR_HEIGHT = 0x578080,
-       VT_TYPE = 0x88, VT_UNLIMBO = 0xD8, VT_QUEUE_MISSION = 0x1E8, VT_SET_TARGET = 0x3C8,
+       VT_WHAT_AM_I = 0x2C, VT_TYPE = 0x88, VT_UNLIMBO = 0xD8, VT_QUEUE_MISSION = 0x1E8, VT_SET_TARGET = 0x3C8,
        VT_SET_DESTINATION = 0x480, VT_CREATE = 0x8C,
        MISSION_ATTACK = 1, MISSION_MOVE = 2 };
 
 typedef struct { int frame; char verb[12], a[32], b[32]; int n[5]; int done; } action_t;
-typedef struct { char name[24]; uint32_t base, offset; int size; } field_t;
+typedef struct { char name[24]; uint32_t base, offset; int size, class_id; } field_t;
 static action_t g_action[256];
 static field_t g_field[64], g_global[16];
 static struct { char name[32]; uint32_t object, id; } g_named[128];
@@ -79,7 +82,8 @@ static void load(void) {
         else if (!strcmp(word, "field") || !strcmp(word, "global")) {
             field_t x = {0};
             if (*word == 'f') {
-                ok = g_fields < 64 && sscanf(line, "%*s %23s %i %d %n", x.name, (int *)&x.offset, &x.size, &n) == 3;
+                ok = g_fields < 64 && sscanf(line, "%*s %23s %i %d %n%d %n", x.name, (int *)&x.offset, &x.size, &n, &x.class_id, &n) >= 3;
+                if (x.offset >= 0x6C0 && !x.class_id) die("this field needs a CLASS", x.name);
                 if (ok) g_field[g_fields++] = x;
             } else {
                 ok = g_globals < 16 && sscanf(line, "%*s %23s %i %i %d %n", x.name, (int *)&x.base, (int *)&x.offset, &x.size, &n) == 4;
@@ -216,7 +220,9 @@ static void dump(int frame) {
                 written++ ? "," : "", M32(o + 0x10), name, (char *)(uintptr_t)(method(o, VT_TYPE, 0, NULL) + 0x24),
                 owner ? (int)M32(owner + 0x30) : -1, (int)M32(o + 0x9C), (int)M32(o + 0xA0), (int)M32(o + 0xA4),
                 (int)M32(o + 0x6C), (int)M32(o + 0xAC), M8(o + 0x81));
-        for (int k = 0; k < g_fields; k++) fputc(',', g_out), value(&g_field[k], o + g_field[k].offset);
+        int class_id = g_fields ? (int)method(o, VT_WHAT_AM_I, 0, NULL) : 0;
+        for (int k = 0; k < g_fields; k++)
+            if (!g_field[k].class_id || g_field[k].class_id == class_id) fputc(',', g_out), value(&g_field[k], o + g_field[k].offset);
         fputc('}', g_out);
     }
     fputs("]}\n", g_out);
