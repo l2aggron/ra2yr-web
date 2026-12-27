@@ -15,6 +15,9 @@ import { refusesOrder } from "@/game/gameobject/trait/WarpedOutTrait";
 import { canTakeOrders } from "@/game/gameobject/unit/isEnslaved";
 import { controlsHouse } from "@/game/playerControl";
 export const ORDER_UNIT_LIMIT = 128;
+const TEAM_KEEPING_ORDERS = new Set([
+    OrderType.Stop, OrderType.Scatter, OrderType.Cheer, OrderType.Deploy, OrderType.DeploySelected,
+]);
 export class OrderUnitsAction extends Action {
     private game: any;
     private map: any;
@@ -247,7 +250,14 @@ export class OrderUnitsAction extends Action {
                 this.game.events.dispatch(new CheerEvent(player));
             }
         }
-        processedOrders.forEach((order: any) => order.sourceObject.unitOrderTrait.addOrder(order, this.queue));
+        processedOrders.forEach((order: any) => {
+            // Retail 0x4C7380: only a mission event takes a unit out of its script team, and Unload (16) does not.
+            // Stop, Scatter and Cheer are events of their own. A computer player sends no events there, but our bot does.
+            if (!player.isAi && !TEAM_KEEPING_ORDERS.has(order.orderType)) {
+                order.sourceObject.team?.liberateMember(order.sourceObject, true);
+            }
+            order.sourceObject.unitOrderTrait.addOrder(order, this.queue);
+        });
         this.updateWaypointPaths(processedOrders);
     }
     private validateOrders(player: any): any[] {
