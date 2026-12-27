@@ -9,7 +9,6 @@ export class MoveTargetTask extends MoveTask {
     private targetGone: boolean = false;
     constructor(game: any, target: any) {
         super(game, target.tile, target.onBridge, {
-            forceMove: true,
             pathFinderIgnoredBlockers: [target],
         });
         this.target = target;

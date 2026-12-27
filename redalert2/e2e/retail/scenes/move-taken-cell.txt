@@ -1,0 +1,21 @@
+# Two stops on a cell that cannot be taken. A Kirov is sent to a cell of a hospital; five Initiates are sent to one cell,
+# where three men fit. Where does each one end, and does its destination (NavCom, +0x5A4) stay or go?
+# Everybody is neutral, so nobody shoots.
+seed 12345
+only
+field navcom 0x5A4 4
+at 5 create hosp CATHOSP 2 62 24
+at 5 create kirov ZEP 2 62 32
+at 5 create i1 INIT 2 70 32 64 -64
+at 5 create i2 INIT 2 70 32 -64 64
+at 5 create i3 INIT 2 70 32 64 64
+at 5 create i4 INIT 2 71 32 64 -64
+at 5 create i5 INIT 2 71 32 64 64
+at 30 move kirov 63 25
+at 30 move i1 70 26
+at 30 move i2 70 26
+at 30 move i3 70 26
+at 30 move i4 70 26
+at 30 move i5 70 26
+dump 6 1500 10
+end 1500

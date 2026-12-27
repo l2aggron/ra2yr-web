@@ -55,7 +55,6 @@ interface MoveOptions {
     allowOutOfBoundsTarget?: boolean;
     /** Ends the move once the unit is beyond this side of the usable area and flies outward (0 top, 1 right, 2 bottom, 3 left). */
     endBeyondSide?: number;
-    forceMove?: boolean;
     strictCloseEnough?: boolean;
     closeEnoughTiles?: number;
     ignoredBlockers?: GameObject[];
@@ -163,15 +162,6 @@ export class MoveTask extends Task {
             return ignored;
         }
         return ignored ? [...ignored, grant] : [grant];
-    }
-    setForceMove(force: boolean): void {
-        if (force) {
-            this.options ??= {};
-            this.options.forceMove = true;
-        }
-        else if (this.options?.forceMove) {
-            this.options.forceMove = undefined;
-        }
     }
     onStart(unit: Unit): void {
         if (unit.moveTrait.currentWaypoint) {
@@ -432,12 +422,19 @@ export class MoveTask extends Task {
             .add(offset);
     }
     protected canStopAtTile(unit: Unit, tile: Tile, onBridge: boolean): boolean {
-        if (unit.zone === ZoneType.Air) {
+        if (unit.zone === ZoneType.Air && unit.isVehicle() && unit.rules.balloonHover) {
+            // Retail 0x54BFF0: such a vehicle never comes down, so only another flier over the cell turns it away.
+            if (this.game.map.getObjectsOnTile(tile).some((obj) => obj.isUnit() &&
+                obj !== unit &&
+                obj.zone === ZoneType.Air &&
+                obj.tile === tile &&
+                obj.moveTrait.moveState !== MoveState.Moving)) {
+                return false;
+            }
+        }
+        else if (unit.zone === ZoneType.Air) {
             if ((!unit.isAircraft() || !unit.airportBoundTrait) &&
                 !unit.rules.spawned &&
-                (!this.options?.forceMove ||
-                    !unit.rules.balloonHover ||
-                    unit.rules.hoverAttack) &&
                 (!this.game.map.terrain.getPassableSpeed(tile, SpeedType.Amphibious, false, onBridge) ||
                     this.game.map
                         .getObjectsOnTile(tile)
@@ -1234,7 +1231,7 @@ export class MoveTask extends Task {
                             moveHelper.isEligibleTile(tile as any, bridge, preferredBridge as any, preferredTile as any))) &&
                     this.canStopAtTile(unit, tile, !!bridge) &&
                     (unit.zone === ZoneType.Air || isReachable(tile, !!bridge)));
-            });
+            }, !allowOffMap(unit, map));
             return finder.getNextTile();
         }
     }

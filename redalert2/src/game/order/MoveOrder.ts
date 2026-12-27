@@ -136,7 +136,7 @@ export class MoveOrder extends Order {
         if (sourceObject.isBuilding() && sourceObject.rules.undeploysInto) {
             return [
                 new UndeployIntoTask(this.game),
-                new MoveTask(this.game, this.target.tile, !!this.target.getBridgeFor(this.sourceObject), { closeEnoughTiles, forceMove: this.forceMove })
+                new MoveTask(this.game, this.target.tile, !!this.target.getBridgeFor(this.sourceObject), { closeEnoughTiles })
             ];
         }
         if (sourceObject.isUnit()) {
@@ -147,7 +147,7 @@ export class MoveOrder extends Order {
                 return [new MoveTargetTask(this.game, this.target.obj)];
             }
             return [
-                new MoveTask(this.game, this.target.tile, !!this.target.getBridgeFor(this.sourceObject), { closeEnoughTiles, forceMove: this.forceMove })
+                new MoveTask(this.game, this.target.tile, !!this.target.getBridgeFor(this.sourceObject), { closeEnoughTiles })
             ];
         }
         return undefined;
@@ -192,7 +192,6 @@ export class MoveOrder extends Order {
             this.sourceObject.attackTrait?.cancelOpportunityFire();
             const existingMoveTask = tasks.find((task: any) => task.constructor === MoveTask && !task.isCancelling());
             if (existingMoveTask) {
-                existingMoveTask.setForceMove(this.forceMove);
                 existingMoveTask.updateTarget(this.target.tile, !!this.target.getBridgeFor(this.sourceObject));
                 if (existingMoveTask.children.length &&
                     existingMoveTask.children[0] instanceof AttackTask) {

@@ -1,0 +1,19 @@
+# Fliers that hover, sent to a cell they cannot land on. Where does each one stop, at what height, and does its
+# destination (NavCom, +0x5A4) stay? Two Kirovs share one empty cell. Everybody is neutral, so nobody shoots.
+seed 12345
+only
+field navcom 0x5A4 4
+at 5 create hosp CATHOSP 2 62 24
+at 5 create hosp2 CATHOSP 2 70 24
+at 5 create kopen ZEP 2 78 32
+at 5 create ka ZEP 2 84 32
+at 5 create kb ZEP 2 86 32
+at 5 create jet JUMPJET 2 62 31
+at 5 create disk DISK 2 70 31
+at 30 move kopen 78 26
+at 30 move ka 85 26
+at 30 move kb 85 26
+at 30 move jet 63 25
+at 30 move disk 71 25
+dump 6 1500 10
+end 1500
