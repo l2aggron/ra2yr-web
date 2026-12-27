@@ -719,11 +719,12 @@ describe('building layer replay', () => {
     });
 
     // 0x445F80 places Idle first; 0x44E8F0 makes Active again after a grind pass and Idle again
-    // after a production pass.
+    // after a production pass; 0x451B40 makes Idle after a repair.
     for (const [type, expected] of [
         [A.BUILDUP, [1, 2, 3, 4, 5]],
         [A.SPECIAL_GRINDING, [1, 2, 3, 4, 5]],
         [A.PRODUCTION, [6, 1, 2, 3, 4]],
+        [A.SPECIAL_REPAIR_END, [6, 1, 2, 3, 4]],
     ] as const) {
         for (const flips of [false, true]) {
             test(`AC-R4 ${A[type]} hands over to Idle, damage flip during it: ${flips}`, () => {
@@ -737,6 +738,26 @@ describe('building layer replay', () => {
         }
     }
 
+    test('AC-R10 a Bio Reactor swaps its Active slot, which comes out above Idle', () => {
+        const { building, frame, depths } = fixture();
+        let men = 0;
+        building.gameObject.absorbTrait = { isOccupied: () => men > 0, getPassengerCount: () => men };
+        building.objectRules = { infantryAbsorb: true, extraPower: 100 };
+        building.absorbSwapsActive = () => building.objectRules.infantryAbsorb;
+        frame(100);
+        frame(40);
+        expect(depths()).toEqual([6, 1, 2, 3, 4]);
+        men = 1;
+        frame(40);
+        expect(depths()).toEqual([1, 2, 3, 4, 5]);
+        frame(100);
+        expect(depths()).toEqual([6, 1, 2, 3, 4]);
+        building.objectRules.infantryAbsorb = false;
+        men = 0;
+        frame(100);
+        expect(depths()).toEqual([6, 1, 2, 3, 4]);
+    });
+
     test('damage fires stay in front of the highest layer of either order', () => {
         const props = new BuildingAnimArtProps();
         const names = ['IdleAnim', 'ActiveAnim', 'ActiveAnimTwo', 'ProductionAnim', 'SpecialAnim', 'SpecialAnimTwo', 'SuperAnim'];
@@ -746,7 +767,7 @@ describe('building layer replay', () => {
         } as any);
         const ranks = [...props.getAll().values()].flat().flatMap((slot: any) => [slot.depthRank, slot.depthRankReplayed]);
         expect(Math.max(...ranks)).toBe(names.length);
-        expect(props.getLayerCount()).toBe(names.length);
+        expect(props.getFireDepth()).toBeGreaterThan(Math.max(...ranks));
     });
 
     for (const type of [A.PRODUCTION, A.SPECIAL_GRINDING, A.SUPER_CHARGE_START]) {

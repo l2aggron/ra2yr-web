@@ -313,9 +313,9 @@ export class BuildingAnimArtProps {
     getAll(): Map<AnimationType, BuildingAnimData[]> {
         return this.animsByType;
     }
-    /** An upper bound of the rank that any layer of this building can have. */
-    getLayerCount(): number {
-        let count = 0;
+    /** Sprite depth of the damage fires: above the rank of every layer, 3 being the gap to a single one. */
+    getFireDepth(): number {
+        let count = 3;
         this.animsByType.forEach(anims => count += anims.length);
         return count;
     }

@@ -697,7 +697,9 @@ export class Building {
                     d &&
                         !this.gameObject.isDestroyed &&
                         this.currentAnimType === A.AnimationType.IDLE &&
-                        this.setActiveAnimationVisible(),
+                        (this.setActiveAnimationVisible(),
+                            // 0x4509D0 makes the other Active slot on the swap, so it is the newest.
+                            this.absorbSwapsActive() && this.setLayersReplayed(false)),
                     g &&
                         h === p.DamageType.DESTROYED &&
                         this.objectRules.explosion?.length &&
@@ -1110,9 +1112,9 @@ export class Building {
             c = e.split(/\.|,/).filter((e) => "" !== e);
             let i = parseInt(c[0], 10), r = parseInt(c[1], 10);
             c = this.animPalette;
-            // Fires start after every layer (retail creates them last), so they stay above the
-            // highest rank: 3 is the old gap to a single layer.
-            let s = new d.ShpBuilder(t, c, this.camera, g.Coords.ISO_WORLD_SCALE, true, 3 + this.animArtProps.getLayerCount());
+            // FIRE01..03 name no Layer, so retail draws them in the type's default layer 3, above
+            // the building anims' Layer=ground.
+            let s = new d.ShpBuilder(t, c, this.camera, g.Coords.ISO_WORLD_SCALE, true, this.animArtProps.getFireDepth());
             s.setOffset({ x: n.x + i, y: n.y + r });
             let a = new T.ShpRenderable(s);
             a.setBatched(this.useSpriteBatching),
@@ -1406,6 +1408,10 @@ export class Building {
                 t && this.handleSoundChange(t, s, i);
         }
     }
+    private absorbSwapsActive(): boolean {
+        return !!this.objectRules.infantryAbsorb && this.objectRules.extraPower > 0 &&
+            this.animArtProps.getByType(A.AnimationType.ACTIVE).length > 1;
+    }
     setActiveAnimationVisible() {
         const anims = this.animArtProps.getByType(A.AnimationType.ACTIVE);
         // A refinery's ACTIVE family is one ore gauge, not a stack of layers:
@@ -1434,10 +1440,7 @@ export class Building {
         // not on the section name, though [YAPOWR] is the only stock building
         // that qualifies with more than one ACTIVE slot; a one-slot absorber
         // has nothing to swap to and keeps the whole-family path.
-        const absorbing = this.objectRules.infantryAbsorb &&
-            this.objectRules.extraPower > 0 &&
-            anims.length > 1;
-        const gaugeSlot = absorbing
+        const gaugeSlot = this.absorbSwapsActive()
             ? absorbActiveSlot(this.gameObject.absorbTrait?.getPassengerCount() ?? 0, anims.length)
             // Yuri's Slave Miner is refinery-flagged with an empty ACTIVE
             // family, so the gauge is skipped on an empty list rather than the
@@ -1616,8 +1619,6 @@ export class Building {
                 (this.turret.visible = !A.animReplacesBuildingSprite(e)),
             e)) {
             case A.AnimationType.PRODUCTION:
-                // ceiling: after a damage replay retail keeps Idle above Active while the
-                // production pass runs; the port has two orders only and takes the placed one.
                 this.setLayersReplayed(false);
                 this.setAnimationVisibility(A.AnimationType.PRODUCTION, true),
                     this.animObjects
@@ -1740,11 +1741,15 @@ export class Building {
             default:
                 // Which slot retail creates last when a pass ends. Buildup: 0x445F80 places
                 // Idle, then Active. Grinding: 0x44E8F0 makes Active again. Production:
-                // the same function makes Idle again, so Idle comes out on top.
+                // the same function makes Idle again, so Idle comes out on top. Repair: 0x451B40
+                // makes Idle when the last pass has run out.
                 if (ended === A.AnimationType.BUILDUP || ended === A.AnimationType.SPECIAL_GRINDING) {
                     this.setLayersReplayed(false);
                 }
-                else if (ended === A.AnimationType.PRODUCTION) {
+                else if (ended === A.AnimationType.PRODUCTION ||
+                    ended === A.AnimationType.SPECIAL_REPAIR_START ||
+                    ended === A.AnimationType.SPECIAL_REPAIR_LOOP ||
+                    ended === A.AnimationType.SPECIAL_REPAIR_END) {
                     this.setLayersReplayed(true);
                 }
                 (this.currentAnimType = A.AnimationType.IDLE),
