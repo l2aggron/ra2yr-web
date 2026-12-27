@@ -626,11 +626,12 @@ export async function run({ page, config, expect, table, section, log }) {
     await orderAtTile(page, [beforeOrder.id], OrderType.Gather, scene.cellsB[0]);
 
     let wentMobile = false;
-    let freedOrdered = false;
+    let driveOrdered = false;
     let carried = false;
+    let boardedLoaded = false;
     let trapArmed = null;
     let trapCaptioned = false;
-    const freed = [];
+    const driveSamples = [];
     const orderRows = await watchMiner(page, {
         ticks: RELOCATE_TICKS,
         each: async (row) => {
@@ -648,14 +649,17 @@ export async function run({ page, config, expect, table, section, log }) {
             const slaves = await readSlaves(page);
             const carrier = slaves.find((slave) => slave.id === loadedId);
             if (carrier && carrier.empty === false) carried = true;
-            // The undeploy frees the workforce: the same slave that ignored the
-            // order above must take one now (SPEC-SLAV-6).
+            // A slave that boards the vehicle is gone from the map and comes out as a
+            // new unit. It boards only after it paid (ReturnToMinerTask).
+            if (carried && wentMobile && !carrier) boardedLoaded = true;
+            // The crew stays enslaved to the vehicle: the slave that ignored the
+            // order above ignores one now too (SPEC-SLAV-6).
             const now = slaves.find((slave) => slave.id === subject.id);
-            if (wentMobile && !freedOrdered && now && !now.enslaved) {
+            if (wentMobile && !driveOrdered && now) {
                 await orderAtTile(page, [subject.id], OrderType.Move, orderTile);
-                freedOrdered = true;
+                driveOrdered = true;
             }
-            if (freedOrdered && now) freed.push({ ...now, toTarget: ringDistance(now, orderTile) });
+            if (driveOrdered && now) driveSamples.push({ ...now, toTarget: ringDistance(now, orderTile) });
         },
         done: (row) => wentMobile && row.deployed,
     });
@@ -710,15 +714,13 @@ export async function run({ page, config, expect, table, section, log }) {
         'every sample through the undeploy and the redeploy still had the cameo',
         { samples: orderRows.length, without: blinked.length, first: blinked[0] });
 
-    section('the freed slave takes orders again (SPEC-SLAV-6)');
-    table('  the same slave once its miner packed up', everyNth(freed, 2),
+    section('the slave stays enslaved while its miner drives (SPEC-SLAV-6)');
+    table('  the same slave once its miner packed up', everyNth(driveSamples, 2),
         ['id', 'rx', 'ry', 'enslaved', 'status', 'toTarget']);
-    expect(freed.length > 0, 'the undeploy freed it while the miner was driving',
-        { samples: freed.length });
-    const freedClosest = Math.min(...freed.map((row) => row.toTarget));
-    expect(freedClosest <= freed[0].toTarget - 2,
-        'and it walked toward the cell it was ordered to',
-        { start: freed[0].toTarget, closest: freedClosest, target: orderTile });
+    expect(driveSamples.length > 0, 'it was ordered away while the miner was driving',
+        { samples: driveSamples.length });
+    expect(driveSamples.every((row) => row.enslaved), 'and it stayed enslaved to the vehicle throughout',
+        driveSamples.filter((row) => !row.enslaved));
 
     // The workforce has to follow the miner, and the loaded one has to pay up.
     // `empty` alone does not say "delivered": a slave tops its load up over
@@ -727,7 +729,7 @@ export async function run({ page, config, expect, table, section, log }) {
     // again -- either one, seen at least once after the redeploy.
     await caption(page, 'AC-R7: after the redeploy\nthe slaves work the new patch and the carrier pays up');
     const carrierTrail = [];
-    let delivered = false;
+    let delivered = boardedLoaded;
     let migrated = false;
     let paid = false;
     let afterMove = [];
@@ -745,8 +747,6 @@ export async function run({ page, config, expect, table, section, log }) {
             trailPoll++;
             // The site a slave remembers is the one it last worked, so the whole
             // workforce has moved only once every one of them names the new patch.
-            // The slave the lockout hijacked is left out: its cycle was cut by a
-            // move order, not by the relocation.
             migrated = afterMove.filter((slave) => slave.id !== subject.id)
                 .every((slave) => slave.site && ringDistance(slave.site, scene.centreB) <= PATCH_REACH);
             // `Unloading` is not `paid`: the bails are credited as they drain, and
@@ -776,7 +776,7 @@ export async function run({ page, config, expect, table, section, log }) {
     expect(carried, 'it was still carrying its ore while the miner drove',
         { slave: loadedId, carried });
     expect(delivered,
-        'and it paid the load in after the redeploy instead of stalling',
+        'and it paid the load in, at the vehicle or after the redeploy, instead of stalling',
         { slave: loadedId, statuses: [...new Set(carrierTrail.map((row) => row.status))],
           sawEmpty: carrierTrail.some((row) => row.empty === true) });
     expect(afterCredits > afterOrder.credits,
