@@ -17,7 +17,7 @@ enum LightningStormState {
 interface Cloud {
     tile: TileCoord;
     durationTicks: number;
-    middleTicks: number;
+    strikeTicks: number;
     ticksLeft: number;
 }
 export class LightningStormEffect extends SuperWeaponEffect {
@@ -75,7 +75,7 @@ export class LightningStormEffect extends SuperWeaponEffect {
             for (const cloud of this.clouds.slice()) {
                 if (cloud.ticksLeft > 0) {
                     cloud.ticksLeft--;
-                    if (cloud.durationTicks - cloud.ticksLeft === cloud.middleTicks) {
+                    if (cloud.durationTicks - cloud.ticksLeft === cloud.strikeTicks) {
                         const warheadName = lightningStorm.warhead;
                         const warhead = new Warhead(game.rules.getWarhead(warheadName));
                         const tile = cloud.tile;
@@ -104,7 +104,8 @@ export class LightningStormEffect extends SuperWeaponEffect {
         this.clouds.push({
             tile,
             durationTicks,
-            middleTicks: getAnimMiddleTicks(anim),
+            // Retail strikes once the frame is past the middle: `cmp ebp, eax; jle` at 0x53A7F6.
+            strikeTicks: getAnimMiddleTicks(anim, 1),
             ticksLeft: durationTicks
         });
         const elevation = (game.map.tileOccupation.getBridgeOnTile(tile)?.tileElevation ?? 0) +

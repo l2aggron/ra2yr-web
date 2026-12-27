@@ -51,7 +51,7 @@ describe('Lightning Storm cloud pick (AC-1)', () => {
     });
 });
 
-for (const [name, frame] of [['WCCLOUD1', 29], ['WCCLOUD2', 30]] as const) {
+for (const [name, frame] of [['WCCLOUD1', 30], ['WCCLOUD2', 31]] as const) {
     test(name + ' strikes on frame ' + frame, () => {
         const game: any = makeSimGame(0, []);
         game.rules.audioVisual.weatherConClouds = [name];

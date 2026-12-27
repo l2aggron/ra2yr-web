@@ -42,7 +42,8 @@ const animFrames = (anim: AnimArt): number =>
     STOCK_ANIM_FRAMES[anim.imageName?.toUpperCase() ?? ""] ?? ASSUMED_ANIM_FRAMES;
 
 // AnimTypeClass::Load2DArt (0x427C62-0x427C6B) stores frames / 2 at +0x298.
-export const getAnimMiddleTicks = (anim: AnimArt): number => Math.floor(animFrames(anim) / 2) * ticksPerAnimFrame(anim);
+export const getAnimMiddleTicks = (anim: AnimArt, framesPast = 0): number =>
+    (Math.floor(animFrames(anim) / 2) + framesPast) * ticksPerAnimFrame(anim);
 
 /** How long an animation runs, in simulation ticks. */
 export const getAnimDurationTicks = (anim: AnimArt): number => ticksPerAnimFrame(anim) * animFrames(anim);
