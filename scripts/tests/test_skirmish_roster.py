@@ -116,7 +116,8 @@ class ApplyLive(Base):
         self.assertIn("live: %s (speed 6, 2026-11-24)" % self.live, open(self.page, encoding="utf-8").read())
         code, out = run("--check", self.page, "--repo", self.repo)
         self.assertEqual(code, 0, out)
-        self.assertIn("works %d" % len(turned), out.replace("works (desk) 0, works", "works"))
+        already = sum(was == "works" for was in before.values())
+        self.assertIn(", works %d," % (already + len(turned)), out)
 
     def test_ac16_diverges_rows_are_unchanged(self):
         with open(self.page, encoding="utf-8") as fh:
