@@ -41,6 +41,6 @@ test('verdict: clean run passes; thrown error still fails and keeps earlier fail
 test('a stack without the message still reports the message', () => {
     const error = new Error('no WebGL here');
     error.stack = 'Error\n    at somewhere';
-    expect(scenarioVerdict('name', error, []).line).toContain('no WebGL here\nError\n    at somewhere');
-    expect(scenarioVerdict('name', 'a plain string', []).line).toContain('error: a plain string');
+    bunExpect(scenarioVerdict('name', error, []).line).toContain('no WebGL here\nError\n    at somewhere');
+    bunExpect(scenarioVerdict('name', 'a plain string', []).line).toContain('error: a plain string');
 });
