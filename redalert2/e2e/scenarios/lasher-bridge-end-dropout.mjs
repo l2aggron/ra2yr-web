@@ -67,6 +67,8 @@ import {
 import { deckOcclusionSource } from '../lib/deckOcclusion.mjs';
 import { Coords } from '../../src/game/Coords.ts';
 
+export const staging = { free: 'The depth control compares a Lasher beneath the water crossing with one driving on its deck.' };
+
 export const description =
     'A Lasher driving through the end cells of a high bridge keeps every texture: per-frame occlusion, bucket and draw flags over 12 head crossings at zoom 1 and 2';
 

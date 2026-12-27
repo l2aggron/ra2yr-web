@@ -207,7 +207,8 @@ export async function run({ page, config, expect, table, section, log }) {
     // ----------------------------------------------------------- the ripple
     section('AC-4: the ripple advances, and the band does not re-open');
     const phases = rows.map((row) => row.phase);
-    const rises = phases.map((phase, i) => (i === 0 ? 0 : phase - phases[i - 1])).filter((step) => step > 0);
+    const rises = phases.flatMap((phase, i) => i && phase > phases[i - 1]
+        ? [phase - phases[i - 1] + rows[i].tick - rows[i - 1].tick] : []);
     const distinct = new Set(phases).size;
     log(`  WaveEC over the sample: ${phases[0]} -> ${phases.at(-1)},`
         + ` ${distinct} distinct values, ${rises.length} resets of ${[...new Set(rises.map((r) => r.toFixed(1)))].join('/')}`);
@@ -215,7 +216,7 @@ export async function run({ page, config, expect, table, section, log }) {
         'AC-4: the ripple phase (WaveEC) advances every frame -- the band is animated, not frozen',
         { distinct, first: phases[0], last: phases.at(-1) });
     expect(rises.length > 0 && rises.every((rise) => Math.abs(rise - PHASE_RESET) <= PHASE_RESET_SLACK),
-        `AC-4: the phase only ever rises by the ${PHASE_RESET} of WaveEC's 20 -> 64 reset`
+        `AC-4: the rise plus elapsed ticks equals the ${PHASE_RESET} of WaveEC's 20 -> 64 reset`
         + ` (+/-${PHASE_RESET_SLACK}) -- a shot does not re-open the wave at 100`,
         { rises, wanted: PHASE_RESET });
     // WaveEC starts at 100 and never returns above 64 once it has cycled: a

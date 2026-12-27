@@ -89,7 +89,7 @@ export async function run({ page, expect, table, section, log }) {
     const corridor = await installProbe(page, CORRIDOR);
     ticksPerSecond = await page.evaluate(() => window.__ra2debug.game.speed.value * 15);
     log(`  sim rate ${ticksPerSecond} ticks/s`);
-    log(`  free corridor at ${corridor.rx},${corridor.ry} (+0..+${CORRIDOR}); hostile house ${corridor.enemy}`);
+    log(`  free corridor at ${corridor.rx},${corridor.ry} (+0..+${CORRIDOR}), height ${corridor.height}; hostile house ${corridor.enemy}`);
 
     const staged = await stageCorridor(page, corridor, CORRIDOR, { revealCast, frameCast });
     log(`  framed: zoom ${staged.frame.zoom.got}, box ${JSON.stringify(staged.frame.box)}, `

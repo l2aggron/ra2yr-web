@@ -1,4 +1,4 @@
-// Run with E2E_COUNTRY=5 and E2E_GAME_SPEED=6.
+export const country = 5;
 import { gameSpeedState } from '../lib/browser.mjs';
 import {
     ObjectType, OrderType, caption, castSelect, frameCast, markAction,
@@ -14,10 +14,10 @@ export async function run({ page, config, expect, log }) {
     expect(config.gameSpeed === 6 && speed.speed === 4, 'AC-20 speed 6', speed);
     const soviet = await page.evaluate(() => window.__ra2debug.localPlayer.getOwnedObjects()
         .some(unit => unit.isSpawned && unit.name === 'SMCV'));
-    expect(soviet, 'AC-20 Soviet player (set E2E_COUNTRY=5)', config.country);
+    expect(soviet, 'AC-20 Soviet player', country);
 
     const ids = await spawnCast(page, {
-        bunker: ['NABNKR', ObjectType.Building, 0, 6],
+        bunker: ['NABNKR', ObjectType.Building, 0, 6, 'local', 5],
         men: [-1, 0, 1].map(x => ['E2', ObjectType.Infantry, x, 3]),
     });
     await page.waitForFunction(() => window.__e2eCast.bunker.buildStatus === 1);

@@ -249,7 +249,7 @@ export async function botsOnScreen(page) {
  * and the padded start areas) and read again. The row records both reads;
  * null when the game screen is already gone.
  */
-export async function recheckFrame(page, { pad }) {
+export async function recheckFrame(page, { pad, padding }) {
     const tick = await page.evaluate(() => window.__ra2debug?.game?.currentTick ?? null);
     const before = await botsOnScreen(page);
     if (!before) return null;
@@ -257,7 +257,7 @@ export async function recheckFrame(page, { pad }) {
         offSample: before.off.slice(0, 6), zoomBefore: before.zoom, reframed: false, offAfter: before.off.length,
         shroudedAfter: before.shrouded.length, offAfterSample: [], zoomAfter: before.zoom };
     if (!before.off.length && !before.shrouded.length) return row;
-    await frameBots(page, { pad });
+    await frameBots(page, { pad, padding });
     const after = await botsOnScreen(page);
     if (!after) return { ...row, reframed: true };
     return { ...row, reframed: true, offAfter: after.off.length, shroudedAfter: after.shrouded.length,

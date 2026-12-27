@@ -235,7 +235,7 @@ export async function run({ page, config, expect, table, section, log }) {
     log(`  tap installed at tick ${tap.tick}: ${JSON.stringify(tap.bots)}`);
 
     // ---- framing ---------------------------------------------------------
-    const frame = await frameBots(page, { pad: FRAME_PAD });
+    const frame = await frameBots(page, { pad: FRAME_PAD, padding: 0.85 });
     log(`  framing ${JSON.stringify({ clear: frame.revealed.clear, visible: frame.framed.visible, fits: frame.framed.fits, zoom: frame.framed.zoom })}`);
     expect(frame.revealed.clear, 'framing: revealCast.clear: both bot bases are out of the shroud', frame.revealed.shrouded);
     expect(frame.framed.visible, 'framing: frameCast.visible: both bot bases are on screen', frame.framed);
@@ -246,7 +246,7 @@ export async function run({ page, config, expect, table, section, log }) {
     const rechecks = [];
     let nextRecheck = (await botMatchTick(page)) + RECHECK_TICKS;
     const recheck = async () => {
-        const row = await recheckFrame(page, { pad: FRAME_PAD });
+        const row = await recheckFrame(page, { pad: FRAME_PAD, padding: 0.85 });
         if (!row) return;
         rechecks.push(row);
         if (row.off || row.shrouded) {

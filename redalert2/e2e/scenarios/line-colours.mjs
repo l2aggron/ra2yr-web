@@ -8,7 +8,7 @@ export async function run({ page, config, expect, section }) {
     section('AC-5: a War Factory and its rally point');
     const speed = await gameSpeedState(page);
     expect(speed.speed === 4 && config.gameSpeed === 6, 'the game runs at speed 6', speed);
-    const cast = await spawnCast(page, { factory: ['GAWEAP', ObjectType.Building, 6, 6] });
+    const cast = await spawnCast(page, { factory: ['GAWEAP', ObjectType.Building, 6, 6, 'local', 5] });
     const rally = await page.evaluate(() => {
         const { factory, game } = window.__e2eCast;
         // Extend the line beyond the factory sprite.

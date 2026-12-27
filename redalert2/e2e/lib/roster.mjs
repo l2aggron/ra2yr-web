@@ -219,9 +219,9 @@ export const installRoster = (k) => {
         if (object.isSpawned) game.unspawnObject(object);
         object.dispose();
     };
-    const spawnUnit = (unit, tile) => {
+    const spawnUnit = (unit, tile, radius = 0) => {
         try {
-            game.spawnObject(unit, tile);
+            game.spawnObject(unit, radius ? game.e2ePlacement(unit, tile, radius) : tile);
         } catch (error) {
             unit.owner.removeOwnedObject(unit);
             unit.dispose();
@@ -467,7 +467,7 @@ export const installRoster = (k) => {
                     } else {
                         const [name, type] = names[cls];
                         obj = game.createUnitForPlayer(game.rules.getObject(name, type), enemy);
-                        spawnUnit(obj, tile);
+                        spawnUnit(obj, tile, 4);
                     }
                     if (cls !== 'air') {
                         obj.unitOrderTrait?.cancelAllTasks();

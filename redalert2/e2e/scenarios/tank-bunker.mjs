@@ -483,6 +483,30 @@ export async function run({ page, config, expect, table, section, log }) {
     // Two bunkers and four vehicles on one screen. The vehicles bracket both
     // bunker footprints, which is what lets the camera be framed once, before
     // the bunkers exist, and never moved again.
+    const wallCells = [[-5, 7], [-5, 8], [-4, 8], [-3, 8], [-6, 7], [-6, 8], [-5, 6], [-6, 6]];
+    // Translate the whole layout together so the walled exit and firing ranges stay fixed.
+    const anchor = await page.evaluate(async ({ base, walls }) => {
+        const { game, localPlayer } = window.__ra2debug;
+        const { startCellAt } = await import('/src/game/startPlacement.ts');
+        const worker = game.constructionWorkers.get(localPlayer);
+        const tank = game.rules.getObject('HTNK', 7);
+        const sites = [['NATBNK', 0, -1], ['NATBNK', -4, 6], ['NAPOWR', 2, 2],
+            ...walls.map(([x, y]) => ['NAWALL', x, y])];
+        for (let r = 1; r <= 20; r++) {
+            for (let x = -r; x <= r; x++) for (let y = -r; y <= r; y++) {
+                if (Math.max(Math.abs(x), Math.abs(y)) !== r) continue;
+                const rx = base.rx + x, ry = base.ry + y;
+                if (![[-4, 0], [1, 4], [1, 7]].every(([i, j]) => startCellAt(game, tank, rx + i, ry + j))) continue;
+                if (sites.every(([name, i, j]) => {
+                    const tile = game.map.tiles.getByMapCoords(rx + i, ry + j);
+                    return tile && worker.canPlaceAt(name, tile, {
+                        normalizedTile: true, ignoreAdjacent: true, ignoreShroud: true,
+                    });
+                })) return { rx, ry };
+            }
+        }
+        throw new Error('No clear tank bunker layout near the start');
+    }, { base: await castAnchor(page), walls: wallCells });
     const cast = await spawnCast(page, {
         // Drives into the west bunker first, from the west.
         driverWest: ['HTNK', ObjectType.Vehicle, -4, 0],
@@ -490,10 +514,9 @@ export async function run({ page, config, expect, table, section, log }) {
         driverSouth: ['HTNK', ObjectType.Vehicle, 1, 4],
         // Drives into the walled bunker.
         driverWalled: ['HTNK', ObjectType.Vehicle, 1, 7],
-    });
+    }, { anchor });
     log(`  cast ${JSON.stringify(cast)}`);
 
-    const anchor = await castAnchor(page);
     log(`  cast anchor tile ${anchor.rx},${anchor.ry}`);
     const at = (dx, dy) => ({ rx: anchor.rx + dx, ry: anchor.ry + dy });
 
@@ -516,7 +539,6 @@ export async function run({ page, config, expect, table, section, log }) {
     // The south-west side of the walled bunker's exit, boxed in with wall
     // sections: retail EmptyBunker asks for the free cell nearest
     // {cell.x-1, cell.y+1}, so these are exactly the cells it wants first.
-    const wallCells = [[-5, 7], [-5, 8], [-4, 8], [-3, 8], [-6, 7], [-6, 8], [-5, 6], [-6, 6]];
     const walls = [];
     for (const [dx, dy] of wallCells) {
         const wall = await spawnOnTile(page, 'NAWALL', ObjectType.Building, at(dx, dy));

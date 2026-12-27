@@ -86,6 +86,8 @@ import {
 import { Coords } from '../../src/game/Coords.ts';
 import { deckOcclusionSource } from '../lib/deckOcclusion.mjs';
 
+export const staging = { free: 'The seam depth control requires a ground tank directly under the water crossing.' };
+
 export const description =
     'A tank on the cell just past a high-bridge head keeps its silhouette, a tank under the deck stays behind it, and driving across the head does not pop';
 
@@ -1238,16 +1240,15 @@ export async function run({ page, context, expect, table, section, log, config }
             return Math.min(Math.abs(value - laneMin), Math.abs(value - laneMax)) <= NEAR_HEAD_TILES;
         };
 
-        // Two round trips, not one. Only ONE of a span's two seam cells has deck
+        // Three round trips for the slower laptop readback. Only ONE of a span's two seam cells has deck
         // standing over it (the sprite is drawn up-screen of its own cell), and a
-        // tank crosses that cell in about nine ticks -- roughly one readback. Two
-        // crossings therefore yield two covered seam samples, and the criterion
-        // wants four; four crossings yield four. The extra legs cost ~10 s.
+        // tank crosses that cell in about nine ticks -- roughly one readback. The
+        // laptop caught one covered sample in four crossings.
         const bankATile = { rx: staged.bankA[0], ry: staged.bankA[1] };
         const bankBTile = { rx: staged.bankB[0], ry: staged.bankB[1] };
-        const legs = [1, 2, 3, 4].map((crossing) => ({
+        const legs = [1, 2, 3, 4, 5, 6].map((crossing) => ({
             crossing,
-            name: `crossing ${crossing} of 4: ${crossing % 2 ? 'bank A -> bank B' : 'back to bank A'}`,
+            name: `crossing ${crossing} of 6: ${crossing % 2 ? 'bank A -> bank B' : 'back to bank A'}`,
             target: crossing % 2 ? bankBTile : bankATile,
         }));
         let sampleIndex = 0;

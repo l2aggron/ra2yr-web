@@ -553,7 +553,7 @@ const reactorPixels = (page, key, spec) => page.evaluate(([name, options]) => {
  */
 async function spawnBlock(page, tile, log) {
     for (const name of BLOCK_CANDIDATES) {
-        const spawned = await spawnOnTile(page, name, ObjectType.Building, tile);
+        const spawned = await spawnOnTile(page, name, ObjectType.Building, tile, { radius: 3 });
         if (spawned.error) {
             log(`  ${name}: ${spawned.error}`);
             continue;

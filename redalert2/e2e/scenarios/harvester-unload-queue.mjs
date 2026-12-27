@@ -27,7 +27,7 @@
 // is in ticks of that rate and printed next to seconds.
 import {
     ObjectType, OrderType, HarvesterStatus,
-    caption, markAction, revealCast, frameCast, spawnOnTile, castAttack, castSelect,
+    caption, markAction, revealCast, frameCast, despawnOwned, spawnOnTile, castAttack, castSelect,
     orFail,
 } from '../lib/game.mjs';
 import { gameSpeedState } from '../lib/browser.mjs';
@@ -49,7 +49,7 @@ const MINER = 'HARV';
  */
 const ATTACKER = 'MTNK';
 /** Cells from the victim the shooter spawns at. */
-const SHOOTER_GAP = 4;
+const SHOOTER_GAP = 3;
 /** Samples the victim is watched after the shooter is removed: its hp must not fall further. */
 const CEASEFIRE_SAMPLES = 3;
 /**
@@ -229,6 +229,7 @@ const queueProbe = () => {
             alive: attacker.isSpawned && !attacker.isDestroyed,
             rx: attacker.tile.rx, ry: attacker.tile.ry,
             hp: attacker.healthTrait.getHitPoints(),
+            attacking: attacker.isSpawned && attacker.unitOrderTrait.getTasks().some(task => task instanceof attacker.e2eAttackTask),
         } : null,
     };
 };
@@ -615,7 +616,9 @@ export async function run({ page, expect, table, section, log }) {
     // The waiting state is manufactured, not hoped for: the act-1 miners have
     // scattered into the ore field by now, so three FRESH full miners go on
     // the first free cells of MINER_LAYOUT and get one Dock order together.
-    // They join `cast.miners` too, so the probe and the freeze detector see them.
+    // The first six have finished their checks and are now mining off camera.
+    await despawnOwned(page, spawnedMiners.map(miner => miner.id));
+    await page.evaluate(() => { window.__e2eCast.miners = []; });
     section('AC-9: a waiting miner under fire keeps its cycle');
     const act2Cells = MINER_LAYOUT.map(([dx, dy]) => ({ rx: eastEdge + dx, ry: geometry.tile.ry + dy }));
     const freeCells = await page.evaluate((cells) => {
@@ -642,7 +645,11 @@ export async function run({ page, expect, table, section, log }) {
         `${ACT2_MINERS} fresh act-2 miners spawned on free MINER_LAYOUT cells`,
         { spawned: reloaded, freeCells });
     const act2Revealed = await revealCast(page, ['refinery', 'act2Miners']);
-    const act2Framed = await frameCast(page, null, { padding: framed.padding });
+    let act2Framed;
+    for (const padding of FRAME_PADDINGS) {
+        act2Framed = await frameCast(page, null, { padding });
+        if (act2Framed.visible) break;
+    }
     expect(act2Revealed.clear, 'the act-2 miners are out of the shroud', act2Revealed.shrouded);
     expect(act2Framed.visible, 'the act-2 miners are on screen', act2Framed);
     await castSelect(page, 'act2Miners');
@@ -688,8 +695,19 @@ export async function run({ page, expect, table, section, log }) {
     };
     let shooter = null;
     const g = SHOOTER_GAP;
-    for (const [dx, dy] of [[g * away.x, g * away.y], [g * away.x, 0], [0, g * (away.y || 1)],
-        [g * away.x, 1], [g * away.x, -1], [(g - 1) * away.x, (g - 1) * (away.y || 1)]]) {
+    for (const [dx, dy] of [[g * away.x, 0], [0, g * (away.y || 1)], [0, -g * (away.y || 1)], [-g * away.x, 0]]) {
+        const clear = await page.evaluate(({ rx, ry, dx, dy, g }) => {
+            const { map } = window.__ra2debug.game;
+            const origin = map.tiles.getByMapCoords(rx, ry);
+            for (let i = 1; i <= g; i++) {
+                const tile = map.tiles.getByMapCoords(rx + i * dx / g, ry + i * dy / g);
+                if (!tile || tile.z !== origin.z || tile.rampType !== 0
+                    || map.getGroundObjectsOnTile(tile).some(obj => !obj.isSmudge()
+                        && !(obj.isOverlay() && obj.isTiberium()))) return false;
+            }
+            return true;
+        }, { rx: victim.rx, ry: victim.ry, dx, dy, g });
+        if (!clear) continue;
         const spawned = await spawnOnTile(page, ATTACKER, ObjectType.Vehicle,
             { rx: victim.rx + dx, ry: victim.ry + dy }, { house: 'enemy' });
         if (spawned.error) { log(`  ${ATTACKER} at +${dx},${dy} from the waiter refused: ${spawned.error}`); continue; }
@@ -698,6 +716,13 @@ export async function run({ page, expect, table, section, log }) {
     }
     expect(shooter !== null, `a ${ATTACKER} could be placed ${SHOOTER_GAP} cells from the waiter`, { victim, away });
     await addToCast(page, 'shooter', shooter.id);
+    await page.evaluate(async () => {
+        const cast = window.__e2eCast;
+        const health = cast.shooter.healthTrait;
+        health.maxHitPoints = 3000;
+        health.setInitialHitPoints(health.maxHitPoints);
+        cast.shooter.e2eAttackTask = (await import('/src/game/gameobject/task/AttackTask.ts')).AttackTask;
+    });
     log(`  shooter ${shooter.name}#${shooter.id} at ${shooter.tile.rx},${shooter.tile.ry}`);
     const revealedAgain = await revealCast(page, ['refinery', 'miners', 'shooter']);
     let framedAgain = await frameCast(page, null, { padding: framed.padding });
@@ -735,7 +760,7 @@ export async function run({ page, expect, table, section, log }) {
                 // for CEASEFIRE_SAMPLES more samples to prove the fire stopped.
                 const removed = await removeShooter(page);
                 log(`  first hit at tick ${row.tick} (hp ${now.hp}); the ${ATTACKER} is removed: ${JSON.stringify(removed)}`);
-            } else if (firstHitTick === null && row.attacker?.alive) {
+            } else if (firstHitTick === null && row.attacker?.alive && !row.attacker.attacking) {
                 // Keep the pressure on until the hit: a unit that lost its
                 // target order idles.
                 await castAttack(page, 'shooter', 'victim');

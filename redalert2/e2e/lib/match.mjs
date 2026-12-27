@@ -319,6 +319,7 @@ export const spawnForce = (page, at, units, key = 'force') => page.evaluate(([ce
                 continue;
             }
             try {
+                game.e2ePlacement?.(unit, tile);
                 game.spawnObject(unit, tile);
             } catch (error) {
                 // Staging refused this tile. Try the next candidate.

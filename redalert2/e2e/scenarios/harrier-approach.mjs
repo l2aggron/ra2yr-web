@@ -28,7 +28,7 @@ export async function run({ page, expect, table, log, config }) {
     });
     const cast = await spawnCast(page, {
         field: ['GAAIRC', ObjectType.Building, 0, 0],
-        target: ['NAPSYA', ObjectType.Building, 14, 0, 'enemy'],
+        target: ['NAPSYA', ObjectType.Building, 14, 0, 'enemy', 4],
     }, { anchor });
     const jet = await page.evaluate(type => {
         const actors = window.__e2eCast;

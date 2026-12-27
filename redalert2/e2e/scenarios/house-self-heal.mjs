@@ -149,18 +149,18 @@ export async function run({ page, config, expect, table, section, log }) {
 
     // Four enemy-owned buildings, registered as cast members so they are
     // revealed and framed with the rest. A site that does not take the
-    // building (terrain) is nudged by a tile or two before the run gives up.
+    // building moves along its column to preserve the eight-cell separation.
     const sites = {
         hospital1: ['CATHOSP', -8, 5], hospital2: ['CATHOSP', -8, 9],
         shop1: ['CAMACH', 12, 5], shop2: ['CAMACH', 12, 9],
     };
-    const nudges = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [2, 0], [-2, 0], [0, 2], [0, -2]];
+    const nudges = [0, 1, -1, 2, -2, 3, -3, 4, -4];
     const placed = {};
     for (const [key, [name, dx, dy]] of Object.entries(sites)) {
         let out = { error: 'no site tried' };
-        for (const [nx, ny] of nudges) {
+        for (const ny of nudges) {
             out = await spawnOnTile(page, name, ObjectType.Building,
-                { rx: anchor.rx + (dx + nx) * sx, ry: anchor.ry + (dy + ny) * sy }, { house: 'enemy' });
+                { rx: anchor.rx + dx * sx, ry: anchor.ry + (dy + ny) * sy }, { house: 'enemy' });
             if (!out.error) break;
         }
         expect(!out.error, `${key} (${name}) is placed for the enemy`, out);

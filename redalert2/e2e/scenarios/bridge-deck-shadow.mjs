@@ -104,6 +104,8 @@ import {
 import { Coords } from '../../src/game/Coords.ts';
 import { SHADOW_REACH_TILE_HEIGHTS } from '../../src/engine/renderable/ShadowCamera.ts';
 
+export const staging = { free: 'The occlusion controls require a land tank and a turret beneath the same span over water.' };
+
 export const description =
     'A tank driving across a high bridge keeps its shadow on the surface it stands on -- the deck while on the bridge, the ground while off it -- and never on the layer below';
 

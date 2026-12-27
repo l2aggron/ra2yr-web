@@ -472,7 +472,7 @@ export async function run({ page, expect, table, section, log }) {
         { ticks: stop.totalTicks, intruders: stopLeg.intruders, health: stopLeg.health });
 
     // AC-15
-    expect(oreLeg.rules.accelerates === true && oreLeg.rules.speedType === SPEED_TRACK && oreLeg.land === 0.7,
+    expect(oreLeg.rules.accelerates === true && oreLeg.rules.speedType === SPEED_TRACK && oreLeg.land === Math.fround(0.7),
         'AC-15: the live rules give APOC Accelerates=yes, SpeedType Track, and ore Track=70 %',
         { rules: oreLeg.rules, land: oreLeg.land });
     expect(oreFar.some((step) => step.target === oreTarget)

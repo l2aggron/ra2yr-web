@@ -132,7 +132,7 @@ const pagesWithoutWebgl = new WeakSet();
  * several game windows at once).
  */
 export async function launch({
-    profile = 'default', log = null, window = config.window, dsf = config.dsf,
+    profile = 'default', country = config.country, log = null, window = config.window, dsf = config.dsf,
     record = true, attempts = 3, resetState = true,
     windowPos = config.windowPos, windowOffset = [0, 0], extraArgs = [],
 } = {}) {
@@ -218,7 +218,7 @@ export async function launch({
             // navigation, which reads as a defect in the scenario.
             await page.goto('about:blank', { waitUntil: 'domcontentloaded', timeout: 15_000 });
             await page.evaluate(() => 1);
-            if (resetState) await resetProfileState(page);
+            if (resetState) await resetProfileState(page, country);
         } catch (error) {
             lastError = error;
             console.log(`  (launch attempt ${attempt + 1} did not come up: `
@@ -264,7 +264,7 @@ export async function launch({
  * is served by the dev middleware and boots nothing, so the clear lands before
  * anything has read a preference.
  */
-async function resetProfileState(page) {
+async function resetProfileState(page, country) {
     await page.goto(pageUrl('gameres/manifest.json'), { waitUntil: 'domcontentloaded', timeout: 15_000 });
     await page.evaluate(([countryKey, country]) => {
         localStorage.clear();
@@ -272,7 +272,7 @@ async function resetProfileState(page) {
         // Everything else is better off at its default; the country is not,
         // because the default IS a die roll (config.country says why).
         localStorage.setItem(countryKey, country);
-    }, [StorageKey.LastPlayerCountry, String(config.country)]);
+    }, [StorageKey.LastPlayerCountry, String(country)]);
 }
 
 /**

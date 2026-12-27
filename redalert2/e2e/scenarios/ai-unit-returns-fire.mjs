@@ -73,7 +73,7 @@ const WINDOW_TICKS = Number(process.env.E2E_RETALIATE_WINDOW_TICKS ?? 720); // 7
 const FRAIDYCAT = 'CIV1';
 const FRAIDYCAT_AT = 8;            // corridor column of the CIV1; the Grizzly stands 4 tiles east
 const FRAIDYCAT_WINDOW_TICKS = 250; // retail's run lasts about 250 frames (300 down to 50)
-const FRAIDYCAT_ROWS = 4;          // rows framed above and below the corridor for the run
+const FRAIDYCAT_ROWS = 8;          // rows framed above and below the corridor for the run
 const PRONE_INFANTRY = 'E1';       // GI: Fraidycat=no, Fearless=no, Crawls=yes (artmd [GISequence] Down=260,2,2)
 const PRONE_AT = 8;                // corridor column of the E1; the Grizzly stands 4 tiles east
 const PRONE_WINDOW_TICKS = 120;    // 0x5200B0 holds it down from 100 to 50: 50 ticks, plus margin

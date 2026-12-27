@@ -299,8 +299,7 @@ export const beamState = (page) => page.evaluate(readBeams);
  * Sample the bands ONE ROW PER GAME TICK, entirely in-page (like
  * `stopWhenOver`): a bridge round-trip per tick cannot keep up with 60 ticks/s
  * at speed 6, and the count assertion is about every tick, not about every
- * quarter second. The loop wakes every 4 ms and records only when
- * `game.currentTick` has moved.
+ * quarter second. Wrap update while observing, including ticks in a single render frame.
  *
  * A row is `{ tick, count, groups, head, tail, ending, phase }` -- the state of
  * the FIRST band (there must never be a second) and the scene-graph group count
@@ -321,39 +320,43 @@ export const beamState = (page) => page.evaluate(readBeams);
  * The function is handed to the page as source and rebuilt there by both
  * `beamCountPerTick` and `attackAndSample`, so the two share one loop.
  */
-const sampleBeams = async (read, game, wanted, waitFor, limit) => {
-    const started = performance.now();
+export const sampleBeams = async (read, game, wanted, waitFor, limit) => {
     const rows = [];
-    let counting = waitFor <= 0;
-    let startTick = -1;
-    let lastTick = -1;
-    while (performance.now() - started < limit + waitFor) {
-        const tick = game.currentTick;
-        if (tick !== lastTick) {
-            lastTick = tick;
-            const state = read();
-            if (!counting) {
-                if (!state.waves.length) {
-                    if (performance.now() - started > waitFor) break;
-                    await new Promise((resolve) => setTimeout(resolve, 4));
-                    continue;
+    const update = game.update;
+    let timer;
+    try {
+        await new Promise((resolve, reject) => {
+            timer = setTimeout(resolve, waitFor || limit);
+            const record = () => {
+                try {
+                    const state = read();
+                    const first = state.waves[0];
+                    if (!rows.length && waitFor) {
+                        if (!first) return;
+                        clearTimeout(timer);
+                        timer = setTimeout(resolve, limit);
+                    }
+                    rows.push({
+                        tick: state.t, count: state.waves.length, groups: state.groups,
+                        head: first?.head ?? null, tail: first?.tail ?? null,
+                        ending: first?.ending ?? null, phase: first?.phase ?? null,
+                    });
+                    if (state.t - rows[0].tick >= wanted) resolve();
+                } catch (error) {
+                    reject(error);
                 }
-                counting = true;
-            }
-            if (startTick < 0) startTick = tick;
-            const first = state.waves[0] ?? null;
-            rows.push({
-                tick: state.t,
-                count: state.waves.length,
-                groups: state.groups,
-                head: first ? first.head : null,
-                tail: first ? first.tail : null,
-                ending: first ? first.ending : null,
-                phase: first ? first.phase : null,
-            });
-            if (tick - startTick >= wanted) break;
-        }
-        await new Promise((resolve) => setTimeout(resolve, 4));
+            };
+            game.update = function (...args) {
+                const result = update.apply(this, args);
+                if (rows.at(-1)?.tick !== game.currentTick
+                    && (!rows.length || game.currentTick - rows[0].tick <= wanted)) record();
+                return result;
+            };
+            record();
+        });
+    } finally {
+        clearTimeout(timer);
+        game.update = update;
     }
     return rows;
 };

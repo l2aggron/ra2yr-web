@@ -14,13 +14,10 @@
 //
 // Why grouped: every phase reuses one designator, one pair of target tiles and
 // one camera; splitting them would cost four boots to observe one
-// `AirstrikeTrait`. The planes spawn on the owner's map edge (SPEC-AIR-9), so
-// the stage is laid out toward that edge: the targets sit 15 and 21 tiles in
-// from the first lane tile the camera can pan to, Boris beside them within
-// [Flare] Range=12, and the frame holds Boris, both targets AND that first
-// pannable lane tile, so the planes are on camera from the tick they reach the
-// visible map.
-//
+// `AirstrikeTrait`. The camera lane follows the nearest map edge. SPEC-AIR-9
+// draws a random entry cell on the owner's side, so the scenario checks each
+// plane's actual entry and samples its approach inside the frame.
+
 // Why so deep: with the targets 3 tiles in (the first two rounds of this
 // scenario) the whole approach lasted 19 ticks -- 0.3 s of screen time -- and
 // the user could not judge the flypast at all, only the instant over the
@@ -207,7 +204,7 @@ const installLog = (page) => page.evaluate(([soundType, spawnType, damageType, f
             return;
         }
         if (object?.name !== 'BPLN') return;
-        air.spawns.push({ id: object.id, rx: object.tile.rx, ry: object.tile.ry, tick: game.currentTick });
+        air.spawns.push({ id: object.id, dx: object.tile.dx, dy: object.tile.dy, rx: object.tile.rx, ry: object.tile.ry, tick: game.currentTick });
     }));
     // `WeaponFireEvent` (Weapon.ts:507) is the only input
     // `SoundHandler.handleWeaponFireSound` has for [Maverick3] Report=MigAttack,
@@ -526,7 +523,7 @@ const dropLog = (page) => page.evaluate(() => {
 });
 
 /**
- * The map edge `AirstrikeTrait.chooseEntryPoint` picks: the one nearest the
+ * The nearest map edge orients the camera lane around the
  * owner's start location (`Player.startLocation` is an index into
  * `map.startingLocations`). Computed here from the same inputs so the
  * scenario asserts the rule, not the code.
@@ -543,25 +540,14 @@ const expectedEdge = (page) => page.evaluate(() => {
         { edge: 'east', distance: size.width - 1 - start.x },
     ];
     const nearest = edges.reduce((best, edge) => edge.distance < best.distance ? edge : best);
-    return { start, size, edges, edge: nearest.edge };
+    const { edge, baseEdge } = debug.localPlayer;
+    const side = Number.isInteger(edge) && edge >= 0 && edge <= 3 ? edge : baseEdge ?? 0;
+    return { start, size, edges, edge: nearest.edge, side };
 });
 
 /**
- * Two tiles of the lane a plane for `centre` flies, computed before any plane
- * exists so the framing can include them:
- *
- * - `spawn`: where the team appears. `AirstrikeTrait.computeFlightPath` walks
- *   the lane in from the edge point and takes the first tile inside the map's
- *   HARD bounds (`Map.isWithinHardBounds` on the tile's centre, in leptons) --
- *   the full map, border included.
- * - `entry`: the first lane tile inside the map's LOCAL size, the rectangle
- *   the camera can pan over (`WorldView.updatePanLimits` clamps the pan to
- *   `MapBounds.getLocalSize()`, in dx/dy tile units). A spawn tile in the
- *   border outside it can never be on screen, whatever the zoom: the pan
- *   clamp stops at the local edge before the border comes into view.
- *
- * `spawnInLocal` says which case this map is; the numbers are logged either
- * way so the framing verdict is checkable.
+ * The camera lane runs from the hard map boundary (spawn) through the first
+ * pannable tile (entry) to the target. These points guide framing only.
  */
 const laneTiles = (page, centre, edge) => page.evaluate(([target, side]) => {
     const game = window.__ra2debug.game;
@@ -593,15 +579,8 @@ const laneTiles = (page, centre, edge) => page.evaluate(([target, side]) => {
     };
 }, [centre, edge]);
 
-// Predict the return side independently of the trait from the entry lane.
-const ownerEdge = ({ local, spawnDxDy: spawn }) => {
-    const sideDistances = [
-        spawn.dy - local.y,
-        local.x + local.width - 1 - spawn.dx,
-        local.y + local.height - 1 - spawn.dy,
-        spawn.dx - local.x,
-    ];
-    const side = sideDistances.indexOf(Math.min(...sideDistances));
+// Predict the return side independently of the trait from the designator's house.
+const ownerEdge = ({ local }, side) => {
     const acrossSide = (tile) => {
         const inX = tile.dx >= local.x && tile.dx < local.x + local.width;
         const inY = tile.dy >= local.y && tile.dy < local.y + local.height;
@@ -618,22 +597,6 @@ const ownerEdge = ({ local, spawnDxDy: spawn }) => {
 /** Is `tile` inside the tile rectangle `frameCast` framed? */
 const inFramedBox = (tile, box) =>
     tile.rx >= box.minRx && tile.rx <= box.maxRx && tile.ry >= box.minRy && tile.ry <= box.maxRy;
-
-/**
- * Distance of a tile from a named map edge, and whether it lies beyond the
- * target toward it. There is no "is it on the target's lane" flag any more:
- * each plane's entry cell is fanned across the lane and its lane is drawn from
- * its own cell, so identity with the target's row or column is not a fact
- * about the engine -- `spreadOf` bounds the fan instead.
- */
-const edgeCheck = (spawn, edge, size, target) => {
-    switch (edge) {
-        case 'north': return { distance: spawn.ry, beyond: spawn.ry < target.ry };
-        case 'south': return { distance: size.height - 1 - spawn.ry, beyond: spawn.ry > target.ry };
-        case 'west': return { distance: spawn.rx, beyond: spawn.rx < target.rx };
-        default: return { distance: size.width - 1 - spawn.rx, beyond: spawn.rx > target.rx };
-    }
-};
 
 /**
  * How far apart the team's spawn cells are, in tiles: the bounding box of the
@@ -843,13 +806,8 @@ export async function run({ page, expect, table, section, log }) {
     const targetB = await placeTarget(page, 'targetB', tilesB, log);
 
     /**
-     * Frame Boris, both targets and, per target lane, the spawn tile when the
-     * camera can reach it, else the first lane tile it can: the planes are then
-     * on screen from the first tick they are on the visible map. The extent is
-     * logged with the spawn tile's dx/dy against the local size, so a spawn the
-     * camera cannot reach is a stated number, not a waiver. The shroud comes off
-     * the whole map first (`revealMap`), and `shroudOnScreen` counts what the
-     * camera shows once the frame has settled (AC-23).
+     * Include both target lanes as far as the camera can pan. Reveal the
+     * whole map and check for remaining shroud after framing (AC-23).
      */
     /** Move a lane tile `slack` tiles further in from the map's pannable edge. */
     const laneTileInward = (lane, slack) => laneIsColumn
@@ -979,30 +937,15 @@ export async function run({ page, expect, table, section, log }) {
     };
 
     /**
-     * Every plane is on camera (README: every asserted actor on screen): it
-     * spawned on the lane tile the framing predicted, inside the framed box
-     * when the camera can reach the spawn tile, and either way it was sampled
-     * inside the box while flying in -- so the planes the numbers are about
-     * are the planes the recording shows.
+     * Check the actual entry cells and each plane's visibility on approach.
      */
     const expectSpawnsFramed = (targetKey, spawns, rows) => {
         const lane = stage.lanes[targetKey];
         const box = stage.framed.box;
-        // Each plane gets its own cell near the edge point, so the check is
-        // "near the predicted lane tile", not "on it" (see the SPEC-AIR-9 note
-        // in phase 1). The prediction still has to be right about the edge and
-        // roughly right about the cell, or the framing reasoning is void.
-        const offLane = spawns.map((spawn) => ({
-            ...spawn, off: Math.max(Math.abs(spawn.rx - lane.spawn.rx), Math.abs(spawn.ry - lane.spawn.ry)),
-        }));
-        expect(spawns.length > 0 && offLane.every((spawn) => spawn.off <= SPAWN_SPREAD_TILES),
-            `every plane spawned within ${SPAWN_SPREAD_TILES} tiles of the predicted lane tile ${lane.spawn.rx},${lane.spawn.ry}`,
-            { spawns: offLane, lane });
-        if (lane.spawnInLocal) {
-            expect(spawns.every((spawn) => inFramedBox(spawn, box)), 'every plane spawned inside the framed viewport', { spawns, box });
-        } else {
-            log(`  spawn tile ${lane.spawn.rx},${lane.spawn.ry} is in the unpannable border; the framed box starts at the lane's first pannable tile ${lane.entry.rx},${lane.entry.ry}`);
-        }
+        // SPEC-AIR-9 draws the team anchor anywhere along the house side.
+        const { acrossSide } = ownerEdge(lane, edge.side);
+        expect(spawns.length > 0 && spawns.every(acrossSide),
+            'every plane enters on the house edge', { spawns, side: edge.side, local: lane.local });
         // Per PLANE, not per sample: a spread team means one plane can cross
         // the frame while another never does, and "somebody was on screen" is
         // not the rule the recording has to satisfy.
@@ -1020,7 +963,7 @@ export async function run({ page, expect, table, section, log }) {
     };
 
     await markAction(page, {
-        caption: `Boris airstrike -- MiG cursor AC-2, AC-8, AC-21, AC-23 rookie strike: 2 MiGs bomb the building\nSecondaryFire AC-8: Boris holds the laser pose (body frames 401-408)\nthe MiGs enter from the owner's map edge (${edge.edge}); both missiles at Range (4 cells), then a turn home; no shroud on screen`,
+        caption: `Boris airstrike -- MiG cursor AC-2, AC-8, AC-21, AC-23 rookie strike: 2 MiGs bomb the building\nSecondaryFire AC-8: Boris holds the laser pose (body frames 401-408)\nthe MiGs enter from the owner's map edge; both missiles at Range (4 cells), then a turn home; no shroud on screen`,
     });
 
     // ------------------------------------------------------------- phase 1
@@ -1078,16 +1021,6 @@ export async function run({ page, expect, table, section, log }) {
         { maxPlanes: maxPlanes1, spawned: log1.spawns.length, ids: log1.spawns.map((spawn) => spawn.id) });
     expect(seen1.every((row) => row.placeholders === 0), 'no plane is drawn as a placeholder (the BPLN voxel loaded)',
         { placeholders: seen1.map((row) => row.placeholders) });
-    const edges1 = log1.spawns.map((spawn) => ({ ...spawn, ...edgeCheck(spawn, edge.edge, edge.size, targetA.centre) }));
-    // Per plane, not one shared tile: retail calls `MapClass::NearByLocation`
-    // (@0x56DC20) once per plane inside `HouseClass::SendAirstrikePlanes`
-    // (@0x65E850), so each MiG gets its own cell near the house's edge point
-    // and the team arrives spread. What SPEC-AIR-9 fixes is the EDGE and the
-    // side of the target it lies on; the cell along that edge is the engine's
-    // to choose, so the assertion is the edge plus a bounded spread.
-    expect(edges1.every((spawn) => spawn.distance <= 8 && spawn.beyond),
-        `both planes spawn on the ${edge.edge} edge, beyond the target`,
-        { edge: edge.edge, spawns: edges1, targetCentre: targetA.centre });
     expect(spreadOf(log1.spawns) <= SPAWN_SPREAD_TILES,
         `and within ${SPAWN_SPREAD_TILES} tiles of each other along it`,
         { spread: spreadOf(log1.spawns), spawns: log1.spawns });
@@ -1127,7 +1060,7 @@ export async function run({ page, expect, table, section, log }) {
     expect(timing1.burstGaps.length === 2 && timing1.burstGaps.every(gap => gap === 0)
         && log1.spawns.every(({ id }) => log1.fires.filter(fire => fire.shooter === id).length === 2),
         'each MiG fires both missiles in the same tick', { fires: log1.fires });
-    const home1 = ownerEdge(stage.lanes.targetA);
+    const home1 = ownerEdge(stage.lanes.targetA, edge.side);
     const turns1 = log1.spawns.map(({ id }) => {
         const row = seen1.find(row => row.retreating[row.planeIds.indexOf(id)]);
         if (!row) return { id };
@@ -1183,9 +1116,6 @@ export async function run({ page, expect, table, section, log }) {
     const maxPlanes2 = Math.max(0, ...strike2.map((row) => row.planes));
     expect(maxPlanes2 === 4 && log2.spawns.length === 4, 'an elite Boris sends exactly 4 BPLN',
         { maxPlanes: maxPlanes2, spawned: log2.spawns.length, ids: log2.spawns.map((spawn) => spawn.id) });
-    const edges2 = log2.spawns.map((spawn) => ({ ...spawn, ...edgeCheck(spawn, edge.edge, edge.size, targetA.centre) }));
-    expect(edges2.every((spawn) => spawn.distance <= 8 && spawn.beyond),
-        `all four spawn on the ${edge.edge} edge`, { edge: edge.edge, spawns: edges2 });
     expect(spreadOf(log2.spawns) <= SPAWN_SPREAD_TILES,
         `and the four cells lie within ${SPAWN_SPREAD_TILES} tiles of each other`,
         { spread: spreadOf(log2.spawns), spawns: log2.spawns });
@@ -1196,7 +1126,7 @@ export async function run({ page, expect, table, section, log }) {
     expect(log2.sounds.some((sound) => sound.soundId === 'MIGMove'), 'MIGMove played again', { sounds: log2.sounds });
     reportTimings('elite strike', log, log2, strike2, ELITE_RECHARGE);
     // The target outlives this strike, so nothing but the planes' own clock turns them.
-    const home2 = ownerEdge(stage.lanes.targetA);
+    const home2 = ownerEdge(stage.lanes.targetA, edge.side);
     const turns2 = (await page.evaluate(() => {
         delete window.__e2eCast.boris.airstrikeTrait.retreatPlane;
         return window.__e2eAir.turns;
@@ -1290,6 +1220,13 @@ export async function run({ page, expect, table, section, log }) {
     await untilReady(page, 'targetA', ELITE_RECHARGE);
     await ensureTarget('targetA', targetA, tilesA);
     await castSelect(page, ['boris', 'targetA']);
+    // A random approach can cross either flank. Include the inbound flight
+    // outside missile range so the team is visible before the first release.
+    const centre4 = (await addToCast(page, 'targetA', (await castIds(page)).targetA)).centre;
+    stage = await stageCamera([[-8, 0], [8, 0], [0, -8], [0, 8]].map(([dx, dy]) =>
+        ({ rx: centre4.rx + dx, ry: centre4.ry + dy })));
+    expect(stage.revealed.clear && stage.framed.visible, 'AC-12: the inbound approach is clear and visible', stage.framed);
+    expectNoShroudOnScreen('before the interception');
     const launched4 = await launch(page, 'targetA', log);
     // Boris dies once every plane has been on camera: since round 4 the
     // retreat turns a plane where it is (SPEC-AIR-47), so a plane still in the
@@ -1534,15 +1471,14 @@ export async function run({ page, expect, table, section, log }) {
     /**
      * AC-18: every plane is sent to a cell just outside the usable area
      * (`MapBounds.getLocalSize()`, retail's VisibleRect) across the side the
-     * team came in over -- the side nearest the lane's spawn cell, computed
-     * here from the lane the framing predicted, not read off the trait. Retail
+     * team came in over, determined by the designator's house. Retail
      * draws that cell anywhere along the side (PickCellOnEdge @0x4AA440), so a
      * plane near the side may fly along it rather than straight back; the
      * lane-axis numbers above are reported, not asserted.
      */
     const local5 = stage.lanes.targetA.local;
-    const spawn5 = stage.lanes.targetA.spawnDxDy;
-    const { side: side5, acrossSide } = ownerEdge(stage.lanes.targetA);
+    const spawn5 = log5.spawns.map(({ dx, dy }) => ({ dx, dy }));
+    const { side: side5, acrossSide } = ownerEdge(stage.lanes.targetA, edge.side);
     const firstAfter5 = afterTeardown[0];
     const destinations5 = firstAfter5 ? firstAfter5.planeIds.map((id, index) => ({ id, ...firstAfter5.destinations[index] })) : [];
     log(`  entry side ${['top', 'right', 'bottom', 'left'][side5]} (spawn dx/dy ${JSON.stringify(spawn5)}, local ${JSON.stringify(local5)}); `

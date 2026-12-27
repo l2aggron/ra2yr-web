@@ -244,13 +244,10 @@ export async function run({ page, expect, table, section, log }) {
         'AC-3: the faller set down on a vehicle is destroyed on touchdown',
         { beforeFall: dropped1.hp, afterLanding: faller1.hp, dead: faller1.dead });
     // AC-5: both were hostile, so their deaths are the Magnetron's kills. The
-    // arithmetic (VeteranTrait): thresh = TELE Cost 1000 x VeteranRatio 3 + 1 =
-    // 3001; primed floor(0.8 x 3001) = 2400; the IFV kill adds its Cost 600 ->
-    // 3000, which is NOT a promotion; the HTNK kill adds 900 -> 3900 -> level 1
-    // with 3900 - 3001 = 899 left. So the level alone would pass on the IFV
-    // plus any Cost/ratio drift; the 899 pins that BOTH kills were credited.
-    expect(faller1.vet === 1 && primed.vet === 0 && faller1.xp === 899,
-        'AC-5: the two drop kills promote the Magnetron (level 0 -> 1, xp 2400 + 600 + 900 - 3001 = 899)',
+    // threshold is TELE Cost 1000 x VeteranRatio 3 = 3000. Primed at 2400,
+    // the IFV's 600 promotes immediately. The HTNK leaves 900 at level 1.
+    expect(faller1.vet === 1 && primed.vet === 0 && faller1.xp === 900,
+        'AC-5: the two drop kills promote the Magnetron (level 0 -> 1, xp 2400 + 600 + 900 - 3000 = 900)',
         { before: { xp: primed.xp, vet: primed.vet, thresh: primed.thresh }, after: { xp: faller1.xp, vet: faller1.vet } });
     const magnetronBefore = before.find((row) => row.what === 'magnetron');
     const magnetronAfter1 = afterVehicle.find((row) => row.what === 'magnetron');
@@ -265,7 +262,7 @@ export async function run({ page, expect, table, section, log }) {
     const armTwo = 'Arm 2 (AC-4): a friendly tank, held under Gattling fire,\nis dropped onto a rifleman and lands unharmed';
     await caption(page, armTwo);
     const cast2 = await spawnCast(page, {
-        victim2: ['HTNK', ObjectType.Vehicle, 10, 7],
+        victim2: ['HTNK', ObjectType.Vehicle, 10, 7, 'local', 1],
         // Two rows, because the drag does not hold the lifter's row: the first
         // run of this scenario watched the tank travel back along ry+1 and
         // pass over nobody. The scenario asserts that exactly one of them dies

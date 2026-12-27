@@ -77,6 +77,8 @@ import {
 } from '../../src/engine/renderable/ShadowCamera.ts';
 import { shadowReachDepth } from '../../src/engine/gfx/material/ReachLimitedShadowMaterial.ts';
 
+export const staging = { free: 'The shadow census compares every hull on the same land baseline, including ships.' };
+
 export const description =
     'The shadow reach gives a caster exactly the height it claims: the sweep threshold over the caster geometric height is 1.00 for casters of three different heights';
 

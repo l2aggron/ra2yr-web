@@ -113,7 +113,7 @@ const COLUMNS = ['t', 'tick', 'drained', 'houseDrained', 'power', 'houseOutput',
  * Returns the disc's id.
  */
 async function attachDisc(page, plant) {
-    const disc = orFail(await spawnOnTile(page, 'DISK', ObjectType.Vehicle, plant.tile), 'spawn DISK');
+    const disc = orFail(await spawnOnTile(page, 'DISK', ObjectType.Vehicle, plant.tile, { radius: 4 }), 'spawn DISK');
     const started = await page.evaluate(([plantId, discId, enemyName]) => {
         const debug = window.__ra2debug;
         const game = debug.game;

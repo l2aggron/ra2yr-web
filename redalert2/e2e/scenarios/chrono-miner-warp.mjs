@@ -23,6 +23,8 @@ import { BuildStatus } from '../../src/game/gameobject/BuildStatus.ts';
 
 export const map = 'bayopigs.map';
 
+export const staging = { free: 'The blocked warp test requires an MTNK inside the refinery foundation on its exact unloading pad.' };
+
 export const description =
     'Chrono Miner (5.5ah): full, it warps from the ore onto the pad and drives back (AC-6); a blocked '
     + 'pad sends it to a waiting cell off the exits, where it stands (AC-2, AC-3); freed, it warps on (AC-1)';

@@ -102,6 +102,7 @@ export const spawnForEnemy = (page, name, objectType, { minRing = 3, maxRing = 1
                 const object = game.createObject(type, typeName);
                 try {
                     game.changeObjectOwner(object, enemy);
+                    game.e2ePlacement?.(object, tile);
                     game.spawnObject(object, tile);
                     return {
                         id: object.id, name: object.name, enemy: enemy.name,
@@ -123,15 +124,16 @@ export const spawnForEnemy = (page, name, objectType, { minRing = 3, maxRing = 1
 
 /**
  * Spawn an object on an exact tile for `house` -- 'local' or 'enemy', the first
- * hostile combatant. Returns its id.
+ * hostile combatant. A positive radius permits the nearest legal alternative.
+ * Returns the id and actual tile.
  *
  * A building takes the `createObject` + `changeObjectOwner` route rather than
  * `createUnitForPlayer`, which throws for anything but an aircraft, vehicle or
  * infantry (`Game.ts:549`); it lands in `BuildStatus.BuildUp`, so the buildup
  * sequence a scenario may want to watch really plays.
  */
-export const spawnOnTile = (page, name, objectType, tile, { house = 'local' } = {}) =>
-    page.evaluate(([unitName, type, rx, ry, owner]) => {
+export const spawnOnTile = (page, name, objectType, tile, { house = 'local', radius = 0 } = {}) =>
+    page.evaluate(([unitName, type, rx, ry, owner, search]) => {
         const debug = window.__ra2debug;
         const game = debug.game;
         const player = owner === 'local'
@@ -151,14 +153,15 @@ export const spawnOnTile = (page, name, objectType, tile, { house = 'local' } = 
             unit = game.createUnitForPlayer(rules, player);
         }
         try {
-            game.spawnObject(unit, target);
+            const spot = game.e2ePlacement?.(unit, target, search) ?? target;
+            game.spawnObject(unit, spot);
         } catch (error) {
             unit.owner.removeOwnedObject(unit);
             unit.dispose();
             return { error: `could not spawn ${unitName}: ${error}` };
         }
-        return { id: unit.id, name: unit.name, house: player.name, tile: { rx, ry } };
-    }, [name, objectType, tile.rx, tile.ry, house]);
+        return { id: unit.id, name: unit.name, house: player.name, tile: { rx: unit.tile.rx, ry: unit.tile.ry } };
+    }, [name, objectType, tile.rx, tile.ry, house, radius]);
 
 /**
  * Spawn an overlay (a wall section, say) on each of `tiles` (`[{ rx, ry }]`),
@@ -193,7 +196,7 @@ export const overlaysOnTile = (page, tile) => page.evaluate(([rx, ry]) => {
  * `window.__e2eCast` -- the sim objects never cross the bridge, so scenarios
  * address them by key afterwards.
  *
- * `cast` is `{ key: [rulesName, objectType, dx, dy, house?], ... }`; a value
+ * `cast` is `{ key: [rulesName, objectType, dx, dy, house?, radius?], ... }`; a value
  * that is an array of such tuples becomes an array of units under that key.
  * `house` is `'local'` (default) or `'enemy'` -- the first hostile combatant,
  * resolved the way `spawnOnTile` does -- for a victim whose kill has to score.
@@ -226,7 +229,7 @@ export const spawnCast = (page, cast, { anchor = null, merge = false, freeze = [
         enemy: game.playerList.getCombatants().find((candidate) =>
             candidate !== me && !candidate.isObserver && !game.alliances.areAllied(candidate, me)),
     };
-    const make = ([unitName, type, dx, dy, house = 'local']) => {
+    const make = ([unitName, type, dx, dy, house = 'local', radius = 0]) => {
         const player = houses[house];
         if (!player) throw new Error(`no ${house} house in this skirmish`);
         const tile = game.map.tiles.getByMapCoords(origin.rx + dx, origin.ry + dy);
@@ -240,7 +243,7 @@ export const spawnCast = (page, cast, { anchor = null, merge = false, freeze = [
             unit = game.createUnitForPlayer(rules, player);
         }
         try {
-            game.spawnObject(unit, tile);
+            game.spawnObject(unit, radius ? game.e2ePlacement(unit, tile, radius) : tile);
         } catch (error) {
             unit.owner.removeOwnedObject(unit);
             unit.dispose();

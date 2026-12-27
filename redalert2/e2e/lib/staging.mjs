@@ -63,9 +63,12 @@ function placementError(game, object, tile, startCellAt) {
     // deck. Leave that case open until startCellAt supports a layer argument.
     if (deck && !bridge) return;
     let world = game;
-    if (bridge) {
+    const overlay = bridge ?? map.tileOccupation.getBridgeOverlayOnTile?.(tile);
+    if (overlay) {
         const ground = map.getGroundObjectsOnTile(tile);
-        const layer = ground.filter(obj => obj !== bridge && !!obj.onBridge === deck);
+        // Terrain treats the bridge and its support overlays as the surface.
+        const layer = ground.filter(obj => obj !== overlay && !!obj.onBridge === deck
+            && !(obj.isOverlay?.() && (obj.isBridge?.() || obj.isBridgePlaceholder?.())));
         world = { map: {
             tiles: map.tiles, mapBounds: map.mapBounds,
             getGroundObjectsOnTile: () => layer,
@@ -84,8 +87,29 @@ function placementError(game, object, tile, startCellAt) {
 }
 
 export function guardSpawns(game, startCellAt, { name, mode, free }, report = console.log) {
-    if (installed.has(game) || (typeof free === 'string' && free.trim())) return;
+    if (installed.has(game)) return;
+    const exempt = typeof free === 'string' && free.trim();
     installed.add(game);
+    // Candidate searches must reject the same cells in report and enforce mode.
+    game.e2ePlacement = (object, origin, radius = 0) => {
+        // An exempt scene can request an exact overlap and still search for legal neighbours.
+        if (exempt && radius === 0) return origin;
+        if (!object.isBuilding() && (!(object.isVehicle() || object.isInfantry())
+            || object.rules.speedType === SpeedType.Winged)) return origin;
+        const reason = placementError(game, object, origin, startCellAt);
+        if (!reason) return origin;
+        for (let r = 1; r <= radius; r++) {
+            for (let dx = -r; dx <= r; dx++) {
+                for (let dy = -r; dy <= r; dy++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+                    const tile = game.map.tiles.getByMapCoords(origin.rx + dx, origin.ry + dy);
+                    if (tile && !placementError(game, object, tile, startCellAt)) return tile;
+                }
+            }
+        }
+        throw new Error(`${object.name} at ${origin.rx},${origin.ry}: ${reason}`);
+    };
+    if (exempt) return;
     const spawn = game.spawnObject;
     game.spawnObject = function (object, tile) {
         const checked = object.isBuilding() || ((object.isVehicle() || object.isInfantry())

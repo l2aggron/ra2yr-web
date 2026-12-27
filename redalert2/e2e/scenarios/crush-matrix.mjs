@@ -734,7 +734,7 @@ export async function run({ page, expect, section, log, table }) {
             {
                 bfrt: ['BFRT', ObjectType.Vehicle, 0, 4],
                 fv: ['FV', ObjectType.Vehicle, 5, 4, 'enemy'],
-                pax: ['E1', ObjectType.Infantry, 5, 4, 'enemy'],
+                pax: ['E1', ObjectType.Infantry, 5, 5, 'enemy'],
             }, ['bfrt', 'fv', 'pax'], [at(11, 4)]);
         // Board the rifleman with the engine's own limbo call, the way EnterTransportTask does.
         const loaded = await page.evaluate(() => {

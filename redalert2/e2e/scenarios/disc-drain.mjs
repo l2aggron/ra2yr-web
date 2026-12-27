@@ -263,7 +263,8 @@ const castAnchor = (page) => page.evaluate(() => {
         rx: anchor.tile.rx - local.x, ry: anchor.tile.ry - local.y,
     };
     return {
-        rx: anchor.tile.rx, ry: anchor.tile.ry,
+        // Leave room below the southern foundations when the camera clamps.
+        rx: anchor.tile.rx, ry: anchor.tile.ry - (room.ry > local.height / 2 ? 4 : 0),
         local: { x: local.x, y: local.y, width: local.width, height: local.height },
         sx: room.rx > local.width - room.rx ? -1 : 1,
         sy: room.ry > local.height - room.ry ? -1 : 1,
@@ -615,8 +616,8 @@ export async function run({ page, config, expect, table, section, log }) {
         + `stage laid out toward ${anchor.sx > 0 ? '+x' : '-x'} ${anchor.sy > 0 ? '+y' : '-y'}`);
 
     const cast = await spawnCast(page, {
-        discA: ['DISK', ObjectType.Vehicle, anchor.sx * 2, anchor.sy * -2],
-    });
+        discA: ['DISK', ObjectType.Vehicle, anchor.sx * 2, anchor.sy * -2, 'local', 2],
+    }, { anchor });
     log(`  cast ${JSON.stringify(cast)}`);
 
     // Four enemy buildings on ONE house, so the house-wide rule of
@@ -630,7 +631,7 @@ export async function run({ page, config, expect, table, section, log }) {
     ];
     const built = {};
     for (const [key, name, tile] of wanted) {
-        const spawned = orFail(await spawnOnTile(page, name, ObjectType.Building, tile, { house: 'enemy' }),
+        const spawned = orFail(await spawnOnTile(page, name, ObjectType.Building, tile, { house: 'enemy', radius: 4 }),
             `spawn ${name}`);
         built[key] = await addToCast(page, key, spawned.id);
         orFail(await reveal(page, spawned.tile, 6), `reveal ${name}`);
@@ -660,8 +661,7 @@ export async function run({ page, config, expect, table, section, log }) {
     const discBCast = await addToCast(page, 'discB', discB.id);
     // The tile it actually came down on, in `discProbe`'s own `rx,ry` form:
     // AC-6's "never moved" half is asserted against this, not against the tile
-    // that was asked for -- `spawnOnTile` echoes its own argument back, while
-    // `addToCast` reads `object.tile` off the live object.
+    // that was asked for.
     const idleBTile = `${discBCast.tile.rx},${discBCast.tile.ry}`;
     log(`  discB#${discB.id} parked at ${idleBTile}, one tile off the plant`);
 
@@ -689,7 +689,7 @@ export async function run({ page, config, expect, table, section, log }) {
     log(`  revealed ${JSON.stringify(revealed)}`);
     expect(revealed.clear, 'every cast member of the drain stage is out of the shroud', revealed);
 
-    const framed = await frameCast(page);
+    const framed = await frameCast(page, null, { padding: 0.72 });
     log(`  framed ${JSON.stringify(framed)}`);
     expect(framed.fits, 'the whole stage fits the viewport at the zoom that took', framed);
     // `visible` is the criterion, not `fits`: a map-edge clamp on the camera pan

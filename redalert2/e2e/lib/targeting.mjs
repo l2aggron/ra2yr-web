@@ -115,20 +115,32 @@ export const installProbe = (page, corridor = 20) => page.evaluate((length) => {
     window.__aq = api;
 
     const base = me.getOwnedObjects()[0];
-    const free = (rx, ry) => {
-        const tile = api.tile(rx, ry);
-        return !!tile && !game.map.tileOccupation.getObjectsOnTile(tile).length
-            && game.map.terrain.getPassableSpeed(tile, base.rules.speedType, false, false) > 0;
-    };
+    // Keep the midpoint away from the camera clamp at the map boundary.
+    const local = game.map.mapBounds.getLocalSize();
+    let best;
+    let nearest = Infinity;
     for (let dy = -20; dy <= 20; dy++) {
         for (let dx = -20; dx <= 20; dx++) {
             const rx = base.tile.rx + dx;
             const ry = base.tile.ry + dy;
-            let ok = true;
-            for (let k = -1; k <= length; k++) if (!free(rx + k, ry)) { ok = false; break; }
-            if (ok) return { rx, ry, enemy: enemy.name };
+            const mid = api.tile(rx + Math.floor(length / 2), ry);
+            if (!mid) continue;
+            const distance = Math.hypot(mid.dx - local.x - local.width / 2, mid.dy - local.y - local.height / 2);
+            if (distance >= nearest) continue;
+            let k = -1;
+            for (; k <= length; k++) {
+                const tile = api.tile(rx + k, ry);
+                if (!tile || tile.z !== mid.z || tile.rampType !== 0
+                    || game.map.tileOccupation.getObjectsOnTile(tile).length
+                    || !(game.map.terrain.getPassableSpeed(tile, base.rules.speedType, false, false) > 0)) break;
+            }
+            if (k > length) {
+                best = { rx, ry, height: mid.z, enemy: enemy.name };
+                nearest = distance;
+            }
         }
     }
+    if (best) return best;
     throw new Error('no free corridor near the start position');
 }, corridor);
 

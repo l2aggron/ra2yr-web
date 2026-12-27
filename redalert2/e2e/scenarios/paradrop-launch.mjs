@@ -1,6 +1,6 @@
 // house-map-edge AC-5 / AC-6. Speed 6, 60 ticks per second.
 import { toSkirmish } from '../lib/browser.mjs';
-import { ObjectType, spawnCast, revealCast, frameCast, markAction, caption } from '../lib/game.mjs';
+import { EventType, ObjectType, spawnCast, revealCast, frameCast, markAction, caption } from '../lib/game.mjs';
 import { arm, dropMode } from '../lib/superweapon.mjs';
 
 export const boot = 'menu';
@@ -54,7 +54,7 @@ const findArea = page => page.evaluate(async ([infantry, aircraft]) => {
     throw new Error(`No flat empty foot-passable square of side ${2 * half + 1} near the start`);
 }, [ObjectType.Infantry, ObjectType.Aircraft]);
 
-const launch = (page, target, special) => page.evaluate(async ([{ rx, ry }, name]) => {
+const launch = (page, target, special) => page.evaluate(async ([{ rx, ry }, name, spawnType]) => {
     const { SuperWeaponsTrait } = await import('/src/game/trait/SuperWeaponsTrait.ts');
     const { StanceType } = await import('/src/game/gameobject/infantry/StanceType.ts');
     const { game, localPlayer: player } = window.__ra2debug;
@@ -74,10 +74,8 @@ const launch = (page, target, special) => page.evaluate(async ([{ rx, ry }, name
     };
     const planes = new Map();
     const men = new Map();
-    const spawn = game.spawnObject;
     const update = game.update;
-    game.spawnObject = function (obj, cell) {
-        spawn.call(this, obj, cell);
+    const unsubscribe = game.events.subscribe(spawnType, ({ gameObject: obj }) => {
         if (obj.owner === player && obj.name === 'PDPLANE') {
             const { dx, dy } = obj.tile;
             const cargo = [...obj.transportTrait.units];
@@ -86,7 +84,7 @@ const launch = (page, target, special) => page.evaluate(async ([{ rx, ry }, name
             for (const man of cargo) men.set(man, { name: man.name, plane: obj.id });
         }
         if (men.has(obj) && obj.stance === StanceType.Paradrop) men.get(obj).drop = game.currentTick;
-    };
+    });
     // Game.update increments currentTick after the simulation work.
     game.update = function () {
         const tick = game.currentTick;
@@ -110,14 +108,14 @@ const launch = (page, target, special) => page.evaluate(async ([{ rx, ry }, name
     window.__pdLaunch = {
         read: () => ({ tick: game.currentTick, planes: [...planes.values()], men: [...men.values()] }),
         stop() {
-            game.spawnObject = spawn;
+            unsubscribe();
             game.update = update;
             delete window.__pdLaunch;
         },
     };
     game.traits.get(SuperWeaponsTrait).activateSuperWeapon(game.rules.getSuperWeapon(name).type, player, game, tile);
     return { side, bounds: { x, y, width, height }, target: { rx, ry } };
-}, [target, special]);
+}, [target, special, EventType.ObjectSpawn]);
 
 async function until(page, missing, ready) {
     const deadline = Date.now() + 90000;

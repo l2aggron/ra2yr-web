@@ -26,11 +26,9 @@
 //     A  deck on,  shadow on      B  deck on,  shadow off
 //     C  deck off, shadow on      D  deck off, shadow off
 // `mask` = B differs from D: the deck sprites' own pixels. AC-8 counts the
-// mask pixels inside the silhouette (all eight neighbours in the mask) where
-// A differs from B at all; silhouette pixels are reported apart, because the
-// multisampled resolve blends a partly covered edge pixel with the ground
-// behind it (measured 2026-11-25 before the split: 30 changed px out of
-// 189174 mask px). AC-7 counts pixels outside the mask
+// mask pixels where A differs from B at all. The renders go to a single-sample
+// target, because the canvas blends edge pixels and seams with the ground
+// behind them, by a pattern that depends on the GPU. AC-7 counts pixels outside the mask
 // where A is darker than B. A fifth render (deck off, shadow on, depth test
 // off) says how much of the shadow the depth test cuts: bank terrain in front
 // of the riverbed hides it, which is what retail's ZRead does.
@@ -61,8 +59,6 @@ const DARK_THRESHOLD = 8;
 /** AC-7's floor at 67.1 device px per tile (zoom 2, dpr 1), scaled by (tilePx / 67.1)^2. */
 const MIN_SHADOW_PX = 200;
 const REFERENCE_TILE_PX = 67.1;
-// Twice the 30 edge px measured at 55.9 px per tile, rescaled to the reference tile.
-const MAX_DECK_EDGE_PX = 72;
 /** One tile along x projects to (30, 15) game px: the zoom-1 length of a tile. */
 const GAME_TILE_PX = Math.hypot(30, 15);
 const ANCHOR_TOLERANCE_PX = 1;
@@ -180,7 +176,6 @@ const spanReadback = (page, options) => page.evaluate(({ threshold, leptonsPerTi
     const worldScene = debug.worldScene;
     const scene = worldScene.scene;
     const camera = worldScene.camera;
-    const gl = three.getContext();
     const Vector3 = camera.position.constructor;
     // `computeSceneViewport` (Renderer.ts:89-107), reproduced as in
     // bridge-deck-shadow.mjs: a page.evaluate source string takes no imports.
@@ -237,19 +232,22 @@ const spanReadback = (page, options) => page.evaluate(({ threshold, leptonsPerTi
     const wasShadow = shadows.map((m) => m.visible);
     const shadowMaterials = [...new Set(shadows.map((m) => m.material))];
     const wasDepthTest = shadowMaterials.map((m) => m.depthTest);
+    // The canvas is multisampled, and each GPU blends the seams of the deck pieces in its own way:
+    // 0 px inside the deck on one machine, 15 px per piece on another. A single-sample target has no blend.
+    let RenderTarget;
+    scene.traverse((node) => { RenderTarget ??= node.shadow?.map?.constructor; });
+    if (!RenderTarget) throw new Error('spanReadback: no light with a shadow map to take the render target class from');
+    const target = new RenderTarget(rect.width, rect.height, { samples: 0 });
     const render = (deckOn, shadowOn, depthTest = null) => {
         decks.forEach((m) => { m.visible = deckOn; });
         shadows.forEach((m) => { m.visible = shadowOn; });
         shadowMaterials.forEach((m, i) => { m.depthTest = depthTest ?? wasDepthTest[i]; });
         rebuild();
-        three.setViewport(rect.x / ratio, rect.y / ratio, rect.width / ratio, rect.height / ratio);
-        three.setScissor(rect.x / ratio, rect.y / ratio, rect.width / ratio, rect.height / ratio);
-        three.setScissorTest(true);
+        three.setRenderTarget(target);
         three.clear();
         three.render(scene, camera);
-        three.setScissorTest(false);
         const pixels = new Uint8Array(rect.width * rect.height * 4);
-        gl.readPixels(rect.x, rect.y, rect.width, rect.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        three.readRenderTargetPixels(target, 0, 0, rect.width, rect.height, pixels);
         return pixels;
     };
     let A; let B; let C; let D; let E;
@@ -261,7 +259,8 @@ const spanReadback = (page, options) => page.evaluate(({ threshold, leptonsPerTi
         shadows.forEach((m, i) => { m.visible = wasShadow[i]; });
         shadowMaterials.forEach((m, i) => { m.depthTest = wasDepthTest[i]; });
         rebuild();
-        three.setScissorTest(false);
+        three.setRenderTarget(null);
+        target.dispose();
         debug.renderer.render();
     }
     const differs = (a, b, i) => a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2];
@@ -282,11 +281,7 @@ const spanReadback = (page, options) => page.evaluate(({ threshold, leptonsPerTi
     const h = rect.height;
     const mask = new Uint8Array(w * h);
     for (let p = 0, i = 0; p < mask.length; p++, i += 4) mask[p] = differs(B, D, i) ? 1 : 0;
-    // A mask pixel with a neighbour outside the mask lies on the deck sprite's
-    // silhouette. The renderer is multisampled (Renderer.ts:197 `antialias:
-    // true`): where a quad edge only partly covers a pixel, the resolve mixes
-    // the deck with whatever lies behind it, the shadow included. Retail has
-    // no such blend, so AC-8 judges the interior; the edge count is reported.
+    // A mask pixel with a neighbour outside the mask lies on the silhouette; the split only helps a diagnosis.
     const interior = (p) => {
         const x = p % w;
         const y = (p - x) / w;
@@ -452,15 +447,8 @@ export async function run({ page, expect, table, section, log, config }) {
         expect(shot.counts.shadowOut >= floor,
             'AC-7: the baked shadow darkens at least 200 px (zoom-scaled) outside the deck sprites',
             { shadowOut: shot.counts.shadowOut, floor });
-        // The MSAA resolve only touches the deck quads' geometric borders;
-        // measured 30 px at 55.9 px per tile. A shadow drawn over the deck
-        // outline would exceed this ceiling, scaled with the edge length.
-        const edgeCeiling = MAX_DECK_EDGE_PX * (shot.tilePx / REFERENCE_TILE_PX);
-        expect(shot.counts.onDeckEdge <= edgeCeiling,
-            'AC-8: silhouette-edge changes stay within the MSAA resolve ceiling',
-            { onDeckEdge: shot.counts.onDeckEdge, edgeCeiling });
-        expect(shot.counts.onDeckInterior === 0,
-            'AC-8: the baked shadow changes 0 pixels inside the deck sprites (silhouette pixels are the MSAA resolve)',
+        expect(shot.counts.mask > 0 && shot.counts.onDeck === 0,
+            'AC-8: the baked shadow changes 0 pixels of the deck sprites',
             { onDeckInterior: shot.counts.onDeckInterior, onDeckEdge: shot.counts.onDeckEdge,
                 onDeckDark: shot.counts.onDeckDark, mask: shot.counts.mask, slotOverride });
         log(`  depth test: ${shot.counts.cutByDepth} of ${shot.counts.noDepthAll} shadow px hidden by terrain in front`

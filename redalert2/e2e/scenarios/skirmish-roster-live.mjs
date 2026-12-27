@@ -453,6 +453,9 @@ async function firePhase({ page, live, log, stage, lay, block }) {
             if (!d.id) { s.tried = [...(s.tried ?? []), `${cls}: ${d.error}`]; continue; }
             const verdict = await page.evaluate((args) => window.__roster.testDummy(args), { index: d.index, dummyId: d.id });
             if (verdict.weapon) {
+                // A blocked lane can shift the dummy away from its requested cell.
+                const front = s.at.ry + (s.info.kind === 'building' ? s.info.h - 1 : 0);
+                s.d = Math.hypot(d.rx - s.at.rx, d.ry - front);
                 s.dummy = { ...verdict, cls, id: d.id };
                 remaining.delete(s);
             } else {

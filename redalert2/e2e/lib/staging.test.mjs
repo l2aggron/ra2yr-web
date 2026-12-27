@@ -35,6 +35,9 @@ test('AC-4 only a nonblank reason exempts a scene', () => {
     for (const free of [' ', 'test overlapping foundations']) {
         const game = fakeGame();
         guardSpawns(game, startCellAt, { name: 'edge', free });
+        game.map = { tiles: { getByMapCoords: (rx, ry) => ({ rx, ry }) } };
+        expect(() => game.e2ePlacement(building, tile, 1)).toThrow('map edge');
+        if (free.trim()) expect(game.e2ePlacement(building, tile)).toBe(tile);
         const spawn = () => game.spawnObject(building, tile);
         if (free.trim()) expect(spawn()).toBe(building);
         else expect(spawn).toThrow('[staging] edge YAWEAP at 12,8: canPlaceAt: map edge');
@@ -89,13 +92,15 @@ test.skipIf(!dir)('AC-1/2 foundations block buildings and vehicles, infantry fil
 
 test('AC-2 naval ground and deck use separate occupants and movement speeds', () => {
     const bridge = {};
+    const support = { isSmudge: () => false, isOverlay: () => true,
+        isTiberium: () => false, isBridgePlaceholder: () => true };
     const unit = (speedType, onBridge) => ({
         name: 'unit', rules: { speedType }, onBridge,
         isBuilding: () => false, isVehicle: () => true, isSmudge: () => false, isOverlay: () => false,
     });
     const ship = unit(4, false);
     const tank = unit(1, true);
-    const ground = [bridge, tank];
+    const ground = [bridge, tank, support];
     const game = {
         ...fakeGame(),
         map: {
@@ -112,4 +117,19 @@ test('AC-2 naval ground and deck use separate occupants and movement speeds', ()
     expect(game.spawnObject(tank, tile)).toBe(tank);
     expect(() => game.spawnObject(ship, tile)).toThrow('blocked');
     expect(game.spawnObject(unit(7, false), tile)).toBeDefined();
+    ground.splice(1, 1);
+    game.map.tileOccupation.getBridgeOnTile = () => undefined;
+    game.map.tileOccupation.getBridgeOverlayOnTile = () => bridge;
+    game.map.terrain.getPassableSpeed = () => 1;
+    expect(game.spawnObject(unit(1, false), tile)).toBeDefined();
+});
+
+test('a search checks the whole foundation, respects its radius and never spawns a rejected candidate', () => {
+    const game = fakeGame();
+    game.map = { tiles: { getByMapCoords: (rx, ry) => ({ rx, ry }) } };
+    const worker = [...game.constructionWorkers.values()][0];
+    worker.canPlaceAt = (name, at) => name === building.name && at.rx === 14 && at.ry === 8;
+    guardSpawns(game, startCellAt, { name: 'search' });
+    expect(() => game.e2ePlacement(building, tile, 1)).toThrow('foundation');
+    expect(game.e2ePlacement(building, tile, 2)).toEqual({ rx: 14, ry: 8 });
 });

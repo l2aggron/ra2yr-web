@@ -1704,6 +1704,7 @@ export async function run({ page, config, expect, table, section, log }) {
     // hard-true, the inspected mesh is excluded from direct rendering, and only
     // the merged mesh draws.
     section('AC-10: a superweapon building holding no super weapon opens its dish (captured, and superweapons-off)');
+    await page.evaluate(() => { window.__ra2debug.game.gameOpts.superWeapons = false; });
     const weaponless = await spawnBuildingNear(page, DOMINATOR_BUILDING, dominator.tile,
         [[4, 4], [-4, 4], [4, -4], [-4, -4], [5, 0], [-5, 0]], 'enemy');
     log(`  case B: ${DOMINATOR_BUILDING} for ${weaponless.house} ${JSON.stringify(weaponless.tile)}`);
