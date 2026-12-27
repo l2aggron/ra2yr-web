@@ -260,7 +260,9 @@ const spawnMiner = (page, tile) => page.evaluate(([name, rx, ry]) => {
         building.dispose();
         return { error: `could not spawn ${name}: ${error}` };
     }
-    building.attackTrait?.setDisabled(true);
+    // `Building.update` switches the gun of a finished, powered building back on every tick, and this one kills Boris.
+    building.attackTrait.setDisabled(true);
+    building.attackTrait.setDisabled = () => {};
     // A deployed miner with no ore in its short scan packs up and drives off (retail 0x6AFD60 case 5). This one is a target.
     building.slaveMinerTrait.tickDeployed = () => {};
     window.__e2eCast.miner = building;
