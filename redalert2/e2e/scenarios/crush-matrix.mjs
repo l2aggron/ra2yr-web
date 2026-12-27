@@ -208,6 +208,19 @@ const installTaps = (page) => page.evaluate(([destroyType, fireType]) => {
     return { ticksPerSecond: game.speed.value * 15, sound: true };
 }, [EventType.ObjectDestroy, EventType.WeaponFire]);
 
+/**
+ * The bots issue no new action. A free AI infantryman was drafted into a mission of its house and left its lane
+ * (5.5bz). The engine's own reflexes (retaliation, auto-crush, scatter) do not live in the bot and stay.
+ */
+const muteBots = (page) => page.evaluate(() => {
+    const bots = [...window.__ra2debug.game.botManager.bots.values()];
+    for (const bot of bots) {
+        bot.onGameTick = () => {};
+        bot.onGameEvent = () => {};
+    }
+    return bots.length;
+});
+
 const reset = (page, keys) => page.evaluate((list) => {
     const state = window.__crush;
     state.keys = list;
@@ -321,6 +334,7 @@ export async function run({ page, expect, section, log, table }) {
     log(`  area: ${W}x${H} from ${x0},${y0}, ${area.score} tiles from the start`);
     const at = (dx, dy) => ({ rx: x0 + dx, ry: y0 + dy });
     const taps = await installTaps(page);
+    expect(await muteBots(page) > 0, 'the bots are silent, so nobody leaves a lane for a mission', {});
     expect(taps.ticksPerSecond === TICKS_PER_SECOND, 'the game runs at speed 6 (60 ticks per second)', taps);
     expect(taps.sound, 'the world sound is reachable at __ra2debug.gameScreen.playerUi.soundHandler.worldSound', taps);
     const stages = [];
@@ -489,7 +503,7 @@ export async function run({ page, expect, section, log, table }) {
                 bfrtE: ['BFRT', ObjectType.Vehicle, 0, lanes.walkE],
                 walkE: ['E1', ObjectType.Infantry, 11, lanes.walkE, 'enemy'],
                 bfrtC: ['BFRT', ObjectType.Vehicle, 0, lanes.walkC],
-                walkC: ['CIV1', ObjectType.Infantry, 11, lanes.walkC, 'enemy'],
+                walkC: ['CIV1', ObjectType.Infantry, 5, lanes.walkC, 'enemy'],
                 bfrtI: ['BFRT', ObjectType.Vehicle, 0, lanes.idle],
                 idle1: ['E1', ObjectType.Infantry, 3, lanes.idle, 'enemy'],
                 idle2: ['E1', ObjectType.Infantry, 5, lanes.idle, 'enemy'],
@@ -551,9 +565,10 @@ export async function run({ page, expect, section, log, table }) {
         const start = await reset(page, all);
         const ids = await page.evaluate((keys) => keys.map((key) => window.__e2eCast[key].id), all);
         const idOf = (key) => ids[all.indexOf(key)];
-        // The two walkers go toward their crusher along its lane the whole time.
+        // The E1 walks toward its crusher. The CIV1 walks away from it: the warn goes to the cell two ahead, so a
+        // crusher that catches up warns every walker's cell once, while one met head-on can step past that cell.
         await walk(page, 'walkE', at(2, lanes.walkE));
-        await walk(page, 'walkC', at(2, lanes.walkC));
+        await walk(page, 'walkC', at(12, lanes.walkC));
         // The enemy BFRT takes its move task straight onto its queue, as the walkers do.
         await walk(page, 'bfrtO', at(12, lanes.own));
         for (const key of bfrts.filter((k) => k !== 'bfrtO')) {
