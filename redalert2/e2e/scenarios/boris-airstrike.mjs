@@ -1267,8 +1267,8 @@ export async function run({ page, expect, table, section, log }) {
     // Boris dies once every plane has been on camera: since round 4 the
     // retreat turns a plane where it is (SPEC-AIR-47), so a plane still in the
     // unpannable border at the kill never comes into the frame at all. The
-    // release is 4 tiles from the target and the frame starts ~8 tiles out, so
-    // no plane has fired yet.
+    // release is 4 tiles from the target and a small window frames only ~6
+    // tiles, so the leading planes may have fired by then; the rest may not.
     const box4 = stage.framed.box;
     const inFrame4 = (rows) => {
         const seen = new Set();
@@ -1285,25 +1285,27 @@ export async function run({ page, expect, table, section, log }) {
         until: (row, rows) => row.planes > 0 && inFrame4([...launched4, ...rows]).size >= row.planes,
     });
     launched4.push(...approach4);
-    const gone = await page.evaluate(() => {
+    const gone = await page.evaluate((missileType) => {
         const cast = window.__e2eCast;
         const game = cast.game;
         const boris = cast.boris;
         // Hold the trait's own plane entries: the teardown empties the list.
         const entries = boris.airstrikeTrait.getPlanes().slice();
         const tick = game.currentTick;
+        const inFlight = game.getWorld().getAllObjects()
+            .filter((object) => object.name === missileType && object.isSpawned).map((object) => object.id);
         // Killed, not unspawned: retail's InvalidatePointer runs for the
         // designator's death, and a death is what the recording shows.
         game.destroyObject(boris, undefined, false);
         return {
-            tick,
+            tick, inFlight,
             retreating: entries.map((entry) => entry.retreating),
             planes: entries.map((entry) => entry.obj.id),
             onMission: boris.airstrikeTrait.isOnMission(),
             dissolve: boris.airstrikeTrait.getTeamDissolveFrame(),
             target: boris.airstrikeTrait.getTarget()?.id ?? null,
         };
-    });
+    }, MISSILE_TYPE);
     log(`  Boris killed at tick ${gone.tick}: ${JSON.stringify(gone)}`);
     const after4 = await sample(page, strikeProbe, {
         every: POLL_MS, times: STRIKE_POLLS, arg: ['targetA', MISSILE_TYPE],
@@ -1323,7 +1325,13 @@ export async function run({ page, expect, table, section, log }) {
     expect(log4.sounds.some((sound) => sound.soundId === 'MIGMissionAborted'), 'MIGMissionAborted played (SPEC-AIR-23)',
         { sounds: log4.sounds });
     const missiles4 = log4.hits.filter((hit) => hit.name === TARGET_TYPE && hit.damage >= 100);
-    expect(missiles4.length === 0, 'the abandoned target takes no missile', { hits: log4.hits });
+    const landed4 = log4.hits.filter((hit) => hit.name === TARGET_TYPE && hit.damage >= 100 && hit.tick < gone.tick).length;
+    const released4 = [...new Set(after4.flatMap((row) => row.missileIds))].filter((id) => !gone.inFlight.includes(id));
+    expect(landed4 === 0 && gone.inFlight.length < gone.planes.length * 2,
+        'at least one plane still holds its missiles when Boris dies', { inFlight: gone.inFlight, landed: landed4 });
+    expect(released4.length === 0 && missiles4.length <= gone.inFlight.length,
+        'no plane releases a missile after Boris is gone; only the ones already in the air land',
+        { inFlight: gone.inFlight, released: released4, hits: log4.hits });
     const last4 = strike4[strike4.length - 1];
     expect(last4.planes === 0, 'the planes leave the map', { planes: last4.planes, tick: last4.tick });
     expectSpawnsFramed('targetA', log4.spawns, strike4);
