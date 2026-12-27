@@ -7,4 +7,5 @@
 // 23: both miner forms carry the workforce, boarding count and mobile return task.
 // 24: an undeploy task remembers that its order named an ore cell.
 // 25: campaign attackers carry a base defence deadline and responders can hold RescueTask.
-export const STATE_VERSION = 25;
+// 26: a pending tag change can name the object that a deploy replaced.
+export const STATE_VERSION = 26;

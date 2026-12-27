@@ -1,5 +1,5 @@
 {
-  "version": 25,
+  "version": 26,
   "fingerprint": {
     "AbsorbIntoBuildingTask": "11d7c68279431989549d4698",
     "AbsorbTrait": "81b0ba0b104b6f88720faa64",
@@ -499,7 +499,7 @@
     "TriggerEvaEvent": "8cc132a05ca021daa3cdf87b",
     "TriggerExecutorFactory": "7271f32421d16eeb90c32447",
     "TriggerInputLockEvent": "dd7169b58cdfa02a06fee9c2",
-    "TriggerManager": "d054ba1633e1f62346955b54",
+    "TriggerManager": "d5c3fb5fee144b300bf53306",
     "TriggerMovieEvent": "3800140b7f84098834cf1756",
     "TriggerSidebarTabEvent": "bdfbe388ab8ef909519d5ee4",
     "TriggerSoundFxEvent": "842ea7a6e901e22d652c1fbb",
