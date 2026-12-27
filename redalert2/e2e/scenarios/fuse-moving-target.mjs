@@ -190,7 +190,7 @@ const installTap = (page) => page.evaluate(([destroyType, spawnType, trace]) => 
             trace: window.__fuseTrace ? launch.trace.map((row) => row.join('/')).join(' ') : undefined,
         };
         shots.push(shot);
-        game.afterTick(() => { shot.hpAfter = target.healthTrait?.getHitPoints() ?? 0; }, 'e2eFuseShotHp', target);
+        game.afterTick({ run() { shot.hpAfter = target.healthTrait?.getHitPoints() ?? 0; } }, 'e2eFuseShotHp', target);
     });
     return game.speed.value * 15;
 }, [EventType.ObjectDestroy, EventType.ObjectSpawn, EXPLORE && !!process.env.E2E_TRACE]);
