@@ -261,6 +261,8 @@ const spawnMiner = (page, tile) => page.evaluate(([name, rx, ry]) => {
         return { error: `could not spawn ${name}: ${error}` };
     }
     building.attackTrait?.setDisabled(true);
+    // A deployed miner with no ore in its short scan packs up and drives off (retail 0x6AFD60 case 5). This one is a target.
+    building.slaveMinerTrait.tickDeployed = () => {};
     window.__e2eCast.miner = building;
     return { id: building.id, name: building.name, house: enemy.name };
 }, [SLAVE_MINER, tile.rx, tile.ry]);
