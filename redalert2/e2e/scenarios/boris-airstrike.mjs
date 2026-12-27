@@ -879,7 +879,7 @@ export async function run({ page, expect, table, section, log }) {
          * stops the framing arithmetic from sitting on the knife edge.
          */
         let framed = null;
-        for (const slack of [0, 1, 2, 3, 4, 5]) {
+        for (const slack of [0, 1, 2, 3, 4, 5, 6, 7, 8]) {
             const tiles = extraTiles.map((tile) => tile);
             for (const { lane } of frameLanes) {
                 const near = laneTileInward(lane, 0);
