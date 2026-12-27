@@ -1,3 +1,4 @@
+import { Mission } from "@/game/type/Mission";
 import { Coords } from "@/game/Coords";
 import { ObjectType } from "@/engine/type/ObjectType";
 import { TriggerSoundFxEvent } from "@/game/event/TriggerSoundFxEvent";
@@ -35,9 +36,8 @@ interface StrikePlane {
     obj: any;
     /** Attack runs left, from the plane type's `Ammo` ([BPLN] Ammo=1). */
     ammo: number;
-    /** Shots left in the current run, from the weapon's `Burst`. */
-    burstsLeft: number;
-    dropCooldownTicks: number;
+    /** Absolute tick of the turn home after the volley (SPEC-AIR-61). */
+    leaveTick?: number;
     /** True once the plane has been told to leave; it drops nothing more. */
     retreating: boolean;
     /** The flight this trait gave the plane, so it can retask its own plane. */
@@ -208,27 +208,25 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
                 this.removeAircraft(plane, game);
                 continue;
             }
-            if (plane.dropCooldownTicks > 0) {
-                plane.dropCooldownTicks--;
+            if (plane.leaveTick !== undefined) {
+                if (game.currentTick >= plane.leaveTick) {
+                    this.retreatPlane(plane, game);
+                }
                 continue;
             }
-            if (plane.retreating || !targetTile || plane.ammo <= 0) {
+            if (!this.weaponRules || plane.retreating || !targetTile || plane.ammo <= 0) {
                 continue;
             }
             if (!this.isInReleaseRange(plane, targetTile, releaseRange)) {
                 continue;
             }
-            if (plane.burstsLeft <= 0) {
-                plane.burstsLeft = Math.max(1, this.weaponRules?.burst ?? 1);
-            }
             this.dropBombs(plane, target, game);
-            plane.burstsLeft--;
-            // Weapon.fire uses the weapon's own ROF as the between-burst delay
-            // for an aircraft; the airstrike run follows the same rule.
-            plane.dropCooldownTicks = this.weaponRules?.rof ?? 0;
-            if (plane.burstsLeft <= 0) {
-                plane.ammo--;
-            }
+            plane.ammo--;
+            // Mission_Attack @0x417FE0 returns raw ROF, then the mission delay.
+            // Mission_Retreat @0x415A50 picks the cell on the following tick.
+            const rate = game.rules.missionControl(Mission.Attack).rate;
+            plane.leaveTick = game.currentTick + this.weaponRules.rof
+                + Math.round(rate * 900) + game.generateRandomInt(0, 2) + 1;
         }
     }
 
@@ -319,8 +317,6 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
             // TechnoRules reads an undeclared Ammo as -1; a plane type that does
             // not declare one still gets the single run [BPLN] Ammo=1 buys.
             ammo: Math.max(1, this.planeRules.ammo),
-            burstsLeft: 0,
-            dropCooldownTicks: 0,
             retreating: false,
             lane: { fromTile, toTile, targetTile },
         };
@@ -386,7 +382,6 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
             if (!flightPath) {
                 continue;
             }
-            plane.burstsLeft = 0;
             plane.retreating = false;
             plane.lane = { fromTile: plane.obj.tile, toTile: flightPath.toTile, targetTile };
             // ResetTarget only hands the plane a new target and the attack
@@ -425,11 +420,10 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
             // leave an inbound one on its launch lane, flying on over the
             // abandoned target, and the wiki's "the MiGs simply turn back" is a
             // new flight, not a cancelled attack.
+            // No ammo test either: a spent plane waiting for its leave tick goes now.
             if (!plane.retreating && !plane.obj.isDestroyed && plane.obj.isSpawned) {
                 this.retreatPlane(plane, game);
             }
-            plane.retreating = true;
-            plane.burstsLeft = 0;
         }
         this.releaseTarget(this.target, game);
         this.target = undefined;
@@ -453,6 +447,8 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
      * sent one cell further out, so it never keeps an inbound flight.
      */
     private retreatPlane(plane: StrikePlane, game: any): void {
+        plane.leaveTick = undefined;
+        plane.retreating = true;
         const side = this.retreatSide;
         if (side === undefined) {
             return;
@@ -704,17 +700,17 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
      * projectile at the artmd.ini `[BPLN] PrimaryFireFLH=25,100,0` muzzle point
      * and dispatches the `WeaponFireEvent` that `Report=MigAttack` hangs off.
      *
-     * The two burst counters coexist deliberately: this trait keeps the run's
-     * shot count (`[Maverick3] Burst=2`) and cadence (`ROF=10`) and only borrows
-     * `Weapon.fire` for the individual shot, because `Weapon.fire`'s own
-     * aircraft branch overrides `Burst` and hands a `Fighter=yes` plane a single
-     * shot per run - half the strike, and a different damage total.
+     * Mission_Attack fires every shot in one frame. Supply its index because
+     * Weapon.fire starts a fresh single-shot burst for a Fighter=yes plane.
      *
      * A plane type with no primary weapon fires nothing, as in retail.
      */
     private dropBombs(plane: StrikePlane, target: any, game: any): void {
         const targetTile = target.centerTile ?? target.tile;
-        plane.obj.primaryWeapon?.fire(game.createTarget(target, targetTile), game);
+        const burst = Math.max(1, this.weaponRules.burst ?? 1);
+        for (let shot = 0; shot < burst; shot++) {
+            plane.obj.primaryWeapon?.fire(game.createTarget(target, targetTile), game, 1, shot);
+        }
     }
 
     /**
@@ -815,8 +811,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
             out.push(
                 plane.obj?.id ?? -1,
                 plane.ammo,
-                plane.burstsLeft,
-                plane.dropCooldownTicks,
+                plane.leaveTick ?? -1,
                 plane.retreating ? 1 : 0,
                 plane.flight ? 1 : 0,
                 lane?.fromTile?.rx ?? -1,
@@ -839,8 +834,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
             planes: this.planes.map((plane) => ({
                 obj: plane.obj?.id ?? -1,
                 ammo: plane.ammo,
-                burstsLeft: plane.burstsLeft,
-                dropCooldownTicks: plane.dropCooldownTicks,
+                leaveTick: plane.leaveTick ?? -1,
                 retreating: plane.retreating,
                 flight: !!plane.flight,
                 laneFromRx: plane.lane?.fromTile?.rx ?? -1,

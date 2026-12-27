@@ -441,7 +441,7 @@ export class Weapon {
     getBurstsFired(): number {
         return this.burstIndex;
     }
-    fire(target: Target, engine: GameEngine, damageMultiplier: number = 1): void {
+    fire(target: Target, engine: GameEngine, damageMultiplier: number = 1, volleyIndex?: number): void {
         const gameObject = this.gameObject;
         const firer = weaponShooter(gameObject);
         if (this.rules.drainWeapon) {
@@ -571,7 +571,8 @@ export class Weapon {
         projectile.position.moveToLeptons(gameObjectPosition);
         projectile.position.tileElevation = gameObject.position.tileElevation;
         const muzzleFacing = this.getMuzzleFacing() + this.distributedFireAngle;
-        const position3D = this.getFlhOffset(this.lateralMuzzleMult);
+        const lateral = volleyIndex === undefined ? this.lateralMuzzleMult : volleyIndex % 2 ? -1 : 1;
+        const position3D = this.getFlhOffset(lateral);
         if (firer.rules.radialFireSegments && firer.rules.distributedFire) {
             const segmentAngle = Math.floor(180 / firer.rules.radialFireSegments);
             this.distributedFireAngle =

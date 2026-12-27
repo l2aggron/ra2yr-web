@@ -16,6 +16,7 @@ import { IniFile } from '@/data/IniFile';
 import { TechnoRules } from '@/game/rules/TechnoRules';
 import { AudioVisualRules } from '@/game/rules/AudioVisualRules';
 import { WeaponRules } from '@/game/rules/WeaponRules';
+import { Weapon } from '@/game/Weapon';
 import { parseColorAdd } from '@/game/rules/ColorAdd';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { TriggerSoundFxEvent } from '@/game/event/TriggerSoundFxEvent';
@@ -274,6 +275,7 @@ function makeFakeGame() {
         events: { dispatch: (event: any) => dispatched.push(event) },
         getWorld: () => ({ getAllObjects: () => [] }),
         rules: {
+            missionControl: () => ({ rate: 0.016 }),
             audioVisual,
             colorAdd,
             general: { flightLevel: 800 },
@@ -576,8 +578,7 @@ describe('Boris airstrike - retarget in flight (AC-4, AC-5)', () => {
         const planes = trait.getPlanes();
         // Put one plane over the target and leave the other on the map edge.
         planes[0].obj.position.tile = building.centerTile;
-        // Burst=2 at ROF=10: two bombs ten frames apart spend the plane's one Ammo.
-        tick(trait, boris, game, 13);
+        tick(trait, boris, game);
         expect(game.fired.length).toBe(2);
         expect(planes[0].ammo).toBe(0);
         expect(planes[1].ammo).toBe(1);
@@ -1020,14 +1021,91 @@ describe('Boris airstrike - the retreat takes over the running flight (AC-19, SP
         });
     });
 });
+describe('Boris airstrike - volley and departure (SPEC-AIR-61)', () => {
+    for (const reason of ['break', 'kill', 'death', 'limbo']) {
+        test('AC-4 a ' + reason + ' before departure draws only one cell per plane', () => {
+            const { game, trait, boris, building } = launch(false);
+            flyPlanesTo(trait, game, TARGET_TILE.x, TARGET_TILE.y);
+            const planes = [...trait.getPlanes()];
+            const calls = recordRandom(game);
+            tick(trait, boris, game);
+            expect(calls).toEqual([[0, 2], [0, 2]]);
+            if (reason === 'break') trait[NotifyTargetChange.onTargetChange](boris, game, undefined);
+            if (reason === 'kill') {
+                building.isDestroyed = true;
+                tick(trait, boris, game);
+            }
+            if (reason === 'death') trait[NotifyDestroy.onDestroy](boris, game);
+            if (reason === 'limbo') trait[NotifyUnspawn.onUnspawn](boris, game);
+            for (const plane of planes) {
+                expectAcrossTopSide(plane);
+                expect(plane.leaveTick).toBeUndefined();
+            }
+            if (reason === 'break' || reason === 'kill') tick(trait, boris, game, 30);
+            expect(calls.slice(2)).toEqual([[0, USABLE.width - 1], [0, USABLE.width - 1]]);
+        });
+    }
 
+
+
+    test('AC-2 the second missile leaves the opposite wing', () => {
+        const { game, trait, boris, building } = launch(false);
+        const plane = trait.getPlanes()[0].obj;
+        plane.position.tile = building.centerTile;
+        Object.assign(plane, {
+            art: { turretOffset: 0 }, isAircraft: () => true, isBuilding: () => false, isVehicle: () => false,
+        });
+        plane.primaryWeapon = Object.assign(Object.create(Weapon.prototype), {
+            gameObject: plane, rules: weaponRules, projectileRules: { iniRot: 5 },
+            flh: { lateral: 100, forward: 25, vertical: 0 }, distributedFireAngle: 0,
+            getMuzzleFacing: () => 0, resetCooldown: () => {}, afterShot: () => {},
+            houseFirepowerFactor: () => 1,
+        });
+        const offsets: number[] = [];
+        game.createProjectile = () => ({
+            isAircraft: () => false,
+            position: {
+                moveToLeptons: () => {}, worldPosition: { x: 1000, y: 0, z: 1000 },
+                moveByLeptons3: (v: any) => offsets.push(v.x),
+            },
+        });
+        tick(trait, boris, game);
+        expect(offsets).toEqual([100, -100]);
+    });
+
+    for (const jitter of [0, 2]) {
+        test('AC-3 leave at tick +' + (25 + jitter) + ' after the volley', () => {
+            const { game, trait, boris } = launch(false);
+            game.currentTick = 100;
+            flyPlanesTo(trait, game, TARGET_TILE.x, TARGET_TILE.y);
+            const plane = trait.getPlanes()[0];
+            const inbound = laneTiles(plane.flight);
+            const draws: number[] = [];
+            game.generateRandomInt = (min: number, max: number) => {
+                if (min === 0) draws.push(max);
+                return max === 2 ? jitter : min;
+            };
+            tick(trait, boris, game);
+            expect(draws).toEqual([2, 2]);
+            if (!jitter) trait.startMission(boris, makeBuilding(game.tileAt(20, 18)), game);
+            tick(trait, boris, game, 24 + jitter);
+            expect(laneTiles(plane.flight)).toEqual(inbound);
+            expect(draws).toEqual([2, 2]);
+            tick(trait, boris, game);
+            expectAcrossTopSide(plane);
+            expect(plane.retreating).toBe(true);
+            tick(trait, boris, game, 30);
+            expect(draws).toEqual([2, 2, USABLE.width - 1, USABLE.width - 1]);
+        });
+    }
+});
 describe('Boris airstrike - the bombing run is the plane firing (AC-15, SPEC-AIR-31)', () => {
     test('AC-15 the run fires the plane own primary weapon, at the target', () => {
         const { game, trait, boris, building } = launch(false);
         const planes = trait.getPlanes();
         planes[0].obj.position.tile = building.centerTile;
         tick(trait, boris, game);
-        expect(game.fired.length).toBe(1);
+        expect(game.fired.length).toBe(2);
         const shot = game.fired[0];
         // The firer is the plane, not Boris: that is what puts the projectile
         // at the plane's artmd.ini [BPLN] PrimaryFireFLH and what makes
@@ -1039,13 +1117,11 @@ describe('Boris airstrike - the bombing run is the plane firing (AC-15, SPEC-AIR
         expect(shot.engine).toBe(game);
     });
 
-    test('AC-15 the trait keeps the run count: Burst=2 shots leave the plane at ammo 0', () => {
+    test('AC-1 / AC-15 Burst=2 shots leave the plane at ammo 0 in one tick', () => {
         const { game, trait, boris, building } = launch(false);
         const planes = trait.getPlanes();
         planes[0].obj.position.tile = building.centerTile;
-        // [Maverick3] Burst=2 at ROF=10 - the trait's counters, not Weapon.fire's
-        // aircraft branch, which would give a Fighter=yes plane a single shot.
-        tick(trait, boris, game, 13);
+        tick(trait, boris, game);
         expect(game.fired.length).toBe(2);
         expect(game.fired.every((shot: any) => shot.plane === planes[0].obj)).toBe(true);
         expect(planes[0].ammo).toBe(0);
@@ -1117,6 +1193,7 @@ function makeFlightWorld() {
         traits: { filter: () => [] },
         getWorld: () => ({ getAllObjects: () => [] }),
         rules: {
+            missionControl: () => ({ rate: 0.016 }),
             audioVisual,
             colorAdd,
             general: { flightLevel: 800 },
@@ -1256,7 +1333,7 @@ describe('Boris airstrike - the retreat over real ticks (AC-18, AC-19; MoveTask 
         expect(planes.every((plane: any) => plane.moveTrait.velocity.z < 0)).toBe(true);
     });
 
-    test('AC-18 a plane already past the target turns back over it for the owner edge and leaves the map there', () => {
+    test('AC-3 a completed run turns home and leaves over the owner edge without teardown', () => {
         const { game, trait, boris, planes } = launchFlight();
         // Let both planes fire their run and fly on past the target.
         while (laneY(planes[0]) < TARGET_CENTRE_Y + 2 * 256) {
@@ -1266,8 +1343,6 @@ describe('Boris airstrike - the retreat over real ticks (AC-18, AC-19; MoveTask 
         const firedBefore = game.fired.length;
         expect(firedBefore).toBe(4);
         const breakY = planes.map(laneY);
-        // The commonest abort of all: the strike's own missiles kill the building.
-        trait[NotifyTargetChange.onTargetChange](boris, game, undefined);
         const lastSeen = new Map<any, number>();
         const lastTile = new Map<any, any>();
         for (let i = 0; i < 1500 && planes.some((plane: any) => plane.isSpawned); i++) {
@@ -1318,7 +1393,7 @@ describe('Boris airstrike - the release distance is the weapon range (AC-21, SPE
         const { game, trait, boris } = launch(false);
         placeNorthOfTarget(trait, game, RANGE_LEPTONS);
         tick(trait, boris, game);
-        expect(game.fired.length).toBe(1);
+        expect(game.fired.length).toBe(2);
     });
 
     test('AC-21 one lepton further out it holds its fire', () => {
@@ -1338,7 +1413,7 @@ describe('Boris airstrike - the release distance is the weapon range (AC-21, SPE
         expect(game.fired.length).toBe(0);
         plane.position.tile = game.tileAt(TARGET_TILE.x - 2, TARGET_TILE.y - 3);
         tick(trait, boris, game);
-        expect(game.fired.length).toBe(1);
+        expect(game.fired.length).toBe(2);
     });
 
     // The window below is an ENGINE property: our release check runs every

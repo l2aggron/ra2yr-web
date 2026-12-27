@@ -1,5 +1,5 @@
 {
-  "version": 30,
+  "version": 31,
   "fingerprint": {
     "AbsorbIntoBuildingTask": "11d7c68279431989549d4698",
     "AbsorbTrait": "81b0ba0b104b6f88720faa64",
@@ -17,7 +17,7 @@
     "AirSpawnTrait": "d16e399d1e43ce5203e633aa",
     "Aircraft": "62872c643275b42c5ca4dc6f",
     "AirportBoundTrait": "9b4b0026ffc1ce4270fca549",
-    "AirstrikeTrait": "a74172eb70babf1af74f1429",
+    "AirstrikeTrait": "fd7945bfe584c188321c6ae4",
     "AllianceChangeEvent": "4a7db5f0c3880ad677850889",
     "Alliances": "9bfca778d204a3dad162f535",
     "AmbientLightCondition": "aedc77124498d5217163d87d",

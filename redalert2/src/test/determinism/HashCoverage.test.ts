@@ -1128,7 +1128,7 @@ const TABLE_REST: TraitCase[] = [
             target: ref(20),
             planeRules: { name: 'BPLN' },
             planes: [{
-                obj: ref(21), ammo: 1, burstsLeft: 2, dropCooldownTicks: 3, retreating: false, flight: {},
+                obj: ref(21), ammo: 0, leaveTick: 31, retreating: false, flight: {},
                 lane: { fromTile: tile(1, 2), toTile: tile(3, 4), targetTile: tile(5, 6) },
             }],
             retreatSide: 2,
@@ -1141,8 +1141,7 @@ const TABLE_REST: TraitCase[] = [
             { field: 'planes length', stateKey: 'planes', mutate: (t) => t.planes.pop() },
             { field: 'plane obj.id', stateKey: 'planes.0.obj', mutate: (t) => (t.planes[0].obj = ref(23)) },
             { field: 'plane ammo', stateKey: 'planes.0.ammo', mutate: (t) => bump(t.planes[0], 'ammo', -1) },
-            { field: 'plane burstsLeft', stateKey: 'planes.0.burstsLeft', mutate: (t) => bump(t.planes[0], 'burstsLeft') },
-            { field: 'plane dropCooldownTicks', stateKey: 'planes.0.dropCooldownTicks', mutate: (t) => bump(t.planes[0], 'dropCooldownTicks') },
+            { field: 'plane leaveTick', stateKey: 'planes.0.leaveTick', mutate: (t) => bump(t.planes[0], 'leaveTick') },
             { field: 'plane retreating', stateKey: 'planes.0.retreating', mutate: (t) => flip(t.planes[0], 'retreating') },
             { field: 'plane flight (presence)', stateKey: 'planes.0.flight', mutate: (t) => (t.planes[0].flight = undefined) },
             { field: 'plane lane (absent)', stateKey: 'planes.0.laneFromRx', mutate: (t) => (t.planes[0].lane = undefined) },

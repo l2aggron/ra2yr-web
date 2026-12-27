@@ -1,6 +1,7 @@
 // Boris' MiG airstrike, end to end in the running game, in one scene: a rookie
 // strike (two BPLN from the owner's map edge, the painted building tinted red,
-// Maverick3 hits, the recharge clock stamped once the last plane is gone), an
+// two missiles per plane in one tick, a turn home after 25-27 ticks, and
+// recharge from the last departure), an
 // elite strike (four planes), a retarget in flight (the same planes re-pointed,
 // the mark moved), the designator dying in flight (planes sent home, the abort
 // sound), the channel broken by ordering Boris to walk away (every MiG turns
@@ -99,7 +100,8 @@ const ELITE_RECHARGE = 50;
 /** [BORIS] AirstrikeRechargeTime -- the rookie clock phase 1 runs on. */
 const ROOKIE_RECHARGE = 100;
 /**
- * Phase 6 polls this fast: an `AirToGroundMissile` covers the last tiles to the
+ * Phase 1 samples the turn home at this rate. In phase 6 an
+ * `AirToGroundMissile` covers the last tiles to the
  * target in a handful of ticks ([Maverick3] Speed=70), so the 200 ms (12-tick)
  * grid the other phases sample on can step over the whole flight and see no
  * projectile at all. The event log corroborates every shot either way.
@@ -563,6 +565,28 @@ const laneTiles = (page, centre, edge) => page.evaluate(([target, side]) => {
     };
 }, [centre, edge]);
 
+// Predict the return side independently of the trait from the entry lane.
+const ownerEdge = ({ local, spawnDxDy: spawn }) => {
+    const sideDistances = [
+        spawn.dy - local.y,
+        local.x + local.width - 1 - spawn.dx,
+        local.y + local.height - 1 - spawn.dy,
+        spawn.dx - local.x,
+    ];
+    const side = sideDistances.indexOf(Math.min(...sideDistances));
+    const acrossSide = (tile) => {
+        const inX = tile.dx >= local.x && tile.dx < local.x + local.width;
+        const inY = tile.dy >= local.y && tile.dy < local.y + local.height;
+        switch (side) {
+            case 0: return inX && tile.dy >= local.y - 2 && tile.dy < local.y;
+            case 2: return inX && tile.dy >= local.y + local.height && tile.dy < local.y + local.height + 2;
+            case 3: return inY && tile.dx >= local.x - 2 && tile.dx < local.x;
+            default: return inY && tile.dx >= local.x + local.width && tile.dx < local.x + local.width + 2;
+        }
+    };
+    return { side, acrossSide };
+};
+
 /** Is `tile` inside the tile rectangle `frameCast` framed? */
 const inFramedBox = (tile, box) =>
     tile.rx >= box.minRx && tile.rx <= box.maxRx && tile.ry >= box.minRy && tile.ry <= box.maxRy;
@@ -701,7 +725,7 @@ const timings = (dump, rows, recharge) => {
     const releases = [...firstByPlane.entries()]
         .map(([shooter, tick]) => ({ shooter, tick })).sort((a, b) => a.tick - b.tick);
     const gapsBetweenPlanes = releases.slice(1).map((entry, index) => entry.tick - releases[index].tick);
-    // The same plane's next shot: [Maverick3] Burst=2 at ROF=10.
+    // Mission_Attack fires both missiles together. ROF delays the turn home.
     const burstGaps = [...shotsByPlane.values()]
         .map((ticks) => ticks.slice(1).map((tick, index) => tick - ticks[index]))
         .flat();
@@ -823,6 +847,14 @@ export async function run({ page, expect, table, section, log }) {
             lanes[key] = lane;
             const wanted = lane.spawnInLocal ? lane.spawn : lane.entry;
             if (!extraTiles.some((seen) => seen.rx === wanted.rx && seen.ry === wanted.ry)) extraTiles.push(wanted);
+            // Leave room on both wings for the first samples of the turn.
+            if (key === 'targetA') {
+                for (const offset of [-4, 4]) {
+                    extraTiles.push(laneIsColumn
+                        ? { rx: centre.rx + offset, ry: centre.ry + inward * 4 }
+                        : { rx: centre.rx + inward * 4, ry: centre.ry + offset });
+                }
+            }
             frameLanes.push({ lane, centre });
             log(`  ${key} lane: spawn ${lane.spawn.rx},${lane.spawn.ry} (dx/dy ${lane.spawnDxDy.dx},${lane.spawnDxDy.dy}; `
                 + `local size x ${lane.local.x}..${lane.local.x + lane.local.width - 1}, y ${lane.local.y}..${lane.local.y + lane.local.height - 1}) `
@@ -960,7 +992,7 @@ export async function run({ page, expect, table, section, log }) {
     };
 
     await markAction(page, {
-        caption: `Boris airstrike -- MiG cursor AC-2, AC-8, AC-21, AC-23 rookie strike: 2 MiGs bomb the building\nSecondaryFire AC-8: Boris holds the laser pose (body frames 401-408)\nthe MiGs enter from the owner's map edge (${edge.edge}); they release at weapon Range (4 cells); no shroud on screen`,
+        caption: `Boris airstrike -- MiG cursor AC-2, AC-8, AC-21, AC-23 rookie strike: 2 MiGs bomb the building\nSecondaryFire AC-8: Boris holds the laser pose (body frames 401-408)\nthe MiGs enter from the owner's map edge (${edge.edge}); both missiles at Range (4 cells), then a turn home; no shroud on screen`,
     });
 
     // ------------------------------------------------------------- phase 1
@@ -969,7 +1001,7 @@ export async function run({ page, expect, table, section, log }) {
     expect(hover.found && pointer === PointerType.PsychicReveal,
         'MiG cursor AC-2 Boris points at the enemy building with row 84', { hover, pointer });
     await castSelect(page, ['boris', 'targetA']);
-    section('phase 1: rookie strike (AC-8, AC-11, AC-12; SPEC-AIR-6/8/9/10/17/18/20)');
+    section('phase 1: rookie strike (AC-8, AC-11, AC-12; SPEC-AIR-6/8/9/10/17/18/20/61)');
     await page.evaluate(() => {
         const { boris, targetA } = window.__e2eCast;
         const air = window.__e2eAir;
@@ -992,7 +1024,12 @@ export async function run({ page, expect, table, section, log }) {
             'AC-7 both ends framed and at least half the predicted red change along each of the first three quarters', painting);
         expect(painting.b?.y > painting.a?.y && painting.flare >= 2,
             'AC-6 target A is above Boris and the flare adds red pixels over the building', painting);
-        strike1 = [...launched1, ...(await untilOver(page, 'targetA'))];
+        await caption(page, 'AC-5: two missiles per MiG in one tick\nWatch both planes turn over the building and head back to their entry side');
+        const run1 = await sample(page, strikeProbe, {
+            every: FAST_POLL_MS, times: FAST_POLLS, arg: ['targetA', MISSILE_TYPE],
+            until: (row, rows) => rows.length > 2 && !row.onMission && row.planes === 0,
+        });
+        strike1 = [...launched1, ...run1];
     } finally {
         frames = await page.evaluate(() => {
             cancelAnimationFrame(window.__e2eAir.bodyRequest);
@@ -1057,7 +1094,22 @@ export async function run({ page, expect, table, section, log }) {
         { sounds: log1.sounds });
     expect(strike1.every((row) => !row.ring1), 'no RING1 object exists at any sample (SPEC-AIR-18)');
     expectReleaseAtRange('rookie strike', log1, targetA.centre);
-    reportTimings('rookie strike', log, log1, strike1, ROOKIE_RECHARGE);
+    const timing1 = reportTimings('rookie strike', log, log1, strike1, ROOKIE_RECHARGE);
+    expect(timing1.burstGaps.length === 2 && timing1.burstGaps.every(gap => gap === 0)
+        && log1.spawns.every(({ id }) => log1.fires.filter(fire => fire.shooter === id).length === 2),
+        'each MiG fires both missiles in the same tick', { fires: log1.fires });
+    const home1 = ownerEdge(stage.lanes.targetA);
+    const turns1 = log1.spawns.map(({ id }) => {
+        const row = seen1.find(row => row.retreating[row.planeIds.indexOf(id)]);
+        if (!row) return { id };
+        const index = row.planeIds.indexOf(id);
+        const [rx, ry] = row.planeTiles[index].split(',').map(Number);
+        return { id, tick: row.tick, rx, ry, destination: row.destinations[index] };
+    });
+    expect(turns1.length === 2 && turns1.every(turn => turn.destination && home1.acrossSide(turn.destination)),
+        'AC-5 both MiGs leave for cells just outside the owner edge', { side: home1.side, turns1 });
+    expect(turns1.every(turn => inFramedBox(turn, stage.framed.box)),
+        'both MiGs are in frame at the turn', { turns1, box: stage.framed.box });
     const flight1 = last1.tick - firstPlaneRow.tick;
     log(`  rookie strike: planes first seen tick ${firstPlaneRow.tick}, over at tick ${last1.tick} `
         + `(${flight1} ticks = ${seconds(flight1)} s at speed 6); dissolve stamped ${last1.dissolve}`);
@@ -1420,23 +1472,7 @@ export async function run({ page, expect, table, section, log }) {
      */
     const local5 = stage.lanes.targetA.local;
     const spawn5 = stage.lanes.targetA.spawnDxDy;
-    const sideDistances = [
-        spawn5.dy - local5.y,
-        local5.x + local5.width - 1 - spawn5.dx,
-        local5.y + local5.height - 1 - spawn5.dy,
-        spawn5.dx - local5.x,
-    ];
-    const side5 = sideDistances.indexOf(Math.min(...sideDistances));
-    const acrossSide = (tile) => {
-        const inX = tile.dx >= local5.x && tile.dx < local5.x + local5.width;
-        const inY = tile.dy >= local5.y && tile.dy < local5.y + local5.height;
-        switch (side5) {
-            case 0: return inX && tile.dy >= local5.y - 2 && tile.dy < local5.y;
-            case 2: return inX && tile.dy >= local5.y + local5.height && tile.dy < local5.y + local5.height + 2;
-            case 3: return inY && tile.dx >= local5.x - 2 && tile.dx < local5.x;
-            default: return inY && tile.dx >= local5.x + local5.width && tile.dx < local5.x + local5.width + 2;
-        }
-    };
+    const { side: side5, acrossSide } = ownerEdge(stage.lanes.targetA);
     const firstAfter5 = afterTeardown[0];
     const destinations5 = firstAfter5 ? firstAfter5.planeIds.map((id, index) => ({ id, ...firstAfter5.destinations[index] })) : [];
     log(`  entry side ${['top', 'right', 'bottom', 'left'][side5]} (spawn dx/dy ${JSON.stringify(spawn5)}, local ${JSON.stringify(local5)}); `
