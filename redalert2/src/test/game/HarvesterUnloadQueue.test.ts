@@ -18,6 +18,7 @@ import { GameSpeed } from '@/game/GameSpeed';
 import { LandType } from '@/game/type/LandType';
 import { SpeedType } from '@/game/type/SpeedType';
 import { Vector2 } from '@/game/math/Vector2';
+import { Vector3 } from '@/game/math/Vector3';
 
 // Task yr-ai-harvester-unload-queue-stall: a bot fields four harvesters per
 // refinery; three of them waited for the one dock on the pad's exit cells and
@@ -365,11 +366,12 @@ describe('the Chrono Miner warps to the refinery (5.5ah)', () => {
         unit.rules.teleporter = true;
         unit.rules.locomotor = LocomotorType.Chrono;
         const warps: any[] = [];
+        w.game.currentTick = 100;
         Object.assign(unit.moveTrait, {
             moveState: MoveState.ReachedNextWaypoint,
             velocity: { set() {} },
             unreservePathNodes() {},
-            teleportUnitToTile(tile: any) { warps.push(tile); unit.tile = tile; },
+            teleportUnitToTile(tile: any) { warps.push(tile); unit.tile = tile; this.lastTeleportTick = w.game.currentTick; },
         });
         return { unit, warps };
     }
@@ -418,6 +420,37 @@ describe('the Chrono Miner warps to the refinery (5.5ah)', () => {
         second.move.children.length = 0;
         expect(second.move.onTick(unit)).toBe(true);
         expect(at(warps[1], PAD)).toBe(true);
+    });
+
+    test('a warp at the end of a cell step ends the task (AC-2)', () => {
+        const w = world();
+        const blocker = w.harvester('A', PAD.rx, PAD.ry);
+        const { unit, warps } = chronoMiner(w, 40, 21);
+        const task = startReturn(w, unit);
+        expect(task.onTick(unit)).toBe(false);
+        const move = task.children.find((c: any) => c instanceof TeleportMoveToRefineryTask) as any;
+        // Mid-drive: MoveTask re-enters the overridden onTick when the step is done.
+        move.path = [{ tile: w.tileAt(38, 21) }, { tile: w.tileAt(39, 21) }];
+        unit.moveTrait.moveState = MoveState.Moving;
+        unit.moveTrait.locomotor = { tick: () => ({ distance: new Vector3(), done: true }) };
+        expect(move.onTick(unit)).toBe(true);
+        expect(move.children).toEqual([]);
+        expect(warps.length).toBe(1);
+        expect(blocker.tile).toBe(w.tileAt(PAD.rx, PAD.ry));
+    });
+
+    test('no route and a blocked pad: a Dock order lands it near the refinery (AC-2, AC-5)', () => {
+        const w = world();
+        w.harvester('A', PAD.rx, PAD.ry);
+        const { unit, warps } = chronoMiner(w, 40, 21);
+        const home = unit.tile;
+        w.setIslands((tile) => (tile === home ? 1 : 2));
+        const task = new ReturnOreTask(w.game, w.refinery, false, true);
+        unit.unitOrderTrait.addTask(task);
+        task.onStart(unit);
+        expect(task.onTick(unit)).toBe(false);
+        expect(tickMove(task, unit).done).toBe(true);
+        expect(Math.hypot(warps[0].rx - PAD.rx, warps[0].ry - PAD.ry)).toBeLessThanOrEqual(5);
     });
 
     test('no route: the automatic return picks no refinery (AC-4)', () => {

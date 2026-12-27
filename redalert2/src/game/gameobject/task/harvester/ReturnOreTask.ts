@@ -372,7 +372,20 @@ export class ReturnOreTask extends Task {
      * instead of stacking on one cell. Rings of growing radius around the art
      * QueueingCell reproduce that; the radius is our choice, not retail's.
      */
-    findReachableQueueingTile(unit: any, refinery: any = this.target, islandIdMap: any = this.getIslandIdMap(unit)): any {
+    /**
+     * The waiting cell a Chrono Miner warps to when the pad is blocked. It has to
+     * join the refinery's surroundings, not the cell the miner leaves: retail takes
+     * the zone of the destination cell (0x718B70, gamemd.exe.c:652771-652782).
+     */
+    findWarpLandingTile(unit: any, refinery: any): any {
+        const islandIdMap = this.getIslandIdMap(unit);
+        const queueingTile = this.findArtQueueingTile(refinery);
+        const island = queueingTile && islandIdMap?.get(queueingTile, false);
+        return this.findReachableQueueingTile(unit, refinery, island === undefined ? islandIdMap : {
+            get: (tile: any) => tile === unit.tile ? island : islandIdMap.get(tile, false),
+        });
+    }
+    private findReachableQueueingTile(unit: any, refinery: any = this.target, islandIdMap: any = this.getIslandIdMap(unit)): any {
         const exits = this.findPadExitTiles(refinery);
         const dockingTile = this.findRefineryDockingTile(refinery);
         const isValid = (tile: any) => this.isValidQueueingTile(tile, unit, refinery, islandIdMap, exits, dockingTile);
@@ -487,7 +500,7 @@ export class ReturnOreTask extends Task {
         const rangeHelper = this.rangeHelper;
         const distance = rangeHelper.tileDistance(unit, targetTile);
         // Retail has no lower bound (Mission_Harvest status 2,
-        // gamemd.exe.c:683461-683493): a miner beside the pad warps as well.
+        // gamemd.exe.c:683443-683458): a miner beside the pad warps as well.
         return !(!this.forceTarget &&
             distance > this.game.rules.general.chronoHarvTooFarDistance) &&
             !!this.isValidTargetRefinery(refinery, unit) &&

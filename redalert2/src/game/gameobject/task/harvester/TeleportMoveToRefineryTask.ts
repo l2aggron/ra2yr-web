@@ -40,6 +40,12 @@ export class TeleportMoveToRefineryTask extends MoveTask {
         if (super.onTick(unit) !== true) {
             return false;
         }
+        // A cell step ends in a virtual onTick call, so the warp may have happened
+        // inside super.onTick: a second one here would keep the task alive on the
+        // path of the cell it left.
+        if (unit.moveTrait.lastTeleportTick === this.game.currentTick) {
+            return true;
+        }
         return this.canWarp(unit) ? this.warp(unit) : true;
     }
     private canWarp(unit: any): boolean {
@@ -59,7 +65,7 @@ export class TeleportMoveToRefineryTask extends MoveTask {
             .findObstacles({ tile: this.teleportTile, onBridge: undefined }, unit)
             .some((obstacle: any) => obstacle.obj !== this.refinery);
         const landingTile = padBlocked
-            ? this.returnTask.findReachableQueueingTile(unit, this.refinery)
+            ? this.returnTask.findWarpLandingTile(unit, this.refinery)
             : this.teleportTile;
         if (!landingTile || landingTile === unit.tile) {
             // It stops here: a standing miner holds no cell of its path.
