@@ -260,9 +260,11 @@ async function skirmishGame(mapFile: MapFile) {
  * (task yr-rad-site-level-decay: the radiation trait has no map-wide timers any more); it was
  * 1149586032, and folding the two absent timers (-1, -1) back in gives that number again.
  * Re-measured under 5.4i-2 (task yr-cloak-sensors-per-house: each house folds in its cloak sensor
- * counts); it was 3663021014, and leaving that one entry out gives it again.
+ * counts); it was 3663021014, and leaving that one entry out gives it again. Re-measured under
+ * 5.5ai (task yr-submerge-stages: the order trait folds in the tick a parasite's paralysis ends);
+ * it was 3818731605, and leaving that one entry out gives it again.
  */
-const SKIRMISH_XEB5_HASH = 3818731605;
+const SKIRMISH_XEB5_HASH = 2870777917;
 const SKIRMISH_XEB5_MAP_OBJECTS = 32;
 /** Neutral objects of xeb5 as `name@cell:hit points`, sorted; measured on the pre-1.3b reader. */
 const XEB5_NEUTRAL_ROWS = 'CAMSC06@66,46:10|CAMSC07@45,57:600|CAMSC07@59,107:600|CAMSC07@63,43:600|CAMSC07@90,81:600|CAMSC08@34,79:200|CAMSC08@36,76:200|CAMSC08@51,103:200|CAMSC08@64,46:200|CAMSC08@89,79:200|CAMSC09@37,80:200|CAMSC09@44,55:200|CAMSC09@59,110:200|CAMSC09@66,44:200|CAOILD@49,96:1000|CAOILD@57,71:1000|CAOILD@65,62:1000|CAOILD@77,63:1000|CAOILD@90,38:1000|INYELWLAMP@45,43:6000|INYELWLAMP@50,98:6000|INYELWLAMP@59,70:6000|INYELWLAMP@64,64:6000|INYELWLAMP@79,63:6000|INYELWLAMP@91,37:6000|INYELWLAMP@94,93:6000|NANRCT@41,40:1000|NANRCT@90,90:1000|NEGLAMP@100,53:1000|NEGLAMP@32,82:1000|NEGLAMP@61,109:1000|NEGLAMP@76,29:1000';
