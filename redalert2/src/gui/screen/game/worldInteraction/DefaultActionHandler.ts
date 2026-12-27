@@ -12,6 +12,7 @@ import { AttackMoveOrder } from '@/game/order/AttackMoveOrder';
 import { OrderFeedbackType } from '@/game/order/OrderFeedbackType';
 import { GuardAreaOrder } from '@/game/order/GuardAreaOrder';
 import { controlsHouse } from '@/game/playerControl';
+import { isBombMarkShown } from '@/engine/renderable/entity/plugin/TntFxPlugin';
 class SelectAction {
     private force = false;
     private allowTypeSelect = false;
@@ -126,6 +127,10 @@ export class DefaultActionHandler {
                 handler.attackMoveAction,
                 handler.guardAreaAction,
             ];
+            for (const action of [...handler.defaultActions, handler.forceAttackAction]) {
+                if (action instanceof AttackOrder)
+                    action.seesBombMark = isBombMarkShown;
+            }
         }
         else {
             handler.defaultActions = [selectAction];

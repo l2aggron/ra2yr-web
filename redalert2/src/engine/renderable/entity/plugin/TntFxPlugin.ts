@@ -57,6 +57,12 @@ export class BombClock {
     }
 }
 
+/** The charges whose mark the local player sees now (retail's bomb flag at object+0x68). */
+const shownMarks = new WeakSet<object>();
+export function isBombMarkShown(target: { tntChargeTrait?: object } | undefined): boolean {
+    return !!target?.tntChargeTrait && shownMarks.has(target.tntChargeTrait);
+}
+
 export class TntFxPlugin {
     private gameObject: any;
     private tntChargeTrait: any;
@@ -126,6 +132,8 @@ export class TntFxPlugin {
         } else if (chargeChanged) {
             this.visible = false;
         }
+        if (this.visible) shownMarks.add(this.tntChargeTrait);
+        else shownMarks.delete(this.tntChargeTrait);
         if (chargeChanged || frameChanged || this.visible !== !!this.bombAnim) {
             this.lastHasCharge = hasCharge;
             this.lastStartFrame = startFrame;
