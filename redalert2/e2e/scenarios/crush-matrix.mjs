@@ -710,7 +710,9 @@ export async function run({ page, expect, section, log, table }) {
         // 5.3g AC-8: DTRUCK explodes (Explodes=yes), so its crush takes the last Explosion= entry.
         const dtruck = await page.evaluate(() => window.__ra2debug.game.rules.getObject('DTRUCK', 7).explosion);
         const lastEntry = dtruck[dtruck.length - 1];
-        const truckAnims = after.anims.filter((a) => kill && a.tick >= kill.tick - 5 && a.tick - kill.tick <= 30);
+        // Only anims within two cells of the truck: the tap is map-wide, and an ore miner elsewhere plays OREGATH.
+        const truckAnims = after.anims.filter((a) => kill && a.tick >= kill.tick - 5 && a.tick - kill.tick <= 30
+            && Math.hypot(a.at.x - kill.at.x, a.at.z - kill.at.z) <= 512);
         log(`  [DTRUCK] Explosion= ${JSON.stringify(dtruck)}; anims within 30 ticks of the kill: ${JSON.stringify(truckAnims.map((a) => [a.name, a.tick - kill.tick]))}`);
         expect(lastEntry === 'S_TUMU60', '5.3g AC-8: the last [DTRUCK] Explosion= entry is S_TUMU60', dtruck);
         expect(truckAnims.some((a) => a.name === lastEntry), '5.3g AC-8: the DTRUCK crush shows S_TUMU60', { truckAnims, all: after.anims });
