@@ -1,0 +1,9 @@
+# magnetron-drop on clear ground: what does the Rhino itself lose?
+seed 12345
+only
+at 5 create lifter TELE 0 62 22
+at 5 create victim HTNK 2 62 31
+at 10 attack lifter victim
+at 130 move lifter 62 20
+dump 6 400 1
+end 400

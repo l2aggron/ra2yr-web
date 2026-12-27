@@ -1,0 +1,18 @@
+# A Virus kills a conscript; the cloud stays and works on what stands in and beside its cell.
+# The bystanders are unarmed and neutral, so nobody shoots. A hit makes them step aside.
+# scared stands there when the shot falls and lies down; calm comes after it. VirusGas has ProneDamage=300%.
+seed 12345
+only
+field sequence 0x6C4 4
+field crawling 0x6DB 1
+at 5 create sniper VIRUS 0 62 22
+at 5 create victim E2 2 62 28 64 -64
+at 5 create scared ENGINEER 2 62 28 64 64
+at 5 create north AMCV 2 62 27
+at 5 create east AMCV 2 63 28
+at 5 create corner ENGINEER 2 63 29
+at 5 create far AMCV 2 64 28
+at 40 create calm ENGINEER 2 62 28 -64 64
+at 10 attack sniper victim
+dump 6 1500 1
+end 1500

@@ -1,0 +1,244 @@
+/*
+ * Retail oracle probe: C that is linked into the redalert2-recomp Linux host.
+ * inject.py makes the lifted game call oracle_seed() before it takes its random
+ * seed, and oracle_frame() at the end of every game frame (gamemd.exe 0x55DEA9).
+ *
+ * ORACLE_SCENE names a scene file, ORACLE_OUT the JSON-lines result.
+ * Scene lines ('#' starts a comment; frames count from the first frame):
+ *
+ *   seed N                              nonzero decimal random seed
+ *   at F create NAME TYPE HOUSE CX CY [DX DY]   HOUSE is an index into HouseClass::Array;
+ *                                       placement is forced so three units can share a cell.
+ *                                       DX DY are leptons from the middle of the cell (three men of
+ *                                       one cell stand at 64 -64, -64 64 and 64 64)
+ *   at F attack NAME NAME
+ *   at F move NAME CX CY
+ *   at F health NAME N
+ *   dump FROM TO STEP                   which frames are written
+ *   field NAME OFFSET SIZE              one more field of every object, SIZE 1, 2, 4 or 8 (double)
+ *   global NAME ADDRESS OFFSET SIZE     *(ADDRESS) + OFFSET, one value of each frame
+ *   only                                write the objects that the scene created, not the whole map
+ *   end F                               stop the process after frame F
+ */
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "win32hle.h"
+#include "recomp_types.h"
+
+#define M32(a) (*(uint32_t *)(uintptr_t)(uint32_t)(a))
+#define M8(a) (*(uint8_t *)(uintptr_t)(uint32_t)(a))
+
+enum { FRAME = 0xA8ED84, FIXED_SEED = 0xA8ED98, SCENARIO_INIT = 0xA8E7AC, MAP = 0x87F7E8,
+       TECHNO_ITEMS = 0xA8EC78 + 4, TECHNO_COUNT = 0xA8EC78 + 16,
+       TYPE_ITEMS = 0xA8EB00 + 4, TYPE_COUNT = 0xA8EB00 + 16,
+       HOUSE_ITEMS = 0xA80228 + 4, HOUSE_COUNT = 0xA80228 + 16,
+       CELL_ITEMS = 0x87F924, FLOOR_HEIGHT = 0x578080,
+       VT_TYPE = 0x88, VT_UNLIMBO = 0xD8, VT_QUEUE_MISSION = 0x1E8, VT_SET_TARGET = 0x3C8,
+       VT_SET_DESTINATION = 0x480, VT_CREATE = 0x8C,
+       MISSION_ATTACK = 1, MISSION_MOVE = 2 };
+
+typedef struct { int frame; char verb[12], a[32], b[32]; int n[5]; int done; } action_t;
+typedef struct { char name[24]; uint32_t base, offset; int size; } field_t;
+static action_t g_action[256];
+static field_t g_field[64], g_global[16];
+static struct { char name[32]; uint32_t object, id; } g_named[128];
+static int g_actions, g_fields, g_names, g_from, g_to = -1, g_step = 1, g_end = -1, g_first = -1, g_seeded, g_globals, g_only;
+static uint32_t g_seed;
+static FILE *g_out;
+
+static void die(const char *what, const char *arg) {
+    fprintf(stderr, "[oracle] ERROR %s: %s\n", what, arg);
+    fflush(NULL);
+    _Exit(3);
+}
+
+static void load(void) {
+    static int loaded;
+    if (loaded) return;
+    loaded = 1;
+    const char *path = getenv("ORACLE_SCENE"), *out = getenv("ORACLE_OUT");
+    if (!path) return;
+    FILE *f = fopen(path, "r");
+    if (!f) die("cannot read the scene", path);
+    if (!out || !(g_out = fopen(out, "w"))) die("cannot write ORACLE_OUT", out ? out : "(unset)");
+    char line[256];
+    while (fgets(line, sizeof line, f)) {
+        char *hash = strchr(line, '#');
+        if (hash) *hash = 0;
+        char word[16];
+        if (sscanf(line, "%15s", word) != 1) continue;
+        action_t a;
+        memset(&a, 0, sizeof a);
+        int ok = 0, n = 0;
+        if (!strcmp(word, "seed")) ok = g_seeded = sscanf(line, "%*s %u %n", &g_seed, &n) == 1 && g_seed;
+        else if (!strcmp(word, "dump"))
+            ok = sscanf(line, "%*s %d %d %d %n", &g_from, &g_to, &g_step, &n) == 3 && g_step > 0;
+        else if (!strcmp(word, "end")) ok = sscanf(line, "%*s %d %n", &g_end, &n) == 1;
+        else if (!strcmp(word, "field") || !strcmp(word, "global")) {
+            field_t x = {0};
+            if (*word == 'f') {
+                ok = g_fields < 64 && sscanf(line, "%*s %23s %i %d %n", x.name, (int *)&x.offset, &x.size, &n) == 3;
+                if (ok) g_field[g_fields++] = x;
+            } else {
+                ok = g_globals < 16 && sscanf(line, "%*s %23s %i %i %d %n", x.name, (int *)&x.base, (int *)&x.offset, &x.size, &n) == 4;
+                if (ok) g_global[g_globals++] = x;
+            }
+            ok = ok && (x.size == 1 || x.size == 2 || x.size == 4 || x.size == 8);
+        } else if (!strcmp(word, "only")) {
+            sscanf(line, "%*s %n", &n);
+            ok = g_only = 1;
+        } else if (!strcmp(word, "at") && g_actions < 256 && sscanf(line, "%*s %d %11s %31s %n", &a.frame, a.verb, a.a, &n) == 3) {
+            int used = 0;
+            if (!strcmp(a.verb, "create")) {
+                int count = sscanf(line + n, "%31s %d %d %d %n%d %d %n", a.b, a.n, a.n+1, a.n+2, &used, a.n+3, a.n+4, &used);
+                ok = count == 4 || count == 6;
+            } else if (!strcmp(a.verb, "attack")) ok = sscanf(line + n, "%31s %n", a.b, &used) == 1;
+            else if (!strcmp(a.verb, "move")) ok = sscanf(line + n, "%d %d %n", a.n, a.n+1, &used) == 2;
+            else if (!strcmp(a.verb, "health")) ok = sscanf(line + n, "%d %n", a.n, &used) == 1;
+            n += used;
+            if (ok) g_action[g_actions++] = a;
+        }
+        if (!ok || line[n]) die("bad scene line", line);
+    }
+    fclose(f);
+    if (g_end < 0) die("missing or invalid end", path);
+    if (g_to > g_end) die("dump after end", path);
+    for (int i = 0; i < g_actions; i++)
+        if (g_action[i].frame > g_end) die("action after end", g_action[i].verb);
+}
+
+/* A thiscall into the lifted game: ecx, then stack arguments. The callee pops them. */
+static uint32_t call(uint32_t va, uint32_t ecx, int n, const uint32_t *args) {
+    uint32_t saved = g_ecx;
+    g_ecx = ecx;
+    uint32_t r = hle_call_guest(va, n, args);
+    g_ecx = saved;
+    return r;
+}
+static uint32_t method(uint32_t object, uint32_t slot, int n, const uint32_t *args) {
+    return call(M32(M32(object) + slot), object, n, args);
+}
+
+static uint32_t cell_at(int cx, int cy, const char *name) {
+    uint32_t cell = 0;
+    if ((unsigned)cx < 512 && (unsigned)cy < 512)
+        cell = M32(M32(CELL_ITEMS) + 4 * (cx + 512 * cy));
+    if (!cell) die("no such cell for", name);
+    return cell;
+}
+
+static int named(const char *name) {
+    for (int i = 0; i < g_names; i++) if (!strcmp(g_named[i].name, name)) return i;
+    die("no object with this name", name);
+    return 0;
+}
+/* The object while it still exists; 0 once the game deleted it. */
+static uint32_t live(const char *name) {
+    int k = named(name);
+    for (uint32_t i = 0; i < M32(TECHNO_COUNT); i++) {
+        uint32_t o = M32(M32(TECHNO_ITEMS) + 4 * i);
+        if (o == g_named[k].object && M32(o + 0x10) == g_named[k].id) return o;
+    }
+    return 0;
+}
+
+static void create(const action_t *a) {
+    if (g_names == 128) die("too many objects", a->a);
+    for (int i = 0; i < g_names; i++)
+        if (!strcmp(g_named[i].name, a->a)) die("name already in use", a->a);
+    cell_at(a->n[1], a->n[2], a->a);
+    uint32_t type = 0;
+    for (uint32_t i = 0; i < M32(TYPE_COUNT) && !type; i++) {
+        uint32_t t = M32(M32(TYPE_ITEMS) + 4 * i);
+        if (!strncmp((char *)(uintptr_t)(t + 0x24), a->b, 24)) type = t;
+    }
+    if (!type) die("no such type", a->b);
+    if ((uint32_t)a->n[0] >= M32(HOUSE_COUNT)) die("no such house for", a->a);
+    uint32_t object = method(type, VT_CREATE, 1, (uint32_t[]){M32(M32(HOUSE_ITEMS) + 4 * a->n[0])});
+    if (!object) die("the game created nothing", a->b);
+    g_esp -= 16;                       /* the coordinates live on the guest stack */
+    uint32_t at = g_esp;
+    M32(at) = a->n[1] * 256 + 128 + a->n[3], M32(at + 4) = a->n[2] * 256 + 128 + a->n[4], M32(at + 8) = 0;
+    M32(at + 8) = call(FLOOR_HEIGHT, MAP, 1, &at);
+    M32(SCENARIO_INIT)++;
+    uint32_t ok = method(object, VT_UNLIMBO, 2, (uint32_t[]){at, 0}) & 0xFF;
+    M32(SCENARIO_INIT)--;
+    g_esp += 16;
+    if (!ok) die("the game refused the place of", a->a);
+    snprintf(g_named[g_names].name, sizeof g_named[0].name, "%s", a->a);
+    g_named[g_names].object = object;
+    g_named[g_names++].id = M32(object + 0x10);
+}
+
+/* 0x5B35E0 copies the second argument into AL even on success. */
+static void queue(uint32_t o, uint32_t mission, const char *name) {
+    method(o, VT_QUEUE_MISSION, 2, (uint32_t[]){mission, 0});
+    if (M32(o + 0xB4) != mission && !(M32(o + 0xAC) == mission && M32(o + 0xB4) == UINT32_MAX))
+        die("the game refused the mission", name);
+}
+
+static void act(const action_t *a) {
+    if (!strcmp(a->verb, "create")) { create(a); return; }
+    uint32_t o = live(a->a);
+    if (!o) die("the object is gone", a->a);
+    if (!strcmp(a->verb, "attack")) {
+        uint32_t target = live(a->b);
+        if (!target) die("the target is gone", a->b);
+        method(o, VT_SET_TARGET, 1, &target);
+        if (M32(o + 0x2B4) != target) die("the game refused the target", a->b);
+        queue(o, MISSION_ATTACK, a->a);
+    } else if (!strcmp(a->verb, "move")) {
+        method(o, VT_SET_DESTINATION, 2, (uint32_t[]){cell_at(a->n[0], a->n[1], a->a), 1});
+        queue(o, MISSION_MOVE, a->a);
+    } else {
+        M32(o + 0x6C) = a->n[0];
+    }
+}
+
+static void value(const field_t *f, uint32_t p) {
+    if (f->size == 8) fprintf(g_out, "\"%s\":%.17g", f->name, *(double *)(uintptr_t)p);
+    else fprintf(g_out, "\"%s\":%d", f->name, f->size == 1 ? M8(p) : f->size == 2 ? *(int16_t *)(uintptr_t)p : (int)M32(p));
+}
+
+static void dump(int frame) {
+    fprintf(g_out, "{\"frame\":%d,", frame);
+    for (int k = 0; k < g_globals; k++) value(&g_global[k], M32(g_global[k].base) + g_global[k].offset), fputc(',', g_out);
+    fputs("\"objects\":[", g_out);
+    int written = 0;
+    for (uint32_t i = 0; i < M32(TECHNO_COUNT); i++) {
+        uint32_t o = M32(M32(TECHNO_ITEMS) + 4 * i), owner = M32(o + 0x21C);
+        const char *name = "";
+        for (int k = 0; k < g_names; k++) if (g_named[k].object == o && g_named[k].id == M32(o + 0x10)) name = g_named[k].name;
+        if (g_only && !*name) continue;
+        fprintf(g_out, "%s{\"id\":%u,\"name\":\"%s\",\"type\":\"%.24s\",\"owner\":%d,\"x\":%d,\"y\":%d,\"z\":%d,\"health\":%d,\"mission\":%d,\"limbo\":%d",
+                written++ ? "," : "", M32(o + 0x10), name, (char *)(uintptr_t)(method(o, VT_TYPE, 0, NULL) + 0x24),
+                owner ? (int)M32(owner + 0x30) : -1, (int)M32(o + 0x9C), (int)M32(o + 0xA0), (int)M32(o + 0xA4),
+                (int)M32(o + 0x6C), (int)M32(o + 0xAC), M8(o + 0x81));
+        for (int k = 0; k < g_fields; k++) fputc(',', g_out), value(&g_field[k], o + g_field[k].offset);
+        fputc('}', g_out);
+    }
+    fputs("]}\n", g_out);
+}
+
+void oracle_seed(void) {
+    load();
+    if (g_seeded) M32(FIXED_SEED) = g_seed;
+}
+
+void oracle_frame(void) {
+    load();
+    if (!g_out) return;
+    if (g_first < 0) g_first = M32(FRAME);
+    int frame = M32(FRAME) - g_first;
+    for (int i = 0; i < g_actions; i++)
+        if (!g_action[i].done && g_action[i].frame <= frame) { g_action[i].done = 1; act(&g_action[i]); }
+    if (frame >= g_from && frame <= g_to && (frame - g_from) % g_step == 0) dump(frame);
+    if (g_end >= 0 && frame >= g_end) {
+        fclose(g_out);
+        fprintf(stderr, "[oracle] done at frame %d\n", frame);
+        fflush(NULL);
+        _Exit(0);
+    }
+}

@@ -1,0 +1,17 @@
+# When the cloud of a Virus kill appears: `gas` counts the particles of the global gas system (0xA8ED78).
+seed 12345
+only
+global gas 0xA8ED78 0xCC 4
+field sequence 0x6C4 4
+field crawling 0x6DB 1
+at 5 create sniper VIRUS 0 62 22
+at 5 create victim E2 2 62 28 64 -64
+at 5 create scared ENGINEER 2 62 28 64 64
+at 5 create north AMCV 2 62 27
+at 5 create east AMCV 2 63 28
+at 5 create corner ENGINEER 2 63 29
+at 5 create far AMCV 2 64 28
+at 40 create calm ENGINEER 2 62 28 -64 64
+at 10 attack sniper victim
+dump 14 70 1
+end 70

@@ -1,0 +1,11 @@
+# Two Rhinos shoot at each other: the smallest scene with created units and orders.
+seed 12345
+only
+global ConditionGreen 0x8871E0 0x16F8 8
+global ConditionYellow 0x8871E0 0x1700 8
+at 5 create left HTNK 0 60 24
+at 5 create right HTNK 2 65 24
+at 10 attack left right
+at 10 attack right left
+dump 6 400 1
+end 400
