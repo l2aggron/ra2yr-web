@@ -117,6 +117,7 @@ import { Debris } from '@/game/gameobject/Debris';
 import { ZoneType } from '@/game/gameobject/unit/ZoneType';
 import { StanceType } from '@/game/gameobject/infantry/StanceType';
 import { Player } from '@/game/Player';
+import { CloakSensorMap } from '@/game/player/CloakSensorMap';
 import { Production } from '@/game/player/production/Production';
 import { ProductionQueue, QueueStatus, QueueType } from '@/game/player/production/ProductionQueue';
 import { SideType } from '@/game/SideType';
@@ -1337,8 +1338,21 @@ const TABLE_REST: TraitCase[] = [
             { field: 'activeLightningStrikes count', stateKey: 'activeLightningStrikes', mutate: (t) => t.activeLightningStrikes.set([...t.activeLightningStrikes.keys()][0], 2) },
         ],
     },
+    {
+        ac: 'AC-2',
+        name: 'SharedDetectCloakTrait',
+        make: () => set(new SharedDetectCloakTrait(), {
+            detectors: new Map([[ref(1), { owner: house('A'), tile: tile(2, 3), radius: 8 }]]),
+        }),
+        fields: [
+            { field: 'size', stateKey: 'detectors', mutate: t => t.detectors.clear() },
+            { field: 'id', stateKey: 'detectors', mutate: t => ([...t.detectors.keys()][0].id++) },
+            { field: 'owner', stateKey: 'detectors', mutate: t => ([...t.detectors.values()][0].owner = house('B')) },
+            { field: 'cell', stateKey: 'detectors', mutate: t => ([...t.detectors.values()][0].tile = tile(2, 4)) },
+            { field: 'radius', stateKey: 'detectors', mutate: t => ([...t.detectors.values()][0].radius++) },
+        ],
+    },
     ...([
-        ['g/SharedDetectCloakTrait', () => new SharedDetectCloakTrait(), 'detectors'],
         ['g/SharedDetectDisguiseTrait', () => new GameSharedDetectDisguiseTrait(), 'detectors'],
         ['p/SharedDetectDisguiseTrait', () => new PlayerSharedDetectDisguiseTrait(), 'objects'],
     ] as const).map(([name, construct, key]): TraitCase => ({
@@ -1775,6 +1789,9 @@ function makeProduction(player: Player): Production {
 
 function makePlayer(): any {
     const player: any = new Player('Americans');
+    player.cloakSensors = new CloakSensorMap({
+        getMapSize: () => ({ width: 64 }), getByMapCoords: (x, y) => tile(x, y),
+    });
     player.credits = 1000;
     set(player, { defeated: false, resigned: false, dropped: false, score: 10, cheerCooldownTicks: 5 });
     player.limitedUnitsBuiltByName.set('HashTestLimited', 1);
@@ -1895,6 +1912,7 @@ const TABLE_OBJECTS: TraitCase[] = [
         name: 'Player',
         make: makePlayer,
         fields: [
+            { field: 'cloakSensors', stateKey: 'fields.cloakSensors', mutate: t => t.cloakSensors.remove(tile(2, 3), 1) },
             { field: 'credits (fraction)', stateKey: 'credits', mutate: (t) => (t.credits += DBL) },
             { field: 'defeated', stateKey: 'fields.defeated', mutate: (t) => flip(t, 'defeated') },
             { field: 'resigned', stateKey: 'fields.resigned', mutate: (t) => flip(t, 'resigned') },

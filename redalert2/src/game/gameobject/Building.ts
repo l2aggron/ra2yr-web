@@ -12,6 +12,7 @@ import { TankBunkerTrait } from "@/game/gameobject/trait/TankBunkerTrait";
 import { GrinderTrait } from "@/game/gameobject/trait/GrinderTrait";
 import { AbsorbTrait } from "@/game/gameobject/trait/AbsorbTrait";
 import { Techno } from "@/game/gameobject/Techno";
+import { SharedDetectCloakTrait } from '@/game/trait/SharedDetectCloakTrait';
 import { BuildStatus } from "@/game/gameobject/BuildStatus";
 export { BuildStatus };
 import { CrewedTrait } from "@/game/gameobject/trait/CrewedTrait";
@@ -294,6 +295,9 @@ export class Building extends Techno {
             this.traits.filter(NotifyBuildStatus).forEach((trait: any) => {
                 trait[NotifyBuildStatus.onStatusChange](oldStatus, this, context);
             });
+            if (oldStatus === BuildStatus.BuildUp && status === BuildStatus.Ready && this.rules.sensorArray) {
+                context.traits.get(SharedDetectCloakTrait).putIntoService(this, context);
+            }
             context.events.dispatch(new BuildStatusChangeEvent(this, this.buildStatus));
         }
     }

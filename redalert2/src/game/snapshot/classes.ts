@@ -365,6 +365,7 @@ import { SelfHealingTrait } from '@/game/gameobject/trait/SelfHealingTrait';
 import { SellObjectActionFactory } from '@/game/action/factories/SellObjectActionFactory';
 import { SellTrait } from '@/game/trait/SellTrait';
 import { SensorsTrait } from '@/game/gameobject/trait/SensorsTrait';
+import { CloakSensorMap } from '@/game/player/CloakSensorMap';
 import { SharedDetectCloakTrait } from '@/game/trait/SharedDetectCloakTrait';
 import { SharedDetectDisguiseTrait as PlayerSharedDetectDisguiseTrait } from '@/game/player/trait/SharedDetectDisguiseTrait';
 import { SharedDetectDisguiseTrait } from '@/game/trait/SharedDetectDisguiseTrait';
@@ -958,6 +959,7 @@ export const classes = new Map<string, Function>([
     ['SellObjectActionFactory', SellObjectActionFactory],
     ['SellTrait', SellTrait],
     ['SensorsTrait', SensorsTrait],
+    ['CloakSensorMap', CloakSensorMap],
     ['SharedDetectCloakTrait', SharedDetectCloakTrait],
     ['PlayerSharedDetectDisguiseTrait', PlayerSharedDetectDisguiseTrait],
     ['SharedDetectDisguiseTrait', SharedDetectDisguiseTrait],

@@ -1,3 +1,4 @@
+import { deselectHidden } from '@/game/cloakVisibility';
 import { ObjectCloakChangeEvent } from "@/game/event/ObjectCloakChangeEvent";
 import { NotifyDamage } from "@/game/gameobject/trait/interface/NotifyDamage";
 import { NotifySpawn } from "@/game/gameobject/trait/interface/NotifySpawn";
@@ -126,8 +127,7 @@ export class CloakableTrait {
      * CloakingSpeed frames. From Uncloaking it does nothing.
      *
      * From Uncloaked retail does nothing either; the engine restarts the
-     * CloakDelay instead, because sensors (SharedDetectCloakTrait) and
-     * DecloakToFire rely on that call to keep a revealed object from cloaking.
+     * CloakDelay instead, because DecloakToFire relies on that call to keep a revealed object from cloaking.
      */
     uncloak(context: any, audible = true): void {
         if (this.state === CloakState.Cloaking || this.state === CloakState.Cloaked) {
@@ -241,6 +241,20 @@ export class CloakableTrait {
     }
     private setState(state: CloakState, context: any, audible = false): void {
         this.state = state;
+        if (state === CloakState.Cloaked) {
+            // 0x6FB740 retains only the owner and houses with their own sensor.
+            const target = this.gameObject;
+            for (const house of context.getAllPlayers?.() ?? []) {
+                if (house === target.owner || house.cloakSensors?.senses(target.tile)) continue;
+                for (const unit of house.getOwnedObjects()) {
+                    const attack = unit.attackTrait;
+                    if (attack?.currentTarget?.obj !== target) continue;
+                    attack.dropTarget(unit, target);
+                    attack.setCurrentTarget(unit, undefined, context);
+                }
+            }
+            deselectHidden(context, target);
+        }
         context.events.dispatch(new ObjectCloakChangeEvent(this.gameObject, audible));
     }
     private restartStageTimer(rate: number, now: number): void {

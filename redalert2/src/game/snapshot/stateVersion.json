@@ -1,5 +1,5 @@
 {
-  "version": 28,
+  "version": 29,
   "fingerprint": {
     "AbsorbIntoBuildingTask": "11d7c68279431989549d4698",
     "AbsorbTrait": "81b0ba0b104b6f88720faa64",
@@ -98,6 +98,7 @@
     "ChronoSphereEffect": "efa3828cc15e1bd76f682cb4",
     "Circle": "9bff513e93594c19aae8c4d5",
     "ClearOreSite": "c7099371a2e62630dd8e177c",
+    "CloakSensorMap": "ff01b74ee9ddf7b727025a98",
     "CloakableTrait": "c3f9803d7467f4b1cd9802c8",
     "CollisionHelper": "5a12afdcdab9057ff093015f",
     "Color": "00947c8f8f16d6e66f8aa2a5",
@@ -342,7 +343,7 @@
     "PlaceBuildingActionFactory": "2ae823f47d38d0cfae50e01d",
     "PlainKindCondition": "0e8c7747140ceba40347c859",
     "PlantC4Task": "0940adb732a92d7a3ac7278c",
-    "Player": "f4fb5a65ffb89855f810ac4e",
+    "Player": "eec07829888a64f98e0e12bc",
     "PlayerDefeatedEvent": "72499c3c1425b19e7f0d67d4",
     "PlayerDroppedEvent": "945de73bf27a758b9518af89",
     "PlayerList": "a4759eb5b882dacb7e52d615",
@@ -421,7 +422,7 @@
     "SequentialScanStrategy": "7cbd3f8813d3681ac99a35c3",
     "Set": "d1eb67bb7fce8b47ad0bce43",
     "SetLaunchSpeed": "f615353bee2ae067c5f4d2b2",
-    "SharedDetectCloakTrait": "db2d3c9c93e2d2eb7448735c",
+    "SharedDetectCloakTrait": "94cc74918b796190057e2146",
     "SharedDetectDisguiseTrait": "41844f492668a95ea663a76c",
     "ShipSubmergeChangeEvent": "aae4cdc1eb60768e0a473f96",
     "SlaveMinerTrait": "a167f140945f1c1c76fd18d6",

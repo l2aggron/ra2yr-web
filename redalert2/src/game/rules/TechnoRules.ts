@@ -339,6 +339,7 @@ export class TechnoRules extends ObjectRules {
     declare sensors: boolean;
     declare sensorArray: boolean;
     declare sensorsSight: number;
+    declare cloakRadiusInCells: number;
     declare burstDelay: (number | undefined)[];
     declare vhpScan: VhpScan;
     declare pipScale: PipScale;
@@ -830,6 +831,7 @@ export class TechnoRules extends ObjectRules {
         this.sensors = this.ini.getBool("Sensors");
         this.sensorArray = this.ini.getBool("SensorArray");
         this.sensorsSight = this.ini.getNumber("SensorsSight");
+        this.cloakRadiusInCells = this.ini.getNumber("CloakRadiusInCells", 20);
         this.burstDelay = this.parseBurstDelay();
         this.vhpScan = this.ini.getEnum("VHPScan", VhpScan, VhpScan.None, true);
         this.pipScale = this.ini.getEnum("PipScale", PipScale, PipScale.None, true);

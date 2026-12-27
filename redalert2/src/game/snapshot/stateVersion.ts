@@ -10,4 +10,5 @@
 // 26: a pending tag change can name the object that a deploy replaced.
 // 27: a cloak change event records whether the transition plays CloakSound.
 // 28: IonBlastEvent carries the target tile of the Dominator shockwave.
-export const STATE_VERSION = 28;
+// 29: houses count cloak sensors per cell and mobile sensors remember their contribution.
+export const STATE_VERSION = 29;

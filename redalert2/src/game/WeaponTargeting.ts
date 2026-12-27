@@ -1,3 +1,4 @@
+import { hiddenByCloak } from '@/game/cloakVisibility';
 import { StanceType } from "@/game/gameobject/infantry/StanceType";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { LandTargeting } from "@/game/type/LandTargeting";
@@ -214,8 +215,7 @@ export class WeaponTargeting {
                     !!alliances && isFriendlyTarget(target, obj => alliances.isAlliedWithObject(this.gameObject, obj))));
             }
             this.targetChecks.push((target, context, alliances) => !(target?.isTechno() &&
-                target.cloakableTrait?.isCloaked() &&
-                !alliances?.alliances.haveSharedIntel(this.gameObject.owner, target.owner)));
+                hiddenByCloak(firingHouse(this.gameObject), target, alliances?.alliances)));
             if (this.weaponRules.limboLaunch) {
                 this.targetChecks.push((target, context, alliances, forcefire, shift) => !(shift && target &&
                     (target.isVehicle() || target.isAircraft()) &&

@@ -1,3 +1,4 @@
+import { hiddenByCloak } from '@/game/cloakVisibility';
 import * as THREE from "three";
 import { MapShroud, ShroudType, ShroudFlag } from "@/game/map/MapShroud";
 const DEFAULT_COLOR = new THREE.Color("rgb(173, 170, 132)");
@@ -71,9 +72,7 @@ export class MinimapModel {
                     color = RUBBLE_COLOR;
                 }
                 else if (topObject.isTechno()) {
-                    if (topObject.cloakableTrait?.isCloaked() &&
-                        this.localPlayer &&
-                        !this.alliances.haveSharedIntel(this.localPlayer, topObject.owner)) {
+                    if (this.localPlayer && hiddenByCloak(this.localPlayer, topObject, this.alliances)) {
                         color = undefined;
                     }
                     else {

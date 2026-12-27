@@ -1,3 +1,4 @@
+import { hiddenByCloak } from '@/game/cloakVisibility';
 import { GarrisonBuildingTask } from "@/game/gameobject/task/GarrisonBuildingTask";
 import { technoThreatValue } from "@/game/gameobject/trait/AttackTrait";
 import { ObjectType } from "@/engine/type/ObjectType";
@@ -121,7 +122,7 @@ export function evaluateCandidate(leader: TeamMember, candidate: any, flags: num
     if (building && rules.wall) return undefined;
     if (!entry && rules.insignificant && (!building || passive) &&
         !candidate.mindControllableTrait?.isActive() && !candidate.mindControllableTrait?.isPermanent()) return undefined;
-    if (candidate.cloakableTrait?.isCloaked() && !game.alliances.haveSharedIntel(owner, candidate.owner)) return undefined;
+    if (hiddenByCloak(owner, candidate, game.alliances)) return undefined;
     const mission = building && candidate.buildStatus === BuildStatus.BuildDown ? Mission.Selling :
         candidate.unitOrderTrait ? currentMission(candidate) : Mission.Guard;
     if (game.rules.missionControl(mission).noThreat) return undefined;

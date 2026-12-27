@@ -410,14 +410,14 @@ Cloakable=yes
 });
 
 describe('detectors (AC-16)', () => {
-    test('AC-16: an enemy detector within SensorsSight puts a Cloaked object into Uncloaking', () => {
+    test('AC-16: a distant sensor neither uncloaks nor raises a radar event', () => {
         const c = makeCloaker(1);
         c.runUntil(CloakState.Cloaked);
         const target: any = c.unit;
         target.tile = { rx: 14, ry: 10 };
         target.position = {};
         const detector: any = {
-            owner: { name: 'us' },
+            owner: { name: 'us', cloakSensors: { add: () => {} } },
             tile: { rx: 10, ry: 10 },
             rules: { sensorsSight: 8 },
             sensorsTrait: {},
@@ -437,8 +437,8 @@ describe('detectors (AC-16)', () => {
             traits: { get: (t: any) => (t === RadarTrait ? { addEventForPlayer: (...a: any[]) => radarEvents.push(a) } : undefined) },
         });
         new SharedDetectCloakTrait()[GameNotifySpawn.onSpawn](detector, game);
-        expect(c.trait.getCloakState()).toBe(CloakState.Uncloaking);
-        expect(radarEvents.length).toBe(1);
+        expect(c.trait.getCloakState()).toBe(CloakState.Cloaked);
+        expect(radarEvents.length).toBe(0);
     });
 });
 

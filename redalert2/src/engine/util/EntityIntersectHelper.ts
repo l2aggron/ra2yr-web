@@ -30,6 +30,7 @@ interface GameObject {
     id?: string | number;
 }
 interface Renderable {
+    get3DObject(): THREE.Object3D | undefined;
     gameObject: GameObject;
     getIntersectTarget?(): THREE.Object3D | THREE.Object3D[] | undefined;
 }
@@ -145,7 +146,7 @@ export class EntityIntersectHelper {
                 return false;
             }
             const renderable = this.renderableManager.getRenderableByGameObject(obj);
-            return Boolean(renderable);
+            return !!renderable?.get3DObject()?.visible;
         });
         return building ? this.renderableManager.getRenderableByGameObject(building) : undefined;
     }

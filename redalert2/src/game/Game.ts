@@ -1,3 +1,4 @@
+import { CloakSensorMap } from './player/CloakSensorMap';
 import { ConstructionWorker } from "./ConstructionWorker";
 import { preplacedHitPoints, sessionHouseFor } from "./PreplacedObjects";
 import { findMission } from "./type/Mission";
@@ -180,6 +181,7 @@ export class Game {
                 }
             }
         }
+        if (!player.isObserver) player.cloakSensors = new CloakSensorMap(this.map.tiles);
         this.playerList.addPlayer(player);
         this.constructionWorkers.set(player, this.createConstructionWorker(player));
     }

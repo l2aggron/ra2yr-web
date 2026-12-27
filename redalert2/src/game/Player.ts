@@ -1,6 +1,7 @@
 import { Color } from '@/util/Color';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { Traits } from '@/game/Traits';
+import type { CloakSensorMap } from './player/CloakSensorMap';
 import { fnv32a, pushHashDouble, pushHashString } from '@/util/math';
 import { traitHashParts, type PlayerHashParts } from '@/game/HashParts';
 import { Country } from '@/game/Country';
@@ -138,6 +139,7 @@ export class Player {
     public radarTrait?: any;
     public superWeaponsTrait?: any;
     public sharedDetectDisguiseTrait?: any;
+    public cloakSensors?: CloakSensorMap;
     public production?: Production;
     get credits(): number {
         return this._credits;
@@ -390,6 +392,7 @@ export class Player {
         if (this.productionBegun) out.push(0x1ee);
         if (this.allToHunt) out.push(0x249);
         if (this.aiTriggersActive) out.push(0x1f2);
+        if (this.cloakSensors) out.push(this.cloakSensors.getHash());
     }
     private getFieldsHash(): number {
         const out: number[] = [];
@@ -407,6 +410,7 @@ export class Player {
             ...(this.previousSelection.length ? { previousSelection: [...this.previousSelection] } : {}),
             ...(this.productionBegun ? { productionBegun: true } : {}),
             ...(this.allToHunt ? { allToHunt: true } : {}),
+            cloakSensors: this.cloakSensors?.debugGetState() ?? [],
             ...(this.aiTriggersActive ? { aiTriggersActive: true } : {}),
         };
     }

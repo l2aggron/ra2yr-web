@@ -1,3 +1,4 @@
+import { hiddenByCloak } from '@/game/cloakVisibility';
 import { unbox } from "@/util/BoxedVar";
 import { CloakVisualLevel } from "@/game/gameobject/trait/CloakableTrait";
 
@@ -48,7 +49,7 @@ export class ObjectCloakPlugin {
         // Cloaked object.
         const player = unbox<any>(this.localPlayer);
         const canSeeThroughCloak = isCloaked && (!player ||
-            this.alliances.haveSharedIntel(player, this.gameObject.owner));
+            !hiddenByCloak(player, this.gameObject, this.alliances));
         const visibilityChanged = canSeeThroughCloak !== this.lastCanSeeThroughCloak;
         if (cloakChanged || visibilityChanged) {
             this.lastCloaked = isCloaked;

@@ -1,3 +1,4 @@
+import { hiddenByCloak } from '@/game/cloakVisibility';
 import { fnv32a } from '@/util/math';
 import { ArmorType } from "@/game/type/ArmorType";
 import { X87Chop } from "@/game/math/X87Chop";
@@ -224,7 +225,7 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         const techno = !!obj?.isTechno();
         if (techno && obj.rules.berserkFriendly && weaponShooter(unit).berserkTrait?.isActive()) return true;
         const weapon = this.chosenWeapon(unit, obj, tile, game);
-        if (!weapon || (obj?.cloakableTrait?.isCloaked() && !game.alliances.haveSharedIntel(firingHouse(unit), obj.owner))) {
+        if (!weapon || hiddenByCloak(firingHouse(unit), obj, game.alliances)) {
             return false;
         }
         const warhead = weapon.warhead.rules;
