@@ -104,6 +104,10 @@ export function capture({ op, step = 0, wanted = 1, crop }) {
         if (op === 'identity') result.B = wanted = zoom;
         const residue = op === 'scan' || op === 'crop';
         if (residue) {
+            // The scan walks 15 device pixels right. At the map's right edge the pan limit stops it: start 16 pixels left.
+            const last = base.x + 15 / (zoom * ratio);
+            world.cameraPan.setPan({ x: last, y: base.y });
+            if (world.cameraPan.getPan().x < last) base.x -= 16 / (zoom * ratio);
             ctx.scene.traverse(object => {
                 if (object.visible && ['map_surface_shadow', 'bridge_deck_shadow'].includes(object.name)) {
                     object.visible = false;
@@ -127,7 +131,7 @@ export function capture({ op, step = 0, wanted = 1, crop }) {
                 world.cameraPan.setPan({ ...pan });
                 const actual = world.getSnappedPan();
                 if (Math.abs(actual.x - pan.x) > 1e-6 || Math.abs(actual.y - pan.y) > 1e-6) {
-                    throw new Error('Pan clamped');
+                    throw new Error(`Pan clamped: ${JSON.stringify({ n, pan, actual })}`);
                 }
             }
             world.updateCamera(pan, z);
