@@ -87,6 +87,7 @@ function buildAndCaptureZShapeFix(options: {
         captured.push(hasZShapeFix);
         return {
             create3DObject: () => { },
+            setBodyRenderOrder: () => { },
             get3DObject: () => new THREE.Object3D(),
             getFlat: () => false,
         };
