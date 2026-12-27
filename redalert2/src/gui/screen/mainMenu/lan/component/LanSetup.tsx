@@ -84,8 +84,14 @@ function shouldSurfaceSystemLog(text: string): boolean {
     return /fail|error|not support|unsupport|unable|cannot|timed out|interrupt|disconnect|closed|denied|not allow|unrecogniz|exception/i.test(text);
 }
 
-function describeRoomTone(roomSnapshot: LanRoomSnapshot): 'good' | 'warn' | 'bad' {
-    if (roomSnapshot.canStart) {
+// Only the host carries canStart; a guest reads the links of the members.
+function guestLinksUp(roomSnapshot: LanRoomSnapshot): boolean {
+    return !roomSnapshot.isHost && roomSnapshot.isRoomActive
+        && roomSnapshot.members.every((member) => member.isSelf || member.isConnected);
+}
+
+export function describeRoomTone(roomSnapshot: LanRoomSnapshot): 'good' | 'warn' | 'bad' {
+    if (roomSnapshot.canStart || guestLinksUp(roomSnapshot)) {
         return 'good';
     }
     if (roomSnapshot.isRoomActive || roomSnapshot.mesh.isInRoom) {
@@ -94,9 +100,14 @@ function describeRoomTone(roomSnapshot: LanRoomSnapshot): 'good' | 'warn' | 'bad
     return 'bad';
 }
 
-function describeCompactRoomState(roomSnapshot: LanRoomSnapshot): string {
+export function describeCompactRoomState(roomSnapshot: LanRoomSnapshot): string {
     if (!roomSnapshot.isRoomActive) {
         return 'Waiting for host sync';
+    }
+    if (!roomSnapshot.isHost) {
+        return guestLinksUp(roomSnapshot)
+            ? 'All connected'
+            : 'Waiting for members to connect';
     }
     if (roomSnapshot.canStart) {
         return 'All connected';
