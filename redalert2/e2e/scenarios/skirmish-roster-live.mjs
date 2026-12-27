@@ -254,7 +254,7 @@ async function runStage({ page, heading, expect, section, log, table, doc, stage
         try {
             await appearPhase({ page, live, log, stage });
             await showResults(page, live);
-            await showPhase(page, heading, '2/3 every unit walks 6 cells (AC-7)');
+            await showPhase(page, heading, '2/3 every mobile unit moves 6 cells (AC-7)');
             await movePhase({ page, live, log });
             await showResults(page, live);
             await showPhase(page, heading, '3/3 every armed unit damages its target (AC-8, AC-9)');
