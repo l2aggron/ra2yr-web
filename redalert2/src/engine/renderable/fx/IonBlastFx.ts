@@ -74,7 +74,9 @@ export class IonBlastFx {
     get n(): number { return this.game.currentTick - this.start; }
     setContainer(container: { remove(fx: IonBlastFx): void }): void { this.container = container; }
     get3DObject() { return this.mesh; }
-    create3DObject(): void { this.update(); }
+    // Only the visibility: the container adds the mesh after this call, so a wave that
+    // expired before its first frame can be removed only by the update() that follows.
+    create3DObject(): void { this.visible = this.enabled; }
 
     update(): void {
         const n = this.n;

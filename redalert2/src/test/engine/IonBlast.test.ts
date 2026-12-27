@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { EventType } from '@/game/event/EventType';
 import { SuperWeaponFxHandler } from '@/engine/renderable/fx/handler/SuperWeaponFxHandler';
 import { Coords } from '@/game/Coords';
+import { RenderableContainer } from '@/engine/gfx/RenderableContainer';
+import { IonBlastFx } from '@/engine/renderable/fx/IonBlastFx';
 
 test('AC-2 SPEC-SW-68..69 retail masks', async () => {
     const { displacement, innerRadius, outerRadius, LIFETIME } = await import('@/engine/renderable/fx/ionBlastWave');
@@ -75,4 +77,24 @@ test('AC-1 AC-3 ground centre, pause and tick 80 disposal', () => {
     fx.update(9002);
     expect(effects).toHaveLength(0);
     expect(disposed).toHaveLength(3);
+});
+
+test('AC-3 a wave that expired before its first frame leaves nothing in the scene', () => {
+    const scene = new THREE.Object3D();
+    const container = new RenderableContainer(scene as any);
+    const game = { currentTick: 10 };
+    let disposed = 0;
+    const fx = new IonBlastFx(game, new THREE.Vector3(), () => disposed++);
+    fx.setContainer(container as any);
+    container.add(fx as any);
+    game.currentTick += 80;
+    container.update(0);
+    expect(scene.children).toHaveLength(0);
+    expect(disposed).toBe(1);
+});
+
+test('SPEC-SW-73 the plane is pulled three rows of flat ground toward the viewer', () => {
+    const { material } = new IonBlastFx({ currentTick: 0 }, new THREE.Vector3()).get3DObject();
+    const pull = Number(/p\.z \+= ([\d.]+);/.exec((material as THREE.ShaderMaterial).vertexShader)![1]);
+    expect(pull).toBeCloseTo(3 * (256 * Math.SQRT2 / 60) * Math.sqrt(3), 6);
 });

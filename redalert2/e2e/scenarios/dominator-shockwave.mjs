@@ -60,6 +60,21 @@ async function measure(page, n) {
             // Keep the ground shadow fixed so only the vehicle contributes to the silhouette.
             three.shadowMap.autoUpdate = false;
             const silhouettes = [], hits = [];
+            // What stands above the blast plane: the building, and the wall in its batch layer.
+            const standing = [renderableManager.getRenderableByGameObject(window.__e2eCast.building).get3DObject(),
+                scene.getObjectByName('map_standing_overlay_layer')];
+            const raised = standing.map(root => {
+                try {
+                    root.visible = false;
+                    meshBatchManager.updateMeshes(camera);
+                    return grab();
+                } finally {
+                    root.visible = true;
+                    meshBatchManager.updateMeshes(camera);
+                }
+            });
+            const held = [0, 0];
+            let missed = 0;
             for (const tank of window.__e2eCast.tanks) {
                 const root = renderableManager.getRenderableByGameObject(tank).get3DObject();
                 let area = 0, changed = 0;
@@ -80,10 +95,18 @@ async function measure(page, n) {
             }
             let changed = 0, matched = 0, covered = 0, outside = 0, wrong = 0;
             for (let i = 0; i < hidden.length; i++) {
-                if (shown[i] === hidden[i] && input[i] === output[i]) continue;
                 const col = i % width, row = Math.floor(i / width);
                 const u = col - left, v = row - bottom;
                 const d = u >= 0 && v >= 0 && u < side && v < side ? mask[v * side + u] : -1;
+                if (d > 0 && output[i] === input[i]) {
+                    const from = col + width * Math.max(0, Math.floor(row + 0.5 - 2 * d * scale));
+                    if (input[from] !== input[i]) {
+                        const k = raised.findIndex(absent => absent[i] !== hidden[i]);
+                        if (k < 0) missed++;
+                        else held[k]++;
+                    }
+                }
+                if (shown[i] === hidden[i] && input[i] === output[i]) continue;
                 if (shown[i] !== hidden[i]) changed++;
                 if (d < 0) { outside++; continue; }
                 const source = col + width * Math.max(0, Math.floor(row + 0.5 - 2 * d * scale));
@@ -95,7 +118,7 @@ async function measure(page, n) {
                 else wrong++;
             }
             return { tick: game.currentTick, n: wave.n, scale, changed, matched, covered,
-                share: matched / Math.max(1, changed), outside, wrong, silhouettes, hits };
+                share: matched / Math.max(1, changed), outside, wrong, missed, held, silhouettes, hits };
         } finally {
             mesh.onBeforeRender = before;
             mesh.onAfterRender = after;
@@ -148,6 +171,7 @@ export async function run({ page, config, expect, log }) {
         cast.restore = () => { game.update = update; };
         d.actionsApi.activateSuperWeapon(type, tile);
     }, [SuperWeaponType.PsychicDominator, anchor]);
+    const rows = [];
     try {
         for (const n of [4, 8, 12]) {
             await page.evaluate(k => { window.__e2eCast.stopAt = k; }, n);
@@ -162,9 +186,14 @@ export async function run({ page, config, expect, log }) {
                 'AC-4 Over 20 pixels shift by 2d rows. Only later draws at source or destination count as covered', row);
             expect(row.silhouettes.every(area => area > 0) && row.hits.every(count => count === 0),
                 'AC-5 Neither tank silhouette changes', row);
+            expect(row.missed === 0, 'AC-4 Every ground pixel of the ring moves', row);
+            rows.push(row);
             await caption(page, `AC-4 AC-5 | Tick ${row.tick} | n = ${n} | ${row.changed} pixels shifted`);
         }
     } finally {
         await page.evaluate(() => window.__e2eCast.restore());
+    }
+    for (const [k, name] of ['building', 'wall'].entries()) {
+        expect(rows.some(row => row.held[k] > 0), `AC-5 The part of the ${name} above the blast plane stays still`, rows.map(row => row.held));
     }
 }

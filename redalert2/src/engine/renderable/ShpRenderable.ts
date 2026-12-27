@@ -8,6 +8,7 @@ export class ShpRenderable {
     private zShapeFixBuilder?: ShpBuilder;
     private target?: THREE.Object3D;
     private shapeMesh?: THREE.Object3D;
+    private zShapeFixMesh?: THREE.Object3D;
     private shadowMesh?: THREE.Object3D;
     static factory(shpFile: any, palette: any, camera: any, drawOffset: {
         x: number;
@@ -94,6 +95,14 @@ export class ShpRenderable {
     getShapeMesh(): THREE.Object3D | undefined {
         return this.shapeMesh;
     }
+    /** Moves the sprite and its flat depth copy in the draw order; the shadow keeps its slot. */
+    setBodyRenderOrder(order: number): void {
+        for (const mesh of [this.shapeMesh, this.zShapeFixMesh]) {
+            if (mesh) {
+                mesh.renderOrder = order;
+            }
+        }
+    }
     getShadowMesh(): THREE.Object3D | undefined {
         return this.shadowMesh;
     }
@@ -120,8 +129,8 @@ export class ShpRenderable {
                     container.add(this.shadowMesh);
                 }
                 if (this.zShapeFixBuilder) {
-                    const zShapeFixMesh = this.zShapeFixBuilder.build();
-                    container.add(zShapeFixMesh);
+                    this.zShapeFixMesh = this.zShapeFixBuilder.build();
+                    container.add(this.zShapeFixMesh!);
                 }
                 this.target = container;
             }

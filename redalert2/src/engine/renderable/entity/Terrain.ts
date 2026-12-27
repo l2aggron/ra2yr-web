@@ -143,7 +143,10 @@ export class Terrain {
             shpRenderable.setFrame(0);
             shpRenderable.setExtraLight(this.extraLight);
             shpRenderable.create3DObject();
-            shpRenderable.getShapeMesh()!.renderOrder = STATIC_BODY_RENDER_ORDER;
+            // Retail draws an animated terrain object in the later pass (0x6D97D0, SPEC-SW-74).
+            if (!this.gameObject.rules.isAnimated) {
+                shpRenderable.setBodyRenderOrder(STATIC_BODY_RENDER_ORDER);
+            }
             obj.add(shpRenderable.get3DObject());
             this.mainObj = shpRenderable;
             if (this.tiberiumTreeTrait) {

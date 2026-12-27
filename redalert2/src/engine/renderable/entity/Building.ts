@@ -970,7 +970,7 @@ export class Building {
         this.mainShpFile
             ? ((this.mainObj = this.createMainObject(this.mainShpFile, l, c)),
                 this.mainObj.create3DObject(),
-                (this.mainObj.getShapeMesh().renderOrder = STATIC_BODY_RENDER_ORDER),
+                this.mainObj.setBodyRenderOrder(STATIC_BODY_RENDER_ORDER),
                 o.add(this.mainObj.get3DObject()),
                 this.mainObj.getFlat() &&
                     (M.MathUtils.translateTowardsCamera(this.mainObj.get3DObject(), this.camera, +g.Coords.ISO_WORLD_SCALE),
@@ -986,6 +986,7 @@ export class Building {
                     this.rubbleObj &&
                         (this.rubbleObj.setExtraLight(this.shpExtraLight),
                             this.rubbleObj.create3DObject(),
+                            this.rubbleObj.setBodyRenderOrder(STATIC_BODY_RENDER_ORDER),
                             (this.rubbleObj.get3DObject().visible = false),
                             n.add(this.rubbleObj.get3DObject())));
         let u = this.createAnimObjects(l, c);
@@ -1004,6 +1005,7 @@ export class Building {
             this.bibShpFile)) {
             (this.bib = this.createBibObject(this.bibShpFile, a)),
                 this.bib.create3DObject();
+            this.bib.setBodyRenderOrder(STATIC_BODY_RENDER_ORDER);
             let e = this.bib.get3DObject();
             M.MathUtils.translateTowardsCamera(e, this.camera, -1),
                 e.updateMatrix(),
