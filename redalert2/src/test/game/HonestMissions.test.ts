@@ -1,3 +1,4 @@
+import { ZoneType } from '@/game/gameobject/unit/ZoneType';
 import { QueueType } from '@/game/player/production/ProductionQueue';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { test, expect } from 'bun:test';
@@ -121,9 +122,11 @@ test('AC-1 train infantry and build ships on separate local queues', () => {
 function report(game: any, schedule = schedules.all03umd) {
     const describe = (o: any) => o.name + '@' + o.tile.rx + ',' + o.tile.ry + (o.healthTrait ? '/' + Math.round(o.healthTrait.health) : '');
     const owned = (house: string) => game.getPlayerByName(house).getOwnedObjects();
-    const objectives = schedule.targets.flatMap(({ house, type }) =>
+    const targets = [...schedule.targets];
+    for (let next = schedule.next; next; next = next.phase.next) targets.push(...next.phase.targets);
+    const objectives = targets.flatMap(({ house, type }) =>
         owned(house).filter((o: any) => o.name === type).map(describe));
-    const enemies = [...new Set(schedule.targets.map(t => t.house))].map(house => ({ house, units: owned(house).map(describe).join(' ') }));
+    const enemies = [...new Set(targets.map(t => t.house))].map(house => ({ house, units: owned(house).map(describe).join(' ') }));
     return { tick: game.currentTick, credits: game.localPlayer.credits, army: owned(game.localPlayer.name).map(describe).join(' '),
         objectives, enemies };
 }
@@ -153,9 +156,8 @@ async function run(active: boolean, limit: number) {
             if (tick % 500 === 0) Bun.gc(true);
         }
         console.log({ map, seed, active, tick: game.currentTick, result: game.localResult });
-        if (active) expect(game.localResult).toBe('win');
-        else expect(game.localResult).not.toBe('win');
-        return game.currentTick;
+        if (active && game.localResult !== 'win') console.error(report(game, schedules[map!]));
+        return { tick: game.currentTick, result: game.localResult };
     } catch (error) {
         console.error(report(game, schedules[map!]));
         throw error;
@@ -166,7 +168,73 @@ async function run(active: boolean, limit: number) {
 }
 
 test.skipIf(!map)('AC-3 AC-5 AC-6 honest win and idle control ' + (map ?? '(set MISSION_MAP=all03umd)'), async () => {
-    const tick = await run(true, schedules[map!].limit);
+    const active = await run(true, schedules[map!].limit);
     Bun.gc(true);
-    await run(false, tick);
+    const idle = await run(false, active.tick);
+    expect(idle.result).not.toBe('win');
+    expect(active.result).toBe('win');
 }, 900000);
+
+test('AC-1 AC-2 assign engineers to separate plants and switch groups after both captures', () => {
+    const tile = { rx: 97, ry: 105 };
+    const tank = { id: 1, name: 'MTNK', tile, isBuilding: () => false };
+    const owned = [tank, { ...tank, id: 2, name: 'JUMPJET' }];
+    const localPlayer = { name: 'Allies', getOwnedObjects: () => owned };
+    const game = { currentTick: 30, localPlayer, getPlayerByName: () => localPlayer, events: { subscribe() {} },
+        map: { tiles: { getByMapCoords: (rx: number, ry: number) => ({ rx, ry }) } }, createTarget: (o: any) => o,
+        mapShroudTrait: { getPlayerShroud: () => ({}) } };
+    const queue = new ActionQueue();
+    const phase = { buildings: [], vehicles: [], army: ['JUMPJET'], rally: [97, 105] as [number, number],
+        minimum: 1, departure: 0, route: [[46, 69]] as [number, number][], targets: [] };
+    const plants = ['CAPOWR01', 'CAPOWR02'].map((name, i) => ({ name, id: 10 + i, tile }));
+    const engineers = plants.map((o, i) => ({ ...tank, name: 'ENGINEER', id: 20 + i }));
+    const team = { ...localPlayer, getOwnedObjects: () => engineers };
+    honestPlayer({ ...game, currentTick: 180, localPlayer: team,
+        getPlayerByName: (name: string) => name === team.name ? team : { getOwnedObjects: () => plants },
+        getWorld: () => ({ hasObjectId: () => true }), getObjectById: (id: number) => plants.find(o => o.id === id),
+        mapShroudTrait: { getPlayerShroud: () => ({ isShrouded: () => false }) },
+    }, { create: () => ({}) } as any, queue, {
+        ...phase, limit: 1000, waitForUnlock: false,
+        capture: plants.map(o => ({ house: 'PowerHouse', type: o.name })),
+    })();
+    expect(queue.dequeueAll()).toMatchObject([{ unitIds: [20] }, { target: plants[0] },
+        { unitIds: [21] }, { target: plants[1] }]);
+    const play = honestPlayer(game, { create: () => ({}) } as any, queue, {
+        ...phase, army: ['MTNK'], route: [[130, 129]], waitForUnlock: false, limit: 1000,
+        next: { own: ['CAPOWR01', 'CAPOWR02'], count: 2, phase },
+    });
+    play();
+    expect(queue.dequeueAll()).toMatchObject([{ unitIds: [1] }, { orderType: OrderType.Move }]);
+    owned.push({ ...tank, id: 3, name: 'CAPOWR02' });
+    game.currentTick = 60;
+    play();
+    expect(queue.dequeueAll()).toHaveLength(0);
+    owned.push({ ...tank, id: 4, name: 'CAPOWR01' });
+    game.currentTick = 90;
+    play();
+    expect(queue.dequeueAll()).toMatchObject([{ unitIds: [2] }, { orderType: OrderType.Move }]);
+});
+
+test('defend groups tanks against visible threats and reserves IFVs for aircraft', () => {
+    const tile = { rx: 90, ry: 100 };
+    const base = { id: 1, tile, name: 'GAWEAP', rules: {}, isBuilding: () => true };
+    const tank = { id: 2, tile, name: 'MTNK', isBuilding: () => false };
+    const localPlayer = { name: 'Allies', getOwnedObjects: () => [base, tank, { ...tank, id: 3 },
+        { ...tank, id: 4, name: 'FV' }] };
+    const ground = { id: 5, tile, isUnit: () => true, isInfantry: () => false };
+    const air = { ...ground, id: 6, zone: ZoneType.Air };
+    const hidden = { ...ground, id: 7, tile: { rx: 91, ry: 100 } };
+    const enemy = { getOwnedObjects: () => [hidden, ground, air] };
+    const game = { currentTick: 30, localPlayer, events: { subscribe() {} },
+        playerList: { getAll: () => [localPlayer, enemy] }, alliances: { isAlliedWith: () => false },
+        getPlayerByName: () => localPlayer, createTarget: (o: any) => o,
+        getWorld: () => ({ hasObjectId: () => true }), getObjectById: (id: number) => id === 5 ? ground : air,
+        mapShroudTrait: { getPlayerShroud: () => ({ isShrouded: (cell: any) => cell === hidden.tile }) } };
+    const queue = new ActionQueue();
+    honestPlayer(game, { create: () => ({}) } as any, queue, {
+        ...schedules.all03umd, waitForUnlock: false, buildings: [], vehicles: [], infantry: [], targets: [],
+        departure: 9000, army: [], defend: { radius: 15, units: ['MTNK', 'FV'], antiAir: ['FV'] },
+    })();
+    expect(queue.dequeueAll()).toMatchObject([{ unitIds: [4] }, { orderType: OrderType.Attack, target: air },
+        { unitIds: [2, 3] }, { orderType: OrderType.Attack, target: ground }]);
+});

@@ -1,3 +1,5 @@
+import { isInAir } from '@/game/WeaponTargeting';
+import { hiddenByCloak } from '@/game/cloakVisibility';
 import { AutoRepairTrait } from '@/game/gameobject/trait/AutoRepairTrait';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { ActionsApi } from '@/game/api/ActionsApi';
@@ -10,8 +12,12 @@ import type { ActionQueue } from '@/game/action/ActionQueue';
 import { sites, orderAttack } from './missionPlayer';
 
 type Cell = [number, number];
-type Objective = { house: string; type: string };
-export interface Schedule {
+type Objective = { house: string; type: string; attacker?: string };
+interface Phase {
+    next?: { own: string[]; count: number; phase: Phase };
+    miners?: number;
+    reserve?: number;
+    defend?: { radius: number; units: string[]; antiAir: string[]; scout?: Cell };
     buildings: string[];
     vehicles: string[];
     infantry?: string[];
@@ -19,24 +25,28 @@ export interface Schedule {
     patrol?: { types: string[]; station: Cell };
     army: string[];
     rally: Cell;
-    limit: number;
     minimum: number;
     route: Cell[];
     attackMove?: boolean;
     targets: Objective[];
-    waitForUnlock: boolean;
     departure: number;
     capture?: Objective[];
     strike?: { weapon: number; offset: Cell };
 }
 
+export interface Schedule extends Phase {
+    limit: number;
+    waitForUnlock: boolean;
+}
+
 const near = (o: any, [x, y]: Cell) => (o.tile.rx - x) ** 2 + (o.tile.ry - y) ** 2 <= 64;
 
-export function honestPlayer(game: any, factory: ActionFactory, queue: ActionQueue, plan: Schedule) {
+export function honestPlayer(game: any, factory: ActionFactory, queue: ActionQueue, schedule: Schedule) {
+    let plan: Phase = schedule;
     const player = game.localPlayer;
     const actions = new ActionsApi(game, factory, queue, { name: player.name, getDebugMode: () => false });
     const shroud = game.mapShroudTrait.getPlayerShroud(player);
-    let locked = plan.waitForUnlock;
+    let locked = schedule.waitForUnlock;
     game.events.subscribe(EventType.TriggerInputLock, (e: any) => { locked = e.locked; });
     const indices = new Map<QueueType, number>();
     let step = 0;
@@ -51,7 +61,7 @@ export function honestPlayer(game: any, factory: ActionFactory, queue: ActionQue
         for (let i = index; i < index + names.length; i++) {
             const next = names[i % names.length];
             const rules = game.rules.getObject(next, type);
-            if (player.credits < rules.cost || !player.production.isAvailableForProduction(rules)) continue;
+            if (player.credits < rules.cost + (plan.reserve ?? 0) || !player.production.isAvailableForProduction(rules)) continue;
             actions.queueForProduction(kind, type, next, 1);
             indices.set(kind, i + 1);
             return plan.army.includes(next);
@@ -87,6 +97,39 @@ export function honestPlayer(game: any, factory: ActionFactory, queue: ActionQue
         }
     }
 
+    function defend(owned: any[], rule: NonNullable<Phase['defend']>) {
+        const bases = owned.filter(o => o.isBuilding());
+        const guards = owned.filter(o => rule.units.includes(o.name));
+        let ground, air;
+        let closest = rule.radius ** 2;
+        for (const house of game.playerList.getAll()) {
+            if (house === player || game.alliances.isAlliedWith(player, house)) continue;
+            for (const o of house.getOwnedObjects()) {
+                if (shroud.isShrouded(o.tile, o.tileElevation) || hiddenByCloak(player, o, game.alliances) || !o.isUnit()) continue;
+                if (isInAir(o)) {
+                    air ??= o;
+                    continue;
+                }
+                for (const base of bases) {
+                    const d = (base.tile.rx - o.tile.rx) ** 2 + (base.tile.ry - o.tile.ry) ** 2;
+                    if (d <= closest && (!ground || d < closest)) {
+                        ground = o;
+                        closest = d;
+                    }
+                }
+            }
+        }
+        const aa = guards.filter(o => rule.antiAir.includes(o.name));
+        if (air && aa.length) orderAttack(actions, aa.map(o => o.id), air.id);
+        else if (!ground && rule.scout && aa.length >= 3 && game.currentTick % 300 === 0 &&
+            shroud.isShrouded(game.map.tiles.getByMapCoords(...rule.scout), 0)) {
+            actions.orderUnits(aa.map(o => o.id), OrderType.Move, ...rule.scout);
+        }
+        const fighters = guards.filter(o => !air || !aa.includes(o));
+        if (ground && fighters.length) orderAttack(actions, fighters.map(o => o.id), ground.id);
+        return new Set(guards.filter(o => ground || (air && aa.includes(o))).map(o => o.id));
+    }
+
     function visible({ house, type }: Objective) {
         return game.getPlayerByName(house).getOwnedObjects().find((o: any) =>
             !shroud.isShrouded(o.tile, o.tileElevation) && o.name === type);
@@ -95,18 +138,30 @@ export function honestPlayer(game: any, factory: ActionFactory, queue: ActionQue
     return () => {
         if (locked || game.currentTick % 30) return;
         const owned: any[] = player.getOwnedObjects().sort((a: any, b: any) => a.id - b.id);
+        const next = plan.next;
+        if (next && owned.filter(o => next.own.includes(o.name)).length >= next.count) {
+            plan = next.phase;
+            group.clear();
+            indices.clear();
+            step = 0;
+            lastOrder = '';
+        }
         maintain(owned);
+        const mining = owned.filter(o => o.name === 'CMIN').length < (plan.miners ?? 0);
         const canGrow = [
-            produce(QueueType.Vehicles, ObjectType.Vehicle, plan.vehicles),
+            produce(QueueType.Vehicles, ObjectType.Vehicle, mining ? ['CMIN'] : plan.vehicles),
             produce(QueueType.Infantry, ObjectType.Infantry, plan.infantry),
             produce(QueueType.Ships, ObjectType.Vehicle, plan.ships),
         ].some(Boolean);
         if (plan.capture && game.currentTick % 180 === 0) {
-            const building = plan.capture.map(visible).find(Boolean);
-            const engineer = owned.find(o => o.name === 'ENGINEER');
-            if (building && engineer) actions.orderUnits([engineer.id], OrderType.Capture, building.id);
+            const buildings = plan.capture.map(visible).filter(Boolean);
+            const engineers = owned.filter(o => o.name === 'ENGINEER');
+            for (let i = 0; i < Math.min(buildings.length, engineers.length); i++) {
+                actions.orderUnits([engineers[i].id], OrderType.Capture, buildings[i].id);
+            }
         }
-        const target = plan.targets.map(visible).find(Boolean);
+        const busy = plan.defend && defend(owned, plan.defend);
+        const target = plan.targets.filter(t => !t.attacker || owned.some(o => o.name === t.attacker)).map(visible).find(Boolean);
         if (target && plan.strike) {
             const { weapon, offset } = plan.strike;
             const ready = player.superWeaponsTrait.getAll().some((w: any) => w.rules.type === weapon && w.canFire());
@@ -117,10 +172,10 @@ export function honestPlayer(game: any, factory: ActionFactory, queue: ActionQue
         }
         if (plan.patrol && (!lastOrder || game.currentTick % 300 === 0)) {
             const { types, station } = plan.patrol;
-            const patrol = owned.filter(o => types.includes(o.name) && !near(o, station));
+            const patrol = owned.filter(o => types.includes(o.name) && !busy?.has(o.id) && !near(o, station));
             if (patrol.length) actions.orderUnits(patrol.map(o => o.id), OrderType.AttackMove, ...station);
         }
-        const army = owned.filter(o => plan.army.includes(o.name));
+        const army = owned.filter(o => plan.army.includes(o.name) && !busy?.has(o.id));
 
         let force = army.filter(o => group.has(o.id));
         const regroup = force.length < Math.ceil(plan.minimum / 3);
@@ -144,7 +199,10 @@ export function honestPlayer(game: any, factory: ActionFactory, queue: ActionQue
         }
         const ids = force.map(o => o.id);
         if (target && (!plan.attackMove || force.some(o => near(o, [target.tile.rx, target.tile.ry])))) {
-            if (lastOrder !== 'attack' + target.id || game.currentTick % 180 === 0) orderAttack(actions, ids, target.id);
+            if (lastOrder !== 'attack' + target.id || game.currentTick % 180 === 0) {
+                // A neutral building takes the Ctrl attack only.
+                actions.orderUnits(ids, target.owner?.isNeutral ? OrderType.ForceAttack : OrderType.Attack, target.id);
+            }
             lastOrder = 'attack' + target.id;
             return;
         }
