@@ -22,7 +22,8 @@ import { ObserverUi } from '@/gui/screen/game/ObserverUi';
 import { GameMenu, quitRoute } from '@/gui/screen/game/GameMenu';
 import { WorldView } from '@/gui/screen/game/WorldView';
 import { Eva } from '@/engine/sound/Eva';
-import { ChronoScreenEffect, chronoGamePause } from '@/gui/screen/game/ChronoScreenEffect';
+import { ChronoScreenPass } from '@/engine/gfx/ChronoScreenPass';
+import { ChronoInputLock, ChronoScreenEffect, chronoGamePause } from '@/gui/screen/game/ChronoScreenEffect';
 import { EvaSpecs, VoxType } from '@/engine/sound/EvaSpecs';
 import { SideType } from '@/game/SideType';
 import { HudFactory } from '@/gui/screen/game/HudFactory';
@@ -1366,7 +1367,9 @@ export class GameScreen extends RootScreen {
         const soundHandler = new SoundHandler(game, uiInitResult.worldViewInitResult.worldSound, eva, this.sound, game.events, messageList, this.strings, localPlayer);
         soundHandler.init?.();
         this.disposables.add(soundHandler);
-        this.initChronoScreenEffect(game, eva);
+        const scene = uiInitResult.worldViewInitResult.worldScene;
+        this.inputLock = new ChronoInputLock(locked => this.playerUi.worldInteraction.setInputLocked(locked));
+        this.initChronoScreenEffect(game, eva, scene);
         this.uiScene.add(hud);
         const menu = this.menu = new GameMenu(this.gameMenuSubScreens, game, localPlayer, chatHistory, this.gservCon, this.isSinglePlayer, this.isTournament);
         if (this.isSinglePlayer) {
@@ -1380,7 +1383,8 @@ export class GameScreen extends RootScreen {
             };
             menu.saveOptions = this.saveMenuOptions(game, actionQueue);
         }
-        menu.blocked = () => this.gameEndHandled || !!this.moviePlayer?.active || !!this.gameTurnMgr?.moviePlaying;
+        menu.blocked = () => this.gameEndHandled || !!this.chronoEffect?.isActive() ||
+             !!this.moviePlayer?.active || !!this.gameTurnMgr?.moviePlaying;
         menu.init(hud);
         this.initGameMenuEvents(menu, eva, game, localPlayer, actionQueue, actionFactory);
         const turns = this.gameTurnMgr;
@@ -1441,9 +1445,8 @@ export class GameScreen extends RootScreen {
             const worldInteractionFactory = new A.WorldInteractionFactory(localPlayer, game, game.unitSelection, renderableManager, this.uiScene, worldScene, this.pointer, this.renderer, this.keyBinds, this.generalOptions, this.runtimeVars.freeCamera, this.runtimeVars.debugPaths, this.config.devMode, document, this.minimap, this.strings, textColor, game.debugText, this.battleControlApi, uiInitResult.worldViewInitResult.ovlPalette);
             this.playerUi = new CombatantUi(game, localPlayer, this.isSinglePlayer, actionQueue, actionFactory, this.sidebarModel, this.renderer, worldScene, soundHandler, messageList, this.sound, eva, worldInteractionFactory, menu, this.pointer, this.runtimeVars, this.speedCheat, this.strings, undefined, renderableManager, superWeaponFxHandler, beaconFxHandler, this.messageBoxApi, this.config.discordUrl);
         }
-        const scene = uiInitResult.worldViewInitResult.worldScene;
         this.playerUi.init?.(hud, restored ? () => {
-            apply(restored, scene, this.sidebarModel, this.playerUi.worldInteraction, localPlayer, soundHandler);
+            apply(restored, scene, this.sidebarModel, this.inputLock, localPlayer, soundHandler);
         } : undefined);
         if (restored) this.missionTimer = new MissionTimer(undefined, restored.timerMs);
         const scriptedView = bindScriptedView(game, scene, this.playerUi.worldInteraction,
@@ -1452,7 +1455,7 @@ export class GameScreen extends RootScreen {
         this.disposables.add(
             scriptedView,
             game.events.subscribe(EventType.TriggerInputLock, ({ locked }: { locked: boolean }) => {
-                this.playerUi.worldInteraction.setInputLocked(locked);
+                this.inputLock.setInputLocked(locked);
             }),
             game.events.subscribe(EventType.TriggerCameoFlash, ({ name, duration }: { name: string; duration: number }) => {
                 this.sidebarModel.flashCameo?.(name, duration);
@@ -1474,11 +1477,13 @@ export class GameScreen extends RootScreen {
     }
     private evaPaused = false;
     private chronoEffect?: ChronoScreenEffect;
-    /** Trigger action 127 (SPEC-TRIG-100..104): the effect logic runs here; its picture is row 1.8l-2. */
-    private initChronoScreenEffect(game: any, eva: any): void {
+    private inputLock!: ChronoInputLock;
+    /** Trigger action 127 (SPEC-TRIG-100..104). */
+    private initChronoScreenEffect(game: any, eva: any, scene: object): void {
         // The kick mirrors the menu cancel path: without a forced turn the restored speed is never applied.
         const pause = chronoGamePause(this.isSinglePlayer, game, eva, () => this.gameTurnMgr.doGameTurn(performance.now()));
         const effect = new ChronoScreenEffect({
+            onActiveChange: active => this.inputLock.setActive(active),
             eva,
             sound: this.sound,
             mixer: this.mixer,
@@ -1492,6 +1497,9 @@ export class GameScreen extends RootScreen {
             },
         });
         this.chronoEffect = effect;
+        const pass = new ChronoScreenPass(effect);
+        this.renderer.setScenePass(scene, pass);
+        this.disposables.add(() => this.renderer.setScenePass(scene, undefined), pass);
         const onFrame = (timeMs: number) => {
             effect.update(timeMs, this.radar?.announcing);
             this.radar?.update(timeMs);
@@ -1755,7 +1763,7 @@ export class GameScreen extends RootScreen {
         this.pauseForCapture(game, queue);
         const snapshot = encode(game);
         const ui = capture(this.missionTimer, this.saveCamera, this.activeWorldScene.cameraZoom,
-            this.sidebarModel, this.playerUi.worldInteraction, speed);
+            this.sidebarModel, this.inputLock, speed);
         const header = {
             gameId: game.id, timestamp: game.startTimestamp, name, savedAt: Date.now(),
             tick: snapshot.tick, engineVersion: this.engineVersion, stateVersion: STATE_VERSION,

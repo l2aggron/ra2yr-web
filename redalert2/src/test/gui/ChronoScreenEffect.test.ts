@@ -5,7 +5,7 @@ import { EvaSpecs } from '@/engine/sound/EvaSpecs';
 import { Eva } from '@/engine/sound/Eva';
 import { ChannelType } from '@/engine/sound/ChannelType';
 import { SoundKey } from '@/engine/sound/SoundKey';
-import { ChronoScreenEffect, chronoGamePause } from '@/gui/screen/game/ChronoScreenEffect';
+import { ChronoInputLock, ChronoScreenEffect, chronoGamePause } from '@/gui/screen/game/ChronoScreenEffect';
 import { SoloPlayTurnManager } from '@/network/gamestate/SoloPlayTurnManager';
 import { BoxedVar } from '@/util/BoxedVar';
 import { GameSpeed } from '@/game/GameSpeed';
@@ -16,7 +16,7 @@ const OUT = SoundKey.LetsDoTheTimeWarpOutAgain;
 const IN = SoundKey.LetsDoTheTimeWarpInAgain;
 const TICK = 100;
 
-function rig() {
+function rig(onActiveChange?: (active: boolean) => void) {
     const log: string[] = [];
     const plays: Array<{ key: any; channel: any; handle: { stopped: boolean } }> = [];
     const eva = {
@@ -36,13 +36,72 @@ function rig() {
     const mixer = { setMuted: (c: any, m: boolean) => { muted.push([c, m]); log.push(`mixer(${c},${m})`); } };
     const calls = { pause: 0, resume: 0 };
     const fx = new ChronoScreenEffect({
-        eva: eva as any, sound: sound as any, mixer: mixer as any,
+        onActiveChange, eva: eva as any, sound: sound as any, mixer: mixer as any,
         pauseGame: () => { calls.pause++; }, resumeGame: () => { calls.resume++; },
     });
     const count = (s: string) => log.filter((l) => l === s).length;
     const steps = (n: number) => { for (let i = 0; i < n; i++) fx.step(); };
     return { fx, log, plays, muted, calls, count, steps };
 }
+
+describe('chrono picture', () => {
+    test('AC-1 elapsed frames and restart', () => {
+        const { fx, steps } = rig();
+        expect(fx.whiteness).toBe(0);
+        fx.start(90, TICK);
+        steps(20);
+        expect([fx.frame, fx.whiteness, fx.snapshot]).toEqual([20, 56 / 256, 1]);
+        expect(fx.strength).toBeCloseTo(0.42);
+        steps(70);
+        expect([fx.frame, fx.strength, fx.whiteness, fx.snapshot]).toEqual([0, 0, 1, 1]);
+        fx.start(90, TICK);
+        expect([fx.snapshot, fx.frame]).toEqual([2, 0]);
+    });
+    test('AC-2 remaining frames', () => {
+        const { fx, steps } = rig();
+        fx.start(90, TICK);
+        steps(135);
+        expect([fx.snapshot, fx.frame, fx.whiteness]).toEqual([2, 90, 255 / 256]);
+        steps(70);
+        expect([fx.frame, fx.whiteness]).toEqual([20, 56 / 256]);
+        expect(fx.strength).toBeCloseTo(0.42);
+        steps(20);
+        expect([fx.frame, fx.strength, fx.whiteness]).toEqual([0, 0, 0]);
+    });
+    test('AC-6 active edges only, no callback at disposal', () => {
+        const changes: boolean[] = [];
+        const { fx, steps } = rig(active => changes.push(active));
+        fx.start(0, TICK);
+        fx.start(1, TICK);
+        fx.start(2, TICK);
+        steps(48);
+        expect(changes).toEqual([true]);
+        steps(1);
+        fx.start(1, TICK);
+        fx.dispose();
+        expect(changes).toEqual([true, false, true]);
+    });
+    test('AC-7 restore, save and change the script lock under chrono', () => {
+        let locked = false;
+        const input = new ChronoInputLock(value => locked = value);
+        const { fx, steps } = rig(active => input.setActive(active));
+        input.setInputLocked(true);
+        fx.start(1, TICK);
+        steps(47);
+        expect(locked).toBe(true);
+        fx.start(1, TICK);
+        input.setInputLocked(false);
+        expect(input.isInputLocked()).toBe(false);
+        expect(locked).toBe(true);
+        steps(47);
+        expect(locked).toBe(false);
+        fx.start(1, TICK);
+        expect(locked).toBe(true);
+        input.setInputLocked(true);
+        steps(47);
+        expect(locked).toBe(true);
+    });
+});
 
 describe('start (1.8l AC-6..AC-9)', () => {
     test('1.8l AC-6 start with 0 or a negative count calls no dep method', () => {

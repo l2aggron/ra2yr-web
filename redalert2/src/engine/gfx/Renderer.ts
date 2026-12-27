@@ -106,7 +106,14 @@ export function computeSceneViewport(viewport: {
         height,
     };
 }
+export type SceneRect = ReturnType<typeof computeSceneViewport>;
+export interface ScenePass {
+    render(gl: THREE.WebGLRenderer, rect: SceneRect, draw: () => void): void;
+    reset(): void;
+}
+
 export class Renderer {
+    private scenePass?: { scene: object; pass: ScenePass };
     private width: number;
     private height: number;
     private renderer!: THREE.WebGLRenderer;
@@ -195,7 +202,7 @@ export class Renderer {
                 // via alphaTest, so their edges stay the hard 1:1 texel edges
                 // retail draws.
                 antialias: true,
-                // Nothing reads the framebuffer back; preserving it forces a
+                // Framebuffer copies finish within the frame. Preserving it forces a
                 // costly per-frame copy on tile-based (iOS) GPUs.
                 preserveDrawingBuffer: false,
                 stencil: false,
@@ -262,7 +269,12 @@ export class Renderer {
         this.scenes.add(scene);
         scene.create3DObject();
     }
+    setScenePass(scene: object, pass: ScenePass | undefined): void {
+        if (pass) this.scenePass = { scene, pass };
+        else if (this.scenePass?.scene === scene) this.scenePass = undefined;
+    }
     removeScene(scene: any): void {
+        this.setScenePass(scene, undefined);
         this.scenes.delete(scene);
     }
     getScenes(): any[] {
@@ -287,7 +299,12 @@ export class Renderer {
             // integers exactly.
             const rect = computeSceneViewport(scene.viewport, ratio, canvasHeight);
             this.renderer.setViewport(rect.x / ratio, rect.y / ratio, rect.width / ratio, rect.height / ratio);
-            this.renderer.render(scene.scene, scene.camera);
+            const entry = this.scenePass;
+            if (entry && entry.scene === scene) {
+                entry.pass.render(this.renderer, rect, () => this.renderer.render(scene.scene, scene.camera));
+            } else {
+                this.renderer.render(scene.scene, scene.camera);
+            }
         });
     }
     flush(): void {
@@ -307,6 +324,7 @@ export class Renderer {
     private handleContextRestored = (): void => {
         const canvas = this.renderer.domElement;
         this.renderer.dispose();
+        this.scenePass?.pass.reset();
         this.renderer = this.createGlRenderer(canvas);
         this.applySize();
         this.isContextLost = false;

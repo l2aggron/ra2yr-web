@@ -5,6 +5,7 @@ interface PlaybackHandle {
     stop(): void;
 }
 interface ChronoDeps {
+    onActiveChange?(active: boolean): void;
     eva: { stop(clearQueues: boolean): void; mute(): void; unmute(): void };
     sound: { play(key: SoundKey, channel: ChannelType): PlaybackHandle | undefined };
     mixer: { setMuted(channel: ChannelType, muted: boolean): void };
@@ -19,13 +20,29 @@ const FLASH_FRAMES = 45;
 /**
  * The logic of the retail chrono screen (action 127): start 0x53B460 (c:264162-264203), frame 0x53B560
  * (c:264214-264282). Phase 1 runs N frames (distortion out), phase 2 runs 45 (white), phase 3 runs N
- * (distortion in), phase 0 is inactive. The picture is not drawn here (row 1.8l-2); `phase`, `framesLeft`
- * and `totalFrames` are the data that pass reads (SPEC-TRIG-105).
+ * (distortion in), phase 0 is inactive. ChronoScreenPass reads the snapshot number
+ * and the distortion and white blend from 0x53BBA0.
  */
 export class ChronoScreenEffect {
     phase: 0 | 1 | 2 | 3 = 0;
     framesLeft = 0;
     totalFrames = 0;
+    snapshot = 0;
+
+    get frame(): number {
+        return this.phase === 1 ? this.totalFrames - this.framesLeft : this.phase === 3 ? this.framesLeft : 0;
+    }
+
+    get strength(): number {
+        const f = this.frame;
+        return 0.001 * f * (f + 1);
+    }
+
+    get whiteness(): number {
+        if (!this.isActive()) return 0;
+        return this.phase === 2 ? 1 : Math.floor(255 * this.frame / this.totalFrames) / 256;
+    }
+
     private tickMs = 0;
     private lastTime?: number;
     private accumulated = 0;
@@ -61,10 +78,13 @@ export class ChronoScreenEffect {
         this.deps.mixer.setMuted(ChannelType.Effect, true);
         this.deps.mixer.setMuted(ChannelType.Ambient, true);
         this.deps.eva.mute();
+        const wasActive = this.isActive();
+        this.snapshot++;
         this.phase = 1;
         this.framesLeft = frames;
         this.totalFrames = frames;
         this.tickMs = tickMs;
+        if (!wasActive) this.deps.onActiveChange?.(true);
         this.lastTime = undefined;
         this.accumulated = 0;
     }
@@ -91,6 +111,7 @@ export class ChronoScreenEffect {
                 // The new view is redrawn into the snapshot, the Out sound is cut, the In sound plays (asm:558427-558432).
                 this.soundHandle?.stop();
                 this.soundHandle = this.deps.sound.play(SoundKey.LetsDoTheTimeWarpInAgain, ChannelType.Ui);
+                this.snapshot++;
                 this.phase = 3;
                 this.framesLeft = this.totalFrames;
             }
@@ -113,6 +134,7 @@ export class ChronoScreenEffect {
         this.deps.eva.unmute();
         this.phase = 0;
         this.framesLeft = 0;
+        this.deps.onActiveChange?.(false);
     }
 
     /**
@@ -152,6 +174,28 @@ export class ChronoScreenEffect {
     dispose(): void {
         this.soundHandle?.stop();
         this.soundHandle = undefined;
+    }
+}
+
+/** Saves see only the script lock. The world also observes the temporary lock at 0x54F200. */
+export class ChronoInputLock {
+    private scriptLocked = false;
+    private active = false;
+
+    constructor(private apply: (locked: boolean) => void) {}
+
+    isInputLocked(): boolean {
+        return this.scriptLocked;
+    }
+
+    setInputLocked(locked: boolean): void {
+        this.scriptLocked = locked;
+        this.apply(this.scriptLocked || this.active);
+    }
+
+    setActive(active: boolean): void {
+        this.active = active;
+        this.setInputLocked(this.scriptLocked);
     }
 }
 
