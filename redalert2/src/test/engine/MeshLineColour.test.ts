@@ -92,6 +92,23 @@ test('AC-6 plain laser uses beam bytes', () => {
     expect(laser()).toEqual([216, 0, 184]);
 });
 
+test('a sheathed laser replaces the pixels and darkens as it fades', () => {
+    const zoomed = new THREE.OrthographicCamera();
+    zoomed.zoom = 2;
+    const fx = new LaserFx(zoomed, start, end, new THREE.Color(beam), 1, 2, 0.5, [0x500058, beam, 0x500058], true);
+    fx.create3DObject();
+    const mesh = fx.get3DObject()!;
+    const material = mesh.material as THREE.ShaderMaterial;
+    expect(material.blending).toBe(THREE.NormalBlending);
+    // Three retail pixels at zoom 2.
+    expect(material.uniforms.lineWidth.value).toBe(12);
+    fx.update(1);
+    expect(raw(mesh)).toEqual([255, 255, 255]);
+    fx.update(501);
+    expect(raw(mesh)).toEqual([191, 191, 191]);
+    expect(material.uniforms.opacity.value).toBe(1);
+});
+
 test('AC-7 textured laser keeps white tint', () => {
     expect(laser([owner, beam])).toEqual([255, 255, 255]);
 });

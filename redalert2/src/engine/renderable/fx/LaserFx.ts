@@ -25,8 +25,12 @@ export class LaserFx {
      * LaserDrawClass.h:19-22: duration, blinks, fades, startIntensity,
      * endIntensity): a beam fades from full strength to `endIntensity` over its
      * duration and is then removed. Every caller here starts at 1.0 and fades.
+     * `sheathed` is the draw path of a beam with a LaserOuterColor (0x550260, the line
+     * function 0x4BDF00): `rows` replace the pixels under them, and the fade darkens the
+     * rows instead of adding less light.
+     * ceiling: retail also scales the rows by the light map; the port has no such map for effects.
      */
-    constructor(camera: THREE.Camera, sourcePos: THREE.Vector3, targetPos: THREE.Vector3, color: THREE.Color, durationSeconds: number, width: number, endIntensity: number = 0, private readonly rows?: readonly number[]) {
+    constructor(camera: THREE.Camera, sourcePos: THREE.Vector3, targetPos: THREE.Vector3, color: THREE.Color, durationSeconds: number, width: number, endIntensity: number = 0, private readonly rows?: readonly number[], private readonly sheathed = false) {
         this.endIntensity = endIntensity;
         this.camera = camera;
         this.sourcePos = sourcePos;
@@ -56,7 +60,13 @@ export class LaserFx {
         if (this.rows && this.zoom !== (this.camera as THREE.OrthographicCamera).zoom) {
             material.uniforms.lineWidth.value = this.lineWidth();
         }
-        material.uniforms.opacity.value = this.endIntensity + (1 - this.endIntensity) * this.timeLeft;
+        const intensity = this.endIntensity + (1 - this.endIntensity) * this.timeLeft;
+        if (this.sheathed) {
+            material.uniforms.color.value.setScalar(intensity);
+        }
+        else {
+            material.uniforms.opacity.value = intensity;
+        }
         if (this.isFinished()) {
             this.container!.remove(this);
             this.dispose();
@@ -92,7 +102,7 @@ export class LaserFx {
             resolution,
             transparent: true,
             sizeAttenuation: 0,
-            blending: THREE.AdditiveBlending
+            blending: this.sheathed ? THREE.NormalBlending : THREE.AdditiveBlending
         });
         return new THREE.Mesh(this.createGeometry(), material);
     }

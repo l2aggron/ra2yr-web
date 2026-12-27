@@ -193,7 +193,13 @@ const sceneProbe = ([names]) => {
         }
         if (visible) bag.visible++;
         const color = object.material?.uniforms?.color?.value ?? object.material?.color;
-        if (color?.isColor) bag.colors.push(screenHex(color));
+        // A beam with rows keeps its colours in the texture; the middle row is the inner colour.
+        const rows = object.material?.uniforms?.map?.value?.image.data;
+        if (rows) {
+            const at = (rows.length / 4 - 1) / 2 * 4;
+            bag.colors.push(screenHex({ r: rows[at] / 255, g: rows[at + 1] / 255, b: rows[at + 2] / 255 }));
+        }
+        else if (color?.isColor) bag.colors.push(screenHex(color));
     });
     return found;
 };

@@ -29,6 +29,23 @@ export function laserCrossSection(color: number, thickness: number, supported: b
     return rows;
 }
 
+/**
+ * The rows of a beam that is not house-coloured and has a LaserOuterColor: retail draws one
+ * line of the outer colour a pixel to each side of the inner one (0x550260, .c:281600-281850,
+ * the offset table .c:281551-281585). A black outer colour draws no side line, so the beam
+ * stays the plain additive line.
+ * ceiling: LaserOuterSpread, a random shift of the outer colour on each frame, is not drawn;
+ * every stock weapon with an outer colour has a spread of 0,0,0.
+ */
+export function laserSheathRows(weaponRules: any): number[] | undefined {
+    const outer: number[] = weaponRules.laserOuterColor;
+    if (weaponRules.isHouseColor || outer?.length !== 3 || !outer.some(channel => channel > 0)) {
+        return undefined;
+    }
+    const inner: number[] = weaponRules.laserInnerColor;
+    return [pack(outer), inner?.length === 3 ? pack(inner) : 0xff0000, pack(outer)];
+}
+
 interface LaserShot {
     firer: 'prism' | 'building' | 'unit' | undefined;
     supportBeam: boolean;

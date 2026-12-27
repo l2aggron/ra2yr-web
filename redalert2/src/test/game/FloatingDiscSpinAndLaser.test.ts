@@ -230,3 +230,13 @@ test('AC-8 zoom scales retail rows and preserves solid beam width', () => {
         fx.dispose();
     }
 });
+
+describe('the outer colour of a laser (retail 0x550260)', () => {
+    test('the disc laser is one inner pixel between two outer ones', () => {
+        expect(laser.laserSheathRows(weaponRules(DISK_LASER_INI, 'DiskLaser'))).toEqual([0x500058, 0xd800b8, 0x500058]);
+    });
+    test('a black outer colour and a house-coloured laser have no side lines', () => {
+        expect(laser.laserSheathRows(weaponRules(LASER_FIRE2_INI, 'LaserFire2'))).toBeUndefined();
+        expect(laser.laserSheathRows(weaponRules(PRISM_SHOT_INI, 'PrismShot'))).toBeUndefined();
+    });
+});

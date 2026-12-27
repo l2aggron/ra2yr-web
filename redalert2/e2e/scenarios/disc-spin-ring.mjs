@@ -6,7 +6,8 @@
 //
 // Discharges yr-disk-spin-and-laser AC-1 (live half), AC-2, AC-5, AC-6:
 //   SPEC-TSPIN-2/3  facing advances 11.25 deg per tick, idle and under attack
-//   SPEC-LASER-2    the beam is in the scene, in LaserInnerColor d800b8
+//   SPEC-LASER-2    the beam is in the scene, LaserInnerColor d800b8 inside
+//                   LaserOuterColor 500058
 //   SPEC-LASER-10   the sim link steps exactly every 2 ticks: 8 ring steps of
 //                   2 segments 240 leptons from the disc FLH, starting opposite
 //                   the target, then the beam from the target-side point to the
@@ -31,6 +32,13 @@ const FLH_HEIGHT = 75;
 const startWatch = (page) => page.evaluate(() => {
     const screenHex = ({ r, g, b }) => [r, g, b]
         .map(v => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
+    // The rows of the beam's cross-section as hex, or the one colour of a plain line.
+    const rowsOf = ({ uniforms }) => {
+        const data = uniforms.map.value?.image.data;
+        if (!data) return screenHex(uniforms.color.value);
+        return Array.from({ length: data.length / 4 }, (_, i) =>
+            screenHex({ r: data[i * 4] / 255, g: data[i * 4 + 1] / 255, b: data[i * 4 + 2] / 255 })).join(' ');
+    };
     const debug = window.__ra2debug;
     const game = debug.game;
     const disc = window.__e2eCast.disc;
@@ -69,7 +77,7 @@ const startWatch = (page) => page.evaluate(() => {
                 record = {
                     firstSeen: tick, firstVisible: null, lastVisible: null,
                     from: [p[0], p[2]], to: [p[p.length - 3], p[p.length - 1]],
-                    color: screenHex(object.material.uniforms.color.value),
+                    rows: rowsOf(object.material),
                     discAt: [disc.position.worldPosition.x, disc.position.worldPosition.z],
                 };
                 seen.meshes.set(object.uuid, record);
@@ -178,8 +186,9 @@ export async function run({ page, config, expect, section, log }) {
     section('the DiskLaser ring and beam on screen (AC-2, AC-5; SPEC-LASER-2, -10)');
     const meshes = seen.meshes.filter((m) => m.firstSeen >= t0 && m.firstSeen <= beamTick + 4);
     expect(meshes.length === 17, 'the shot drew exactly 17 laser meshes: 16 ring segments and the beam', { meshes: meshes.length });
-    expect(meshes.every((m) => m.color === 'd800b8'), 'all in the retail LaserInnerColor 216,0,184 = d800b8',
-        { colors: [...new Set(meshes.map((m) => m.color))] });
+    expect(meshes.every((m) => m.rows === '500058 d800b8 500058'),
+        'all three retail pixels wide: LaserInnerColor d800b8 between two lines of LaserOuterColor 500058',
+        { rows: [...new Set(meshes.map((m) => m.rows))] });
     expect(meshes.every((m) => m.firstVisible !== null), 'every mesh became visible',
         { hidden: meshes.filter((m) => m.firstVisible === null).length });
     const exits = meshes.filter((m) => dist(m.to, seen.target) < 1.5);

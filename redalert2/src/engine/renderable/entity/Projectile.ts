@@ -3,7 +3,7 @@ import { ShpRenderable } from "@/engine/renderable/ShpRenderable";
 import { Projectile as GameProjectile, ProjectileState } from "@/game/gameobject/Projectile";
 import { Coords } from "@/game/Coords";
 import { LaserFx } from "@/engine/renderable/fx/LaserFx";
-import { laserBeamColor, laserBeamRows } from '@/engine/renderable/fx/laserBeamColor';
+import { laserBeamColor, laserBeamRows, laserSheathRows } from '@/engine/renderable/fx/laserBeamColor';
 import { laserBeamDurationTicks } from '@/engine/renderable/fx/laserBeamDuration';
 import { WeaponType } from "@/game/WeaponType";
 import { TeslaFx } from "@/engine/renderable/fx/TeslaFx";
@@ -361,7 +361,8 @@ export class Projectile {
                 damage,
                 firepower: this.gameObject.fromPlayer.firepowerMultiplier,
             });
-            const laserFx = new LaserFx(this.camera, startPos, endPos, color, duration, damage > 1 ? 4 : 2, 0, rows);
+            const sheath = laserSheathRows(weaponRules);
+            const laserFx = new LaserFx(this.camera, startPos, endPos, color, duration, damage > 1 ? 4 : 2, 0, rows ?? sheath, sheath !== undefined);
             renderableManager.addEffect(laserFx);
         }
         if (weaponRules.isElectricBolt) {
