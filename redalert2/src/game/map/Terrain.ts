@@ -569,6 +569,11 @@ export class Terrain {
             obj.rules.getOccupationBits(this.theaterType) !== OccupationBits.All) {
             return false;
         }
+        // A placed wall follows the cell rule before the foundation can block it.
+        if (isWallObject(obj)) {
+            return !crushesAllWalls && !(obj.rules.crushable &&
+                (speedType === SpeedType.Track || speedType === SpeedType.Hover));
+        }
         if (obj.isBuilding()) {
             if (obj.rules.invisibleInGame)
                 return false;
@@ -624,9 +629,6 @@ export class Terrain {
         if ([SpeedType.Track, SpeedType.Hover].includes(speedType) && obj.rules.crushable) {
             return false;
         }
-        if (crushesAllWalls && obj.isOverlay() && obj.rules.wall) {
-            return false;
-        }
         return true;
     }
     findObstacles(pathNode: PathNode, unit: GameObject): Obstacle[] {
@@ -650,7 +652,7 @@ export class Terrain {
                 }
             }
             else if (([SpeedType.Track, SpeedType.Hover].includes(speedType) && obj.rules.crushable) ||
-                (crossesAllWalls && obj.isOverlay() && obj.rules.wall)) {
+                (crossesAllWalls && isWallObject(obj))) {
                 shouldInclude = true;
             }
             else if (isInfantry && obj.isTerrain()) {

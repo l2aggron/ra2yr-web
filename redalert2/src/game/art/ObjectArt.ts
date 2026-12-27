@@ -269,6 +269,9 @@ export class ObjectArt {
         return (this.image || this.rules.imageName) +
             (this.rules.alternateArcticArt && ObjectArt.inSnowTheater ? "A" : "");
     }
+    get toOverlay(): string | undefined {
+        return this.art.getString("ToOverlay") || undefined;
+    }
     get cameo(): string {
         const cameo = this.art.getString("Cameo") || ObjectArt.MISSING_CAMEO;
         return cameo.toLowerCase();

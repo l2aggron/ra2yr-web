@@ -32,7 +32,8 @@ import type { Vehicle } from "@/game/gameobject/Vehicle";
 import type { Locomotor } from "@/game/gameobject/locomotor/Locomotor";
 import type { Weapon } from "@/game/gameobject/Weapon";
 import { Target } from "@/game/Target";
-import { crushesAllWalls, isCrushableBy, passesScatterContentFilter, scattersFromCrushWarning, tiltOnCrushApproach, tiltOnWallApproach } from "@/game/gameobject/unit/crush";
+import { isWallObject } from "@/game/map/TileOccupation";
+import { crushesAllWalls, isCrushableBy, isCrushableOverlay, passesScatterContentFilter, scattersFromCrushWarning, tiltOnCrushApproach, tiltOnWallApproach } from "@/game/gameobject/unit/crush";
 import { queueScatter } from "@/game/gameobject/unit/scatterContent";
 const VELOCITY_FACTOR = 1.5;
 const MAX_PLANNING_TICKS = 200;
@@ -733,7 +734,7 @@ export class MoveTask extends Task {
                         if (this.canDriveOver(unit, obstacle.obj)) {
                             continue;
                         }
-                        if (obstacle.obj.isOverlay()) {
+                        if (obstacle.obj.isOverlay() || isWallObject(obstacle.obj)) {
                             this.needsPathUpdate = true;
                             unit.moveTrait.currentWaypoint = undefined;
                             unit.moveTrait.moveState = MoveState.ReachedNextWaypoint;
@@ -970,7 +971,7 @@ export class MoveTask extends Task {
                     pathToCheck.some((node) => !node.onBridge &&
                         map
                             .getGroundObjectsOnTile(node.tile)
-                            .some((obj) => obj.isOverlay() && obj.rules.wall))) {
+                            .some(isWallObject))) {
                     tiltOnWallApproach(unit as unknown as Vehicle);
                 }
                 // ceiling: one pass per plan. On a curve with a wall in its first cell and a vehicle in
@@ -1089,15 +1090,14 @@ export class MoveTask extends Task {
      * out/UnitClass_EvaluateTarget_0x73F0A0.c): an enemy techno in the cell
      * ahead lets a `Crusher=yes` mover in only WHEN ObjectClass::IsCrushable
      * accepts it (:317-319), with no SpeedType test; any other techno stays a
-     * blocker. A wall overlay lets it in WHEN it is `Crushable=yes` and the
+     * blocker. A wall lets it in WHEN it is `Crushable=yes` and the
      * mover is a crusher, or WHEN the mover's MovementZone is CrusherAll
      * (:136-139). Only a vehicle: FootClass::TryCrushCell (0x41C130) is empty,
      * so an infantryman never crushes what it walks into.
      */
     private canDriveOver(unit: Unit, obj: GameObject): boolean {
-        if (obj.isOverlay()) {
-            return ((unit.crusher && !!obj.rules.crushable) ||
-                (crushesAllWalls(unit.rules.movementZone) && !!obj.rules.wall));
+        if (obj.isOverlay() || isWallObject(obj)) {
+            return isCrushableOverlay(obj, unit);
         }
         return obj.isTechno() && unit.isVehicle() && unit.crusher && isCrushableBy(obj, unit, this.game);
     }

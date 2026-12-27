@@ -1,3 +1,4 @@
+import { isWallObject } from "@/game/map/TileOccupation";
 import { GameMath } from "@/game/math/GameMath";
 import { MovementZone } from "@/game/type/MovementZone";
 import { StanceType } from "@/game/gameobject/infantry/StanceType";
@@ -22,7 +23,6 @@ interface CrushRules {
     omniCrushResistant?: boolean;
     deployedCrushable?: boolean;
     movementZone?: MovementZone;
-    wall?: boolean;
 }
 
 interface CrushObject {
@@ -561,10 +561,11 @@ export function withinCrushRange(tileCenter: {
  * goes down when it is `Crushable=yes`, or when it is a wall and the crusher's
  * MovementZone is CrusherAll. Overlays are cell data, never objects, so they
  * never reach IsCrushable and carry no alliance or iron-curtain test.
+ * ceiling: the port keeps placed walls as buildings until it models cell ownership.
  */
-export function isCrushableOverlay(overlay: CrushObject, crusher: CrushObject): boolean {
-    return (!!overlay.rules.crushable ||
-        (!!overlay.rules.wall && crusher.rules.movementZone === MovementZone.CrusherAll));
+export function isCrushableOverlay(overlay: CrushObject, crusher: CrushObject & { crusher: boolean }): boolean {
+    return ((crusher.crusher && !!overlay.rules.crushable) ||
+        (isWallObject(overlay) && crushesAllWalls(crusher.rules.movementZone)));
 }
 
 /**

@@ -1,4 +1,6 @@
 import { CompositeDisposable } from '@/util/disposable/CompositeDisposable';
+import { DeathType } from '@/game/gameobject/common/DeathType';
+import { isWallObject } from '@/game/map/TileOccupation';
 import { isCrushKill } from '@/game/gameobject/unit/crush';
 import { EventType } from '@/game/event/EventType';
 import { SoundKey } from '@/engine/sound/SoundKey';
@@ -707,7 +709,12 @@ export class SoundHandler {
         const target = event.target;
         let sound: string | undefined;
         let position = target.position.worldPosition;
-        if (isCrushKill(event.attackerInfo)) {
+        if (!event.attackerInfo && target.deathType === DeathType.Crush && isWallObject(target) && target.isBuilding()) {
+            // Placed walls have no killer. The cell's overlay supplies the sound.
+            const overlay = target.art.toOverlay;
+            if (overlay) sound = this.game.rules.getOverlay(overlay).crushSound;
+        }
+        else if (isCrushKill(event.attackerInfo)) {
             // Retail UnitClass::TryCrushCell (0x7416A0) plays the VICTIM's
             // CrushSound at the CRUSHER's location. A crush deals no damage, so
             // the DieSound the damage path would play never happens. Keyed on

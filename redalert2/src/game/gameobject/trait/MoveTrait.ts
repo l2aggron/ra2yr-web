@@ -20,6 +20,7 @@ import { EnterTileEvent } from "@/game/event/EnterTileEvent";
 import { Vector3 } from "@/game/math/Vector3";
 import { NotifyElevationChange } from "@/game/trait/interface/NotifyElevationChange";
 import { Target } from "@/game/Target";
+import { isWallObject } from "@/game/map/TileOccupation";
 import { crushKiller, isCrushableBy, isCrushableOverlay, isFallingDown, tiltOnWallCrush, tileCenterLeptons, withinCrushRange } from "@/game/gameobject/unit/crush";
 interface GameObject {
     inPlayfield?: boolean;
@@ -316,7 +317,7 @@ export class MoveTrait {
                 const crushableObjects = gameState.map
                     .getGroundObjectsOnTile(gameObject.tile)
                     .filter(obj => (!obj.isUnit() || obj.onBridge === gameObject.onBridge) &&
-                    (obj.isOverlay()
+                    (obj.isOverlay() || isWallObject(obj)
                         ? isCrushableOverlay(obj, gameObject)
                         : !isFallingDown(obj) &&
                             withinCrushRange(tileCenter, obj) &&
@@ -326,7 +327,8 @@ export class MoveTrait {
                         if (crushable.isInfantry()) {
                             crushable.infDeathType = InfDeathType.None;
                         }
-                        if (gameObject.isVehicle() && crushable.isOverlay()) {
+                        const builtWall = !crushable.isOverlay() && isWallObject(crushable);
+                        if (gameObject.isVehicle() && (crushable.isOverlay() || builtWall)) {
                             // Retail UpdatePosition 0x739EC0 adds 0.02 to the
                             // forwards tilt on every overlay crush and reads no
                             // TiltsWhenCrushes; that key gates only the nose-up
@@ -334,7 +336,7 @@ export class MoveTrait {
                             tiltOnWallCrush(gameObject);
                         }
                         crushable.deathType = DeathType.Crush;
-                        gameState.destroyObject(crushable, crushKiller(gameObject));
+                        gameState.destroyObject(crushable, builtWall ? undefined : crushKiller(gameObject));
                     }
                 }
             }

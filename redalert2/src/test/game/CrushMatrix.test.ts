@@ -10,6 +10,10 @@ import { SpeedType } from '@/game/type/SpeedType';
 import { StanceType } from '@/game/gameobject/infantry/StanceType';
 import { DeathType } from '@/game/gameobject/common/DeathType';
 import { ZoneType } from '@/game/gameobject/unit/ZoneType';
+import { ObjectArt } from '@/game/art/ObjectArt';
+import { BuildStatus } from '@/game/gameobject/BuildStatus';
+import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
+import { ConstructionWorker } from '@/game/ConstructionWorker';
 import { Terrain } from '@/game/map/Terrain';
 import { Vehicle } from '@/game/gameobject/Vehicle';
 import { DriveLocomotor } from '@/game/gameobject/locomotor/DriveLocomotor';
@@ -135,6 +139,11 @@ Crushable=yes
 Name=Allied Power Plant
 Strength=750
 Armor=wood
+
+[GAWALL]
+GuardRange=3
+Wall=yes
+Crushable=no
 
 [GASAND]
 Name=Sandbags
@@ -474,6 +483,140 @@ describe('the 128-lepton gate (AC-1)', () => {
         expect(crushPass(RHINO, [wall]).destroyed).toEqual([wall]);
     });
 });
+
+describe('built walls', () => {
+    const task = Object.assign(Object.create(MoveTask.prototype), { game: { areFriendly: () => true } });
+    function section(name = 'GAWALL', owner = 'me') {
+        const rules = technoRules(name, ObjectType.Building);
+        const art = new IniFile('[' + name + ']\nFoundation=1x1\nToOverlay=CAKRMW\n');
+        return {
+            ...actor(rules, 'building', { owner, ironCurtained: true, offset: { x: 120, y: 120 } }),
+            buildStatus: BuildStatus.BuildUp,
+            art: new ObjectArt(ObjectType.Building, rules as any, art.getSection(name) as any),
+        };
+    }
+
+    test('AC-1: the graph admits a Fortress during build-up', () => {
+        const terrain: any = terrainWith([section()]);
+        expect(terrain.getPassableSpeed(TILE, SpeedType.Track, false, false, [], false, true)).toBe(1);
+    });
+
+    test('AC-1: the next waypoint permits driving over a built wall', () => {
+        expect(task.canDriveOver(actor(BATTLE_FORTRESS, 'vehicle'), section())).toBe(true);
+    });
+
+    test('AC-2: a Rhino must go around concrete', () => {
+        const wall = section();
+        const terrain: any = terrainWith([wall]);
+        const tank = actor(RHINO, 'vehicle');
+        expect(terrain.getPassableSpeed(TILE, SpeedType.Track, false, false, [], false, false)).toBe(0);
+        expect(terrain.findObstacles({ tile: TILE }, tank)).toEqual([{ obj: wall, static: true }]);
+        expect(task.canDriveOver(tank, wall)).toBe(false);
+        expect(crushPass(RHINO, [wall]).destroyed).toHaveLength(0);
+    });
+
+    test('AC-3: an allied protected section beyond the range gate falls on entry', () => {
+        const wall = section();
+        expect(crushPass(BATTLE_FORTRESS, [wall]).destroyed).toHaveLength(1);
+    });
+
+    test('AC-3: a Rhino can cross and crush built GASAND', () => {
+        const wall = section('GASAND');
+        const terrain: any = terrainWith([wall]);
+        expect(terrain.findObstacles({ tile: TILE }, actor(RHINO, 'vehicle'))[0]?.static).toBe(false);
+        expect(crushPass(RHINO, [wall]).destroyed[0]).toBe(wall);
+    });
+
+    test('AC-3: a freshly filled section falls on entry', () => {
+        const end = section();
+        const row = [-1, 0, 1].map(dx => ({ ...TILE, rx: TILE.rx + dx, rampType: 0 }));
+        const objects = (tile: typeof row[number]) => tile === row[2] ? [end] : [];
+        const worker = Object.assign(Object.create(ConstructionWorker.prototype), {
+            player: end.owner,
+            rules: { getBuilding: () => end.rules, getLandRules: () => ({ buildable: true }) },
+            map: {
+                tiles: { getByMapCoords: (x: number, y: number) => row.find(t => t.rx === x && t.ry === y) },
+                isWithinBounds: () => true, getObjectsOnTile: objects, getGroundObjectsOnTile: objects,
+            },
+            game: {
+                mapShroudTrait: { getPlayerShroud: () => undefined },
+                createObject: () => section(), changeObjectOwner: () => {},
+                spawnObject: (wall: typeof end, tile: typeof TILE) => { wall.tile = tile; },
+            },
+        });
+        const [, middle] = worker.placeAt('GAWALL', row[0], true, 0);
+        expect(middle.tile).toBe(row[1]);
+        expect(middle.buildStatus).toBe(BuildStatus.BuildUp);
+        const terrain: any = terrainWith([middle]);
+        const obstacles = terrain.findObstacles({ tile: row[1] }, actor(BATTLE_FORTRESS, 'vehicle'));
+        expect(obstacles.map((o: any) => o.static)).toEqual([false]);
+        expect(crushPass(BATTLE_FORTRESS, [middle]).destroyed).toHaveLength(1);
+    });
+
+    test('AC-4: entry offsets the approach tilt and clears the flag', () => {
+        const { crusher } = crushPass(BATTLE_FORTRESS, [section()], {
+            rocking: { facing: 180, speed: 0.05, angle: 0.1 }, crushFlag: true,
+        });
+        expect(crusher.rocking.speed).toBeCloseTo(0.03, 10);
+        expect(crusher.crushFlag).toBe(false);
+    });
+
+    test('AC-5: a killerless crush plays the ToOverlay sound', () => {
+        const played: string[] = [];
+        const game = { rules: { getOverlay: overlayRules } };
+        const handler: any = new SoundHandler(game as any, { playEffect: (s: string) => played.push(s) } as any,
+            undefined as any, undefined as any, undefined as any, undefined as any, undefined as any, undefined as any);
+        handler.handleObjectDestroySound({ target: { ...section(), deathType: DeathType.Crush } });
+        expect(played).toEqual(['WallCrushKremlin']);
+    });
+
+    test('AC-6: an enemy wall dies without a killer', () => {
+        const wall = section('GAWALL', 'enemy');
+        const { killers } = crushPass(BATTLE_FORTRESS, [wall]);
+        expect(killers).toHaveLength(1);
+        expect(killers[0]).toBeUndefined();
+        expect(wall.deathType).toBe(DeathType.Crush);
+    });
+});
+
+test('all04dmd built GAWALL AC-5/6: stock overlay sound, shot loss and no crush credit', async () => {
+    const { createCampaignGameOpts } = await import('@/game/gameopts/CampaignGameOpts');
+    const { createHeadlessGame, loadHeadlessEngine, loadMapFile, locateGameRes } = await import('@/test/support/headlessGame');
+    const name = 'all04dmd.map';
+    const mapFile = loadMapFile(await loadHeadlessEngine(locateGameRes().dir!), name);
+    const site = mapFile.structures.find(b => b.owner === 'YuriCountry' && b.name === 'YAWEAP')!;
+    site.name = 'GAPOWR'; // Leave the east side of the factory footprint clear.
+    const game = await createHeadlessGame({ mapFile, gameOpts: createCampaignGameOpts(name, 6),
+        gameId: 'built-wall', timestamp: 1765670400000, localPlayerName: mapFile.basic.player });
+    game.start();
+    const player = game.getPlayerByName(mapFile.basic.player);
+    const enemy = game.getPlayerByName('YuriCountry');
+    const tile = (dy: number) => game.map.tiles.getByMapCoords(site.rx + 3, site.ry + dy)!;
+    const fortress: any = game.createUnitForPlayer(game.rules.getObject('BFRT', ObjectType.Vehicle), player);
+    game.spawnObject(fortress, tile(0));
+    const place = (dy: number) => {
+        const wall: any = game.createObject(ObjectType.Building, 'GAWALL');
+        game.changeObjectOwner(wall, enemy);
+        game.spawnObject(wall, tile(dy));
+        return wall;
+    };
+    const losses = () => enemy.getUnitsLost(ObjectType.Building);
+    const before = losses();
+    game.destroyObject(place(2), { player, obj: fortress });
+    const shot = losses() - before;
+    const wall = place(1);
+    expect(wall.art.toOverlay).toBe('GAWALL');
+
+    const credit = () => [player.score, player.getUnitsKilled(), fortress.veteranLevel, fortress.veteranTrait?.xp];
+    const oldCredit = credit();
+    const oldLoss = losses();
+    fortress.position.tile = tile(1);
+    fortress.moveTrait.handleTileChange(tile(0), undefined, false, game);
+    expect(wall.isDestroyed).toBe(true);
+    expect(wall.deathType).toBe(DeathType.Crush);
+    expect(losses() - oldLoss).toBe(shot);
+    expect(credit()).toEqual(oldCredit);
+}, 120000);
 
 describe('walls (AC-7)', () => {
     test('AC-7: a CrusherAll mover flattens a Wall=yes Crushable=no overlay; an ordinary crusher does not', () => {
