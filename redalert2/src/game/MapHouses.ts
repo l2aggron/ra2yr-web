@@ -23,7 +23,8 @@ const VARIABLE_NAMES_SECTION = 'VariableNames';
  * `[Countries]` does not: its find-or-allocate (0x512680, asm:488181-488248)
  * skips `<none>` and `none`, keeps a name the list already holds (ID compare,
  * case-insensitive) and appends any other name after the list
- * (0x5113F0 c:230902-230944). The map's `[VariableNames]` (its locals) is skipped. `rules` is changed
+ * (0x5113F0 c:230902-230944). The map's `[VariableNames]` (its locals) is skipped. A
+ * section without `Verses` drops the rules value (SPEC-RULES-21e). `rules` is changed
  * in place; `map` is not.
  */
 export function mergeMapIni(rules: IniFile, map: IniFile): IniFile {
@@ -37,7 +38,7 @@ export function mergeMapIni(rules: IniFile, map: IniFile): IniFile {
         else {
             const section = rules.getOrCreateSection(sectionName);
             section.mergeWith(mapSection);
-            // The map pass reads every warhead again (0x679A10, c:525069), and the default of its Verses read is
+            // The map pass reads every warhead again (0x679A10, c:525071), and the default of its Verses read is
             // eleven times 100%, not the value it holds (asm:1481160). Only warheads have the key.
             if (!mapSection.has('Verses')) {
                 section.entries.delete('Verses');
