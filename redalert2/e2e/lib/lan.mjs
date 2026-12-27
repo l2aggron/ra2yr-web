@@ -91,7 +91,7 @@ export async function closeLanPair(pair, name, { markAt = null, endAt = null, lo
     for (const { side, inner, closedAt } of closed) {
         const recording = await saveVideo(side.video, `${name}-${side.role}`, {
             log, inner, size: side.windowSize,
-            actionAt: markAt, endAt, closedAt,
+            actionAt: markAt, endAt: endAt ?? closedAt, closedAt,
         });
         if (recording) saved.push(recording);
     }
