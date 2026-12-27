@@ -84,9 +84,11 @@
 // deck at all, i.e. the SIZE of the test -- a cell whose shadow the ravine
 // wall hides would report 0 on the deck and mean nothing by it, so the act
 // walks the deck cells nearest mid-span until the exposure clears a floor.
-// `onDeck` = mask pixels where A differs from B at all: the shadow showing
-// through the deck. Retail draws a shadow inside its caster's draw call, so
-// the deck covers it; the assertion is onDeck === 0.
+// `onDeck` = mask pixels inside the outline where A differs from B at all: the
+// shadow showing through the deck. `onOutline` = the same on the outline, where
+// the multisampled deck edge mixes in what lies behind it (SPEC-SHDW-29).
+// Retail draws a shadow inside its caster's draw call, so the deck covers it;
+// the assertions are onDeck === 0 and onOutline under a cap.
 // RED knob: E2E_GROUND_SHADOW_SLOT_OVERRIDE=legacy restores the pre-fix
 //       transparent ground receiver (order 5) and transparent tree-shadow
 //       batch (`drawInCasterSlot`, bridgeRenderOrder.ts). It is set on
@@ -99,6 +101,9 @@ import {
 } from '../lib/game.mjs';
 import { Coords } from '../../src/game/Coords.ts';
 import { SHADOW_REACH_TILE_HEIGHTS } from '../../src/engine/renderable/ShadowCamera.ts';
+
+/** ZoneType.Ground. */
+const ZONE_GROUND = 0;
 
 export const description =
     'A tank driving across a high bridge keeps its shadow on the surface it stands on -- the deck while on the bridge, the ground while off it -- and never on the layer below';
@@ -176,9 +181,12 @@ const UNDER_MIN_EXPOSURE = 40;
 const UNDER_REFERENCE_TILE_PX = 67.1;
 // 5.5by: sprites that draw their own baked shadow: cast key, kind, type, exposure floor.
 const BAKED_CASTERS = [
-    ['underSoldier', 'infantry', 'E1', 15],
     ['underBuilding', 'building', 'NALASR', UNDER_MIN_EXPOSURE],
+    ['underSoldier', 'infantry', 'E1', 15],
 ];
+/** Outline pixels a shadow may change at UNDER_REFERENCE_TILE_PX: the cap of 5.5ae AC-8. */
+const UNDER_OUTLINE_CAP = 72;
+const underOutlineCap = (shot) => UNDER_OUTLINE_CAP * (shot.tilePx / UNDER_REFERENCE_TILE_PX) ** 2;
 /** Under-span act: deck cells tried per caster, nearest mid-span first. */
 const UNDER_TRIES = 8;
 /** Under-span act: a fresh caster's renderable and the shadow map need a few frames. */
@@ -824,7 +832,7 @@ const underCandidates = (page, tankName) => page.evaluate(([unitName, vehicleTyp
 }, [tankName, ObjectType.Vehicle]);
 
 /** Under-span act: (re)place cast member `key` -- a vehicle or a terrain object -- on `at`. */
-const placeUnder = (page, key, kind, typeName, at) => page.evaluate(([who, what, name, tile, types]) => {
+const placeUnder = (page, key, kind, typeName, at) => page.evaluate(([who, what, name, tile, types, groundZone]) => {
     const debug = window.__ra2debug;
     const game = debug.game;
     const cast = window.__e2eCast;
@@ -845,6 +853,9 @@ const placeUnder = (page, key, kind, typeName, at) => page.evaluate(([who, what,
     } catch (error) {
         return { error: `could not place ${name} at ${tile.rx},${tile.ry}: ${error}` };
     }
+    // The span crosses a river. A soldier in water swims and has no shadow frame, so he
+    // stands here as on dry ground: the draw order under test is the same.
+    if (what === 'infantry') object.zone = groundZone;
     cast[who] = object;
     return {
         rx: target.rx, ry: target.ry, z: target.z, name: object.name,
@@ -853,7 +864,7 @@ const placeUnder = (page, key, kind, typeName, at) => page.evaluate(([who, what,
     };
 }, [key, kind, typeName, at, {
     vehicle: ObjectType.Vehicle, infantry: ObjectType.Infantry, building: ObjectType.Building, terrain: ObjectType.Terrain,
-}]);
+}, ZONE_GROUND]);
 
 /**
  * Under-span act: the four renders A-D (see the head of this file) around cast
@@ -979,7 +990,7 @@ const underReadback = (page, options) => page.evaluate(({ source, who, radiusTil
         }
         return drop >= threshold;
     };
-    const counts = { disc: 0, mask: 0, shadow: 0, exposure: 0, onDeck: 0, onDeckDark: 0 };
+    const counts = { disc: 0, mask: 0, shadow: 0, exposure: 0, onDeck: 0, onDeckDark: 0, onOutline: 0 };
     for (let y = read.y0; y < read.y0 + read.h; y++) {
         for (let x = read.x0; x < read.x0 + read.w; x++) {
             if ((x - centre.x) ** 2 + (y - centre.y) ** 2 > r * r) continue;
@@ -990,6 +1001,14 @@ const underReadback = (page, options) => page.evaluate(({ source, who, radiusTil
             if (!differs(B, D, i)) continue;
             counts.mask++;
             if (shadowed) counts.exposure++;
+            // Inside = the pixel and its eight neighbours are all deck.
+            const stride = read.w * 4;
+            const outline = x === read.x0 || x === read.x0 + read.w - 1 || y === read.y0 || y === read.y0 + read.h - 1
+                || [-stride - 4, -stride, -stride + 4, -4, 4, stride - 4, stride, stride + 4].some((step) => !differs(B, D, i + step));
+            if (outline) {
+                if (differs(A, B, i)) counts.onOutline++;
+                continue;
+            }
             if (differs(A, B, i)) counts.onDeck++;
             if (darkened(B, A, i)) counts.onDeckDark++;
         }
@@ -1256,7 +1275,7 @@ export async function run({ page, expect, table, section, log, sample, config })
                 if (shot.counts.exposure >= floor) { pick = { cell, placed, shot, floor }; break; }
             }
             table(`  ${typeName}: deck cells tried (exposure = its shadow under the deck sprite, deck hidden)`, tries,
-                ['cell', 'z', 'land', 'onBridge', 'elev', 'disc', 'mask', 'shadow', 'exposure', 'floor', 'onDeck', 'onDeckDark']);
+                ['cell', 'z', 'land', 'onBridge', 'elev', 'disc', 'mask', 'shadow', 'exposure', 'floor', 'onDeck', 'onDeckDark', 'onOutline']);
             return { pick, tries };
         };
 
@@ -1303,7 +1322,7 @@ export async function run({ page, expect, table, section, log, sample, config })
                     ...tankShot.counts, floor: Number(tankPick.pick.floor.toFixed(1)) },
                 { caster: `${under.tree} at ${treePick.pick.cell.rx},${treePick.pick.cell.ry}`, source: 'tree shadow batch',
                     tilePx: treeShot.tilePx, ...treeShot.counts, floor: Number(treePick.pick.floor.toFixed(1)) },
-            ], ['caster', 'source', 'tilePx', 'disc', 'mask', 'shadow', 'exposure', 'floor', 'onDeck', 'onDeckDark']);
+            ], ['caster', 'source', 'tilePx', 'disc', 'mask', 'shadow', 'exposure', 'floor', 'onDeck', 'onDeckDark', 'onOutline']);
             log(`  sources: ${JSON.stringify([...tankShot.sources, ...treeShot.sources])}`);
             expect(tankShot.counts.exposure >= tankPick.pick.floor,
                 '5.5ad AC-1 precondition: the tank\'s shadow lies under the deck sprite (the size of the test)',
@@ -1312,6 +1331,9 @@ export async function run({ page, expect, table, section, log, sample, config })
                 '5.5ad AC-1: the ground receiver changes 0 pixels of the deck sprite above a tank standing under the span',
                 { onDeck: tankShot.counts.onDeck, onDeckDark: tankShot.counts.onDeckDark, exposure: tankShot.counts.exposure,
                     mask: tankShot.counts.mask, slotOverride });
+            expect(tankShot.counts.onOutline <= underOutlineCap(tankShot),
+                "5.5ad AC-1: and the tank's shadow stays under the cap on the deck's multisampled outline",
+                { onOutline: tankShot.counts.onOutline, cap: underOutlineCap(tankShot) });
             expect(treeShot.counts.exposure >= treePick.pick.floor,
                 '5.5ad AC-2 precondition: the tree\'s baked shadow lies under the deck sprite (the size of the test)',
                 { exposure: treeShot.counts.exposure, floor: treePick.pick.floor });
@@ -1319,6 +1341,9 @@ export async function run({ page, expect, table, section, log, sample, config })
                 '5.5ad AC-2: the tree shadow batch changes 0 pixels of the deck sprite above a tree standing under the span',
                 { onDeck: treeShot.counts.onDeck, onDeckDark: treeShot.counts.onDeckDark, exposure: treeShot.counts.exposure,
                     mask: treeShot.counts.mask, slotOverride });
+            expect(treeShot.counts.onOutline <= underOutlineCap(treeShot),
+                "5.5ad AC-2: and the tree's shadow stays under the cap on the deck's multisampled outline",
+                { onOutline: treeShot.counts.onOutline, cap: underOutlineCap(treeShot) });
             await page.waitForTimeout(1500);
         }
 
@@ -1339,6 +1364,9 @@ export async function run({ page, expect, table, section, log, sample, config })
             expect(pick.shot.counts.onDeck === 0,
                 `5.5by AC-6: the baked shadow of ${typeName} changes 0 pixels of the deck sprite above it`,
                 { ...pick.shot.counts, slotOverride });
+            expect(pick.shot.counts.onOutline <= underOutlineCap(pick.shot),
+                `5.5by AC-6: and the shadow of ${typeName} stays under the cap on the deck's multisampled outline`,
+                { onOutline: pick.shot.counts.onOutline, cap: underOutlineCap(pick.shot) });
             await page.waitForTimeout(1500);
             await phase(`5.5by ${typeName}`);
         }
