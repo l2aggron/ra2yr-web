@@ -656,6 +656,8 @@ test('fixture chrono miner queues again after losing its reserved refinery', () 
         harvesterTrait: { status: HarvesterStatus.MovingToRefinery },
     };
     const task: any = a.world.returnOre = new ReturnOreTask(a);
+    const rules = a.rules;
+    a.rules = { general: { chronoHarvTooFarDistance: 50, harvesterTooFarDistance: 5 } };
     let released = false;
     task.reservedDockNumber = 0;
     task.target = { dockTrait: {
@@ -676,6 +678,7 @@ test('fixture chrono miner queues again after losing its reserved refinery', () 
     Object.assign(task, stub);
     task.rangeHelper.tileDistance = () => 1;
     expect(task.onTick(unit)).toBe(false);
+    a.rules = rules;
     expect(released).toBe(true);
     for (const key of Object.keys(stub)) delete task[key];
     delete task.rangeHelper.tileDistance;
