@@ -230,6 +230,13 @@ export class MoveInWeaponRangeTask extends MoveTask {
         return (super.hasReachedDestination(unit) ||
             this.canStopAtTile(unit, unit.tile, unit.onBridge));
     }
+    /**
+     * The path runs on to the target's own cell. A two-cell curve over the first cell in range would head for
+     * that cell, which the target blocks, and the unit would plan the same path for ever.
+     */
+    protected endsAt(unit: any, node: any): boolean {
+        return !this.isCancelling() && this.canStopAtTile(unit, node.tile, !!node.onBridge);
+    }
     canStopAtTile(unit: any, tile: any, onBridge: boolean): boolean {
         // ceiling: the sub-cell test below reads a stopped hover by where it came to
         // rest. A hover stops where its last step ended, 0..step leptons past the centre

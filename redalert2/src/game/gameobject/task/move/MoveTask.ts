@@ -294,6 +294,10 @@ export class MoveTask extends Task {
             { tile: unit.tile, onBridge: unitBridge }
         ];
     }
+    /** Whether the move ends on this node before the path does, so a curve may not carry the unit past it. */
+    protected endsAt(unit: Unit, node: PathNode): boolean {
+        return false;
+    }
     /** A gate that opens for the mover is no reason for a detour, and the way through it is a real one. */
     private isAlliedGate(unit: Unit, obj: GameObject): boolean {
         return obj.isBuilding() && obj.rules.gate && this.game.isAlliedWithObject(obj, unit);
@@ -635,8 +639,9 @@ export class MoveTask extends Task {
             this.cancelProcessed = false;
             unit.moveTrait.moveState = MoveState.PlanMove;
             const locomotor = unit.moveTrait.locomotor;
+            const nextNode = this.path![this.path!.length - 1];
             unit.moveTrait.currentWaypoint = locomotor.selectNextWaypoint
-                ? locomotor.selectNextWaypoint(unit, this.path!)
+                ? locomotor.selectNextWaypoint(unit, this.endsAt(unit, nextNode) ? [nextNode] : this.path!)
                 : this.path![this.path!.length - 1];
             this.currentWaypointLeptons
                 .set(unit.moveTrait.currentWaypoint.tile.rx, unit.moveTrait.currentWaypoint.tile.ry)
