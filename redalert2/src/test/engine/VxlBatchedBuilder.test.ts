@@ -11,6 +11,33 @@ mock.module('@/engine/gfx/TextureUtils', () => ({
 const { VxlBatchedBuilder } = await import('@/engine/renderable/builder/VxlBatchedBuilder');
 const { MeshInstancingBatch } = await import('@/engine/gfx/batch/MeshInstancingBatch');
 
+test('AC-31 translucent voxel batches share geometry and clip both passes', () => {
+    const { builder, mesh } = build();
+    const batch = new MeshInstancingBatch(2);
+    batch.create3DObject();
+    batch.castShadow = true;
+    batch.renderOrder = 3;
+    builder.setOpacity(0.5);
+    batch.setMeshes([mesh]);
+    batch.clippingPlanes = [new THREE.Plane()];
+    const colour = batch.get3DObject()!.children[0] as THREE.Mesh;
+    expect(colour.children.length).toBe(1);
+    const depth = colour.children[0] as THREE.Mesh;
+    expect(depth.geometry).toBe(colour.geometry);
+    expect(depth.castShadow).toBe(false);
+    expect((depth.material as THREE.Material).clippingPlanes).toBe(batch.clippingPlanes);
+    expect(depth.material).toMatchObject({ transparent: true, depthWrite: true, colorWrite: false });
+    expect(colour.material).toMatchObject({ depthWrite: false, depthFunc: THREE.LessEqualDepth });
+    batch.renderOrder = 4;
+    expect(depth.renderOrder).toBeGreaterThan(4);
+    expect(colour.renderOrder).toBeGreaterThan(depth.renderOrder);
+    expect(colour.renderOrder).toBeLessThan(5);
+    let disposed = false;
+    (depth.material as THREE.Material).addEventListener('dispose', () => disposed = true);
+    batch.setMeshes([]);
+    expect(disposed).toBe(true);
+});
+
 const HVA_FRAME_MS = 125;
 const palette = { hash: 1 } as any;
 

@@ -1,3 +1,4 @@
+import { setTransparent } from '../../gfx/material/setTransparent';
 import * as TextureUtils from "../../gfx/TextureUtils";
 import * as SpriteUtils from "../../gfx/SpriteUtils";
 import { ShpTextureAtlas } from "./ShpTextureAtlas";
@@ -308,7 +309,7 @@ export class ShpBuilder {
                 this.mesh.material = this.useMaterial(texture, palette, transparent);
             }
             else {
-                this.mesh.material.transparent = transparent;
+                setTransparent(this.mesh.material, transparent);
             }
         }
     }

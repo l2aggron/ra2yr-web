@@ -1,6 +1,8 @@
+import { addVoxelDepthPass } from '../voxelDepth';
 import * as THREE from 'three';
 import { installInstancingShader, isPaletteMaterial } from './instancingShader';
 export class InstancedMesh extends THREE.Mesh {
+    public readonly depthPass?: THREE.Mesh;
     public maxInstances: number;
     public uniformScale: boolean;
     public useInstanceColor: boolean;
@@ -18,6 +20,12 @@ export class InstancedMesh extends THREE.Mesh {
         this.initAttributes(this.geometry as THREE.InstancedBufferGeometry);
         this.material = this.decorateMaterial(material.clone(), isPaletteMaterial(material));
         this.frustumCulled = false;
+        if (material.transparent && material.userData.voxel) {
+            this.material.depthWrite = false;
+            this.material.depthFunc = THREE.LessEqualDepth;
+            const depth = this.decorateMaterial(material.clone(), isPaletteMaterial(material));
+            this.depthPass = addVoxelDepthPass(this, depth);
+        }
         this.customDepthMaterial = this.decorateMaterial(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }));
         this.customDistanceMaterial = this.decorateMaterial(new THREE.MeshDistanceMaterial());
     }
@@ -99,7 +107,7 @@ export class InstancedMesh extends THREE.Mesh {
     public updateFromMeshes(meshes: any[], camera?: THREE.Camera): void {
         if (meshes.length === 0)
             return;
-        if (camera && (this.material as THREE.Material).transparent) {
+        if (camera && !this.depthPass && (this.material as THREE.Material).transparent) {
             // Translucent instances share one draw call, so draw order alone keeps a
             // farther unit visible behind a nearer one; three sorts objects, not instances.
             // ceiling: O(n log n) per transparent batch per frame, only while a translucent unit exists.
@@ -145,6 +153,7 @@ export class InstancedMesh extends THREE.Mesh {
         }
     }
     public dispose(): void {
+        (this.depthPass?.material as THREE.Material | undefined)?.dispose();
         this.geometry.dispose();
         (this.material as THREE.Material).dispose();
         this.customDepthMaterial?.dispose();

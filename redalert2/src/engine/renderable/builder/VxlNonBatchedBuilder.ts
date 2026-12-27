@@ -1,3 +1,5 @@
+import { setTransparent } from '../../gfx/material/setTransparent';
+import { addVoxelDepthPass, VOXEL_COLOUR_OFFSET } from '../../gfx/voxelDepth';
 import { TextureUtils } from '@/engine/gfx/TextureUtils';
 import { VxlBuilder } from '@/engine/renderable/builder/VxlBuilder';
 import { PalettePhongMaterial } from '@/engine/gfx/material/PalettePhongMaterial';
@@ -29,6 +31,9 @@ export class VxlNonBatchedBuilder extends VxlBuilder {
     private clippingPlanes: THREE.Plane[];
     private castShadow: boolean;
     private material?: PalettePhongMaterial;
+    private opacity = 1;
+    private depthMaterial?: PalettePhongMaterial;
+    private depthPasses = new Map<THREE.Mesh, THREE.Mesh>();
     private extraLight?: any;
     private hvaAnimated?: Array<{
         mesh: THREE.Mesh;
@@ -75,6 +80,7 @@ export class VxlNonBatchedBuilder extends VxlBuilder {
             mesh.castShadow = this.castShadow;
         });
         this.sections = meshMap;
+        this.setOpacity(this.opacity);
         return meshMap;
     }
     // Multi-frame HVA animations (retail plays them continuously — e.g. the
@@ -134,16 +140,34 @@ export class VxlNonBatchedBuilder extends VxlBuilder {
         this.clippingPlanes = clippingPlanes;
         if (this.object && this.material) {
             this.material.clippingPlanes = clippingPlanes;
+            if (this.depthMaterial) this.depthMaterial.clippingPlanes = clippingPlanes;
         }
     }
     setOpacity(opacity: number): void {
-        if (this.material) {
-            this.material.transparent = opacity < 1;
-            this.material.opacity = opacity;
+        this.opacity = opacity;
+        const material = this.material;
+        if (!material) return;
+        material.opacity = opacity;
+        const transparent = opacity < 1;
+        if (transparent === material.transparent) return;
+        setTransparent(material, transparent);
+        material.depthWrite = !transparent;
+        if (transparent && !this.depthMaterial) {
+            const depth = this.depthMaterial = material.clone();
+            depth.clippingPlanes = this.clippingPlanes;
+            this.sections?.forEach(mesh => this.depthPasses.set(mesh, addVoxelDepthPass(mesh, depth)));
+            return;
+        }
+        for (const [mesh, pass] of this.depthPasses) {
+            pass.visible = transparent;
+            mesh.renderOrder -= mesh.userData.casterSlotOffset;
+            mesh.userData.casterSlotOffset = transparent ? VOXEL_COLOUR_OFFSET : 0;
+            mesh.renderOrder += mesh.userData.casterSlotOffset;
         }
     }
     dispose(): void {
         if (this.object && this.material) {
+            this.depthMaterial?.dispose();
             this.material.dispose();
         }
     }

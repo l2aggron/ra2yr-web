@@ -1,3 +1,4 @@
+import { setTransparent } from '../../gfx/material/setTransparent';
 import * as THREE from 'three';
 import { SpriteUtils } from '../../gfx/SpriteUtils';
 import { CanvasTextureAtlas } from './CanvasTextureAtlas';
@@ -125,8 +126,7 @@ export class CanvasSpriteBuilder {
     }
     private updateTransparency(): void {
         if (this.mesh) {
-            (this.mesh.material as THREE.MeshBasicMaterial).transparent =
-                this.forceTransparent || this.opacity < 1;
+            setTransparent(this.mesh.material as THREE.Material, this.forceTransparent || this.opacity < 1);
         }
     }
     setExtraLight(extraLight: any): void {

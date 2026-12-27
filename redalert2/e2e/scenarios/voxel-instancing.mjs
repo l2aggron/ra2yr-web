@@ -1,4 +1,4 @@
-// WebGL2 voxel instancing (task upstream-take, group G6). Two criteria:
+// WebGL2 voxel instancing (task upstream-take, group G6).
 //
 //   AC-28  the renderer reports instancing on WebGL2 (core API, not the
 //          WebGL1 ANGLE_instanced_arrays extension), the world's VxlBuilderFactory
@@ -20,23 +20,22 @@
 // again with the per-object path, in the same cells, so a person watching the
 // recording can compare the two halves frame for frame.
 //
-// What is asserted is what the page can read: instancing on, which builder
-// class every voxel renderable holds, units alive and inside the frame, the
-// HVA matrix actually changing, the cloak flags, a sonic wave mesh that is a
-// BatchedMesh, and the draw calls per frame of both halves. HOW IT LOOKS is the
-// owner's judgement: the last caption says so.
+// AC-30..32 compare the submerged hulls against opaque and water references.
+// AC-33/34 check the drawn SHP sector on the Dolphin's firing tick.
 //
 // Draw calls: `Renderer.render` renders every scene (world, UI) one after the
 // other and three resets `info.render` on each `render()` call, so the page
 // patches the instance: `info.autoReset = false`, `info.reset()` once per
 // frame, and the frame total is read after the scenes are drawn.
+import fs from 'node:fs';
+import path from 'node:path';
 import {
-    ObjectType, LandType, castSelect, castAttack, markAction, revealCast, frameCast, caption,
+    EventType, ObjectType, LandType, castSelect, castAttack, markAction, revealCast, frameCast, caption,
 } from '../lib/game.mjs';
 import { gameSpeedState } from '../lib/browser.mjs';
 
 export const description =
-    'Voxel instancing (AC-28, AC-29): batched builders, draw calls vs the per-object path, one scene for the visual parity check';
+    'Voxel instancing (AC-28..34): batched builders, draw calls vs the per-object path, one scene for the visual parity check';
 export const map = 'bayopigs.map';
 
 /** The map's own water is looked for this far from the MCV (tiles, Chebyshev). */
@@ -148,6 +147,7 @@ const stageScene = (page) => page.evaluate(([WATER, VEHICLE, INFANTRY, BUILDING,
         members.dolphin = place('DLPH', VEHICLE, at(block.rx, block.ry + 1), me);
         members.destroyer = place('DEST', VEHICLE, at(block.rx + 4, block.ry + 1), enemy);
         members.subs = [0, 1, 2].map((dx) => place('SUB', VEHICLE, at(block.rx + dx, block.ry + 3), me));
+        members.dolphin.attackTrait.setDisabled(true);
         frozen.push(members.destroyer);
         naval = { rx: block.rx, ry: block.ry, fromMcv: cheb(block, origin) };
     }
@@ -311,13 +311,154 @@ const hvaMatrices = (page) => page.evaluate(() => {
     return rows;
 });
 
-/** Cloak flags of the Submarines (the translucent voxels this map can stage). */
-const cloakState = (page) => page.evaluate(() => {
-    const cast = window.__e2eCast;
-    return (cast.subs ?? []).map((unit) => ({
-        name: unit.name, cloaked: !!unit.cloakableTrait?.isCloaked(),
-    }));
-});
+function readHulls() {
+    const { worldScene: world, renderer, worldView } = window.__ra2debug;
+    const boats = window.__e2eCast.subs.map(unit => worldView.renderableManager.renderablesByGameObject.get(unit));
+    const builders = boats.flatMap(boat => boat.vxlBuilders);
+    const sections = builders.flatMap(builder => [...builder.sections.values()]).filter(mesh => mesh.visible);
+    const three = renderer.renderer;
+    const gl = three.getContext();
+    const ratio = renderer.pixelRatio ?? three.getPixelRatio();
+    const vp = world.viewport;
+    const w = Math.round(vp.width * ratio), h = Math.round(vp.height * ratio);
+    const left = Math.round(vp.x * ratio), bottom = three.domElement.height - Math.round(vp.y * ratio) - h;
+    const centres = boats.map(boat => boat.getPosition().clone().project(world.camera));
+    const xs = centres.map(p => Math.round((p.x + 1) * w / 2));
+    const ys = centres.map(p => Math.round((p.y + 1) * h / 2));
+    const pad = Math.ceil(64 * ratio * Math.max(1, world.camera.zoom));
+    const x = Math.max(0, Math.min(...xs) - pad), y = Math.max(0, Math.min(...ys) - pad);
+    const width = Math.min(w, Math.max(...xs) + pad) - x;
+    const height = Math.min(h, Math.max(...ys) + pad) - y;
+    const draw = () => {
+        world.meshBatchManager?.updateMeshes(world.camera);
+        three.setViewport(left / ratio, bottom / ratio, w / ratio, h / ratio);
+        three.setScissor(left / ratio, bottom / ratio, w / ratio, h / ratio);
+        three.setScissorTest(true);
+        three.clear();
+        three.render(world.scene, world.camera);
+        const pixels = new Uint8Array(width * height * 4);
+        gl.readPixels(left + x, bottom + y, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        return pixels;
+    };
+    let actual, opaque, water;
+    try {
+        actual = draw();
+        builders.forEach(builder => builder.setOpacity(1));
+        opaque = draw();
+        sections.forEach(mesh => mesh.visible = false);
+        water = draw();
+    } finally {
+        sections.forEach(mesh => mesh.visible = true);
+        builders.forEach(builder => builder.setOpacity(0.5));
+        three.setScissorTest(false);
+        world.meshBatchManager?.updateMeshes(world.camera);
+        renderer.render();
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext('2d');
+    const image = context.createImageData(width, height);
+    for (let row = 0; row < height; row++) {
+        image.data.set(actual.subarray(row * width * 4, (row + 1) * width * 4), (height - row - 1) * width * 4);
+    }
+    context.putImageData(image, 0, 0);
+    const png = canvas.toDataURL().split(',')[1];
+    const rgb = [0, 1, 2];
+    const hull = i => rgb.some(c => Math.abs(opaque[i+c] - water[i+c]) > 16);
+    const offsets = [-4, 4, -4 * width, 4 * width];
+    let interior = 0, errors = 0;
+    const samples = [];
+    for (let i = 0; i < actual.length; i += 4) {
+        // Keep the full rectangle for parity, and erode the silhouette for the blend check.
+        const visible = hull(i) || rgb.some(c => Math.abs(actual[i+c] - water[i+c]) > 4);
+        samples.push(actual[i], actual[i+1], actual[i+2], water[i], water[i+1], water[i+2], Number(visible));
+        const column = (i / 4) % width;
+        if (!column || column === width - 1 || !hull(i) || !offsets.every(offset => hull(i + offset))) continue;
+        interior++;
+        if (rgb.some(c => Math.abs(actual[i+c] - (opaque[i+c] + water[i+c]) / 2) > 4)) errors++;
+    }
+    return { interior, errors, png, samples, rect: [x, y, width, height, ...xs, ...ys] };
+}
+
+/** Keep the three reads in a single render tick, including the water animation. */
+const submergedPixels = async (page, config, mode, expect) => {
+    await page.waitForFunction(() => {
+        const { subs } = window.__e2eCast;
+        const manager = window.__ra2debug.worldView.renderableManager;
+        return subs.length === 3 && subs.every(unit => unit.cloakableTrait.isCloaked()
+            && manager.renderablesByGameObject.get(unit)?.lastCloakOpacity === 0.5);
+    }, null, { timeout: CLOAK_WAIT_MS });
+    await caption(page, 'AC-29/30/31/32: three submerged Submarines at half opacity, instancing ' + mode);
+    const result = await page.evaluate(readHulls);
+    fs.writeFileSync(path.join(config.outDir, 'submarines-' + mode + '.png'), Buffer.from(result.png, 'base64'));
+    const { interior, errors } = result;
+    expect(interior >= 30 && errors / interior < 0.02,
+        'AC-32: interior RGB is half opaque hull and half water (' + mode + ')', { interior, errors });
+    return { rect: result.rect, samples: result.samples };
+};
+
+function compareHulls(first, second, expect) {
+    const same = JSON.stringify(first.rect) === JSON.stringify(second.rect);
+    expect(same, 'AC-31: fixed submarine screen rectangle and projected centres', [first.rect, second.rect]);
+    if (!same) return;
+    let count = 0, sum = 0, over = 0;
+    const a = first.samples, b = second.samples;
+    for (let i = 0; i < a.length; i += 7) {
+        // Mask open water. On the union of the two silhouettes subtract the
+        // animated water's half contribution only where both show a hull.
+        if (!a[i+6] && !b[i+6]) continue;
+        let max = 0;
+        for (let j = i; j < i+3; j++) {
+            const water = a[i+6] && b[i+6] ? (a[j+3] - b[j+3]) / 2 : 0;
+            const diff = Math.abs(a[j] - b[j] - water);
+            sum += diff;
+            max = Math.max(max, diff);
+        }
+        count++;
+        if (max > 4) over++;
+    }
+    const mean = sum / (3 * count), share = over / count;
+    expect(count >= 100 && mean < 1.5 && share < 0.03,
+        'AC-31: mean RGB difference below 1.5 and under 3% of hull pixels differ by over 4', { count, mean, share });
+}
+
+const watchShot = page => page.evaluate(fire => {
+    const { game, dolphin, destroyer } = window.__e2eCast;
+    const { worldScene, worldView } = window.__ra2debug;
+    const speed = game.desiredSpeed.value;
+    game.desiredSpeed.value = 1;
+    dolphin.attackTrait.setDisabled(false);
+    let shot, result;
+    const off = game.events.subscribe(event => {
+        if (event.type === fire && event.gameObject === dolphin) shot = game.currentTick;
+    });
+    const sample = () => {
+        // Game.update increments currentTick after dispatching WeaponFire.
+        if (result || game.currentTick !== shot + 1) return;
+        const vehicle = worldView.renderableManager.renderablesByGameObject.get(dolphin);
+        const art = vehicle.objectArt;
+        const frame = vehicle.shpRenderable.getFrame();
+        const facing = vehicle.lastFiring
+            ? Math.floor((frame - art.startFiringFrame) / art.firingFrames)
+            : Math.floor((frame - art.startWalkFrame) / art.walkFrames);
+        // Map +x points down-right. Undo the isometric vertical compression.
+        const a = dolphin.position.worldPosition, b = destroyer.position.worldPosition;
+        const dx = b.x - a.x, dy = b.z - a.z;
+        const expected = (8 + Math.round(Math.atan2(dx - dy, -dx - dy) * 4 / Math.PI)) % 8;
+        result = { shot, frame, facing, expected, dx, dy };
+    };
+    worldScene.onCameraUpdate.subscribe(sample);
+    window.__e2eShot = finish => {
+        if (finish) {
+            off();
+            worldScene.onCameraUpdate.unsubscribe(sample);
+            game.desiredSpeed.value = speed;
+            delete window.__e2eShot;
+        }
+        return result;
+    };
+}, EventType.WeaponFire);
 
 /** Sonic-wave projectile renderables the world holds right now. */
 const sonicWaves = (page) => page.evaluate(() => {
@@ -423,36 +564,28 @@ export async function run({ page, config, expect, table, section, log }) {
         'AC-29: an animated section matrix CHANGED over 3 s (the animation advances under instancing)',
         { sections: hvaAfter.map((row) => [row.name, row.sections, row.rotors]), moved: moved.map((row) => row.name), before: hvaBefore.map((r) => r.matrices.length), unchanged: hvaAfter.map((r) => r.name) });
 
-    section('AC-29: translucent voxels overlapping');
+    section('AC-29..32: translucent voxels overlapping');
+    expect(!!staged.naval, 'AC-31/32/34: the map provides the naval fixture', staged.naval);
+    let first;
     if (staged.naval) {
-        await caption(page, 'voxel-instancing (instancing ON)\nAC-29: translucent voxels overlapping: three submerged'
-            + '\nSubmarines in a row (far-behind-near blending)');
-        // The fade reaches half opacity at Cloaked.
-        const t0 = Date.now();
-        let cloak = await cloakState(page);
-        while (Date.now() - t0 < CLOAK_WAIT_MS && !cloak.every((row) => row.cloaked)) {
-            await page.waitForTimeout(500);
-            cloak = await cloakState(page);
-        }
-        table('  translucent state', cloak, ['name', 'cloaked']);
-        expect(cloak.length === 3 && cloak.every((row) => row.cloaked),
-            `AC-29: all three Submarines are submerged (drawn at half opacity) within ${CLOAK_WAIT_MS / 1000} s`, cloak);
-        await page.waitForTimeout(4000);
-    } else {
-        log('  SKIPPED: no water, so no Submarines (the only cloakable voxels in the rules)');
-    }
-
-    if (staged.naval) {
-        section('AC-29: the sonic wave');
-        await caption(page, 'voxel-instancing (instancing ON)\nAC-29: the Dolphin\'s sonic wave (a batched mesh) on the enemy Destroyer');
-        const order = await castAttack(page, 'dolphin', 'destroyer');
-        log(`  dolphin weapon: ${order}`);
-        let waves = [];
+        first = await submergedPixels(page, config, 'ON', expect);
+        section('AC-29/34: the sonic wave and Dolphin facing');
+        await caption(page, 'AC-29/34: the Dolphin faces the Destroyer as it fires a batched sonic wave');
+        await watchShot(page);
+        let waves = [], shot;
         const w0 = Date.now();
-        while (Date.now() - w0 < SONIC_WAIT_MS && !waves.length) {
-            await page.waitForTimeout(100);
-            waves = await sonicWaves(page);
+        try {
+            const order = await castAttack(page, 'dolphin', 'destroyer');
+            log(`  dolphin weapon: ${order}`);
+            while (Date.now() - w0 < SONIC_WAIT_MS && (!waves.length || !shot)) {
+                await page.waitForTimeout(50);
+                if (!waves.length) waves = await sonicWaves(page);
+                shot = await page.evaluate(() => window.__e2eShot(false));
+            }
+        } finally {
+            await page.evaluate(() => window.__e2eShot(true));
         }
+        expect(!!shot && shot.facing === shot.expected, 'AC-34: drawn facing points at the Destroyer on WeaponFire', shot);
         log(`  sonic wave meshes seen: ${JSON.stringify(waves)} after ${Date.now() - w0} ms`);
         expect(waves.length > 0, `AC-29: the Dolphin fires a sonic wave within ${SONIC_WAIT_MS / 1000} s`, { waves });
         expect(waves.every((cls) => cls === 'BatchedMesh'),
@@ -508,9 +641,12 @@ export async function run({ page, config, expect, table, section, log }) {
         'AC-28: the batched scene costs fewer draw calls per frame than the per-object one',
         { on: onCalls.calls, off: offCalls.calls, empty: empty.calls });
 
+    if (first && restaged.naval) {
+        const second = await submergedPixels(page, config, 'OFF', expect);
+        compareHulls(first, second, expect);
+    }
     await page.waitForTimeout(6000);
-    await caption(page, 'voxel-instancing: OWNER CHECK -- is the instancing-OFF half (this one) the same picture as the ON half?'
-        + `\ndraw calls/frame: ON ${onCalls.calls}, OFF ${offCalls.calls}. Judging the look (AC-29) is yours.`);
+    await caption(page, `voxel-instancing (instancing OFF)\nAC-28: draw calls/frame: ON ${onCalls.calls}, OFF ${offCalls.calls}`);
     await page.waitForTimeout(5000);
 
     // Leave the world as the next scenario expects it: instancing back on.

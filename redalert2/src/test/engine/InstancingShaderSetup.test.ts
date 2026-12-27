@@ -17,6 +17,20 @@ describe("instancing shader setup (no GPU)", () => {
     const geometry = new THREE.BoxGeometry(1, 1, 1);
     const mesh = new InstancedMesh(geometry, new THREE.MeshBasicMaterial(), 4, true);
 
+    test("AC-31 only translucent voxels repeat the colour transform for depth", () => {
+        const material = new THREE.MeshBasicMaterial({ transparent: true });
+        const make = () => new InstancedMesh(geometry, material, 4, true);
+        expect(make().children.length).toBe(0);
+        material.userData.voxel = true;
+        const colour = make();
+        expect(colour.children.length).toBe(1);
+        const depth = colour.children[0] as THREE.Mesh;
+        expect(compile(depth.material as THREE.Material).vertexShader)
+            .toBe(compile(colour.material as THREE.Material).vertexShader);
+        material.transparent = false;
+        expect(make().children.length).toBe(0);
+    });
+
     test("color, depth and distance materials all inject the instance transform", () => {
         for (const m of [mesh.material as THREE.Material, mesh.customDepthMaterial!, mesh.customDistanceMaterial!]) {
             const s = compile(m);

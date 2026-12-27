@@ -121,13 +121,9 @@ export class VxlBatchedBuilder extends VxlBuilder {
                 vertexColors: true,
                 transparent
             });
-            // Batches sit at the origin, so three's per-object back-to-front sort of
-            // different section geometries is not reliable; a translucent batch must not
-            // hide the batches drawn after it, as three's own transparent pass expects.
-            // ceiling: overlapping translucent pixels of different batches may still blend in the
-            // wrong order, and a lone translucent unit loses self-occlusion (hidden faces and the
-            // turret/body/barrel batches blend in draw order; the non-batched builder keeps depth
-            // writes and hides them); full fix = cross-batch ordering of translucent instances.
+            // InstancedMesh writes nearest depth across all translucent voxel sections.
+            // ceiling: overlapping units share that depth until we support depth layers.
+            material.userData.voxel = true;
             material.depthWrite = !transparent;
             cached = { material, usages: 1 };
             byTransparency.set(transparent, cached);

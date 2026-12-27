@@ -10,6 +10,35 @@ mock.module('@/engine/gfx/TextureUtils', () => ({
 const { VxlNonBatchedBuilder } = await import('@/engine/renderable/builder/VxlNonBatchedBuilder');
 const { Vehicle } = await import('@/engine/renderable/entity/Vehicle');
 
+import { FacingUtil } from '@/game/gameobject/unit/FacingUtil';
+import { Vector2 } from '@/game/math/Vector2';
+
+test('AC-33 SHP vehicles face clockwise from screen up', () => {
+    const frames: number[] = [];
+    const vehicle = {
+        objectArt: { facings: 8, startWalkFrame: 0, walkFrames: 1 },
+        shpAnimRunner: { animation: { getCurrentFrame: () => 0 } },
+        shpRenderable: { setFrame: (frame: number) => frames.push(frame) },
+    };
+    for (const [x, y] of [[-1,-1], [0,-1], [1,-1], [1,0], [1,1], [0,1], [-1,1], [-1,0]]) {
+        Vehicle.prototype.updateShapeFrame.call(vehicle as any, FacingUtil.fromMapCoords(new Vector2(x, y)), true, false);
+    }
+    expect(frames).toEqual([0,1,2,3,4,5,6,7]);
+});
+
+import { CanvasSpriteBuilder } from '@/engine/renderable/builder/CanvasSpriteBuilder';
+import { ShpBuilder } from '@/engine/renderable/builder/ShpBuilder';
+
+for (const Builder of [CanvasSpriteBuilder, ShpBuilder]) {
+    test('AC-30 live transparent switch in ' + Builder.name, () => {
+        const material = new THREE.MeshBasicMaterial();
+        const builder = Object.assign(Object.create(Builder.prototype), { mesh: { material }, opacity: 0.5 });
+        builder.updateTransparency();
+        builder.updateTransparency();
+        expect(material.version).toBe(1);
+    });
+}
+
 // Task yr-hva-animation-drift: VxlBuilder.build() sets matrixAutoUpdate=false on
 // every section mesh, so Object3D.applyMatrix4 premultiplies the HVA frame onto
 // the previous tick's matrix instead of replacing it (M_n = H_n * M_{n-1}).
@@ -17,7 +46,7 @@ const { Vehicle } = await import('@/engine/renderable/entity/Vehicle');
 
 const HVA_FRAME_MS = 125;
 
-function buildTurret() {
+function buildTurret(opacity = 1) {
     // Frame 0 identity, frame 1 translates 10 along Z.
     const matrices = [new THREE.Matrix4(), new THREE.Matrix4().makeTranslation(0, 0, 10)];
     const section = {
@@ -33,9 +62,29 @@ function buildTurret() {
         { get: () => new THREE.BufferGeometry() } as any,
         { rotation: { y: 0 } } as any,
     );
+    builder.setOpacity(opacity);
     builder.build();
     return { builder, mesh: builder.getSection('turret')! };
 }
+
+test('AC-30 recompiles only on crossing the opaque boundary', () => {
+    const { builder, mesh } = buildTurret();
+    const material = mesh.material as THREE.Material;
+    const version = material.version;
+    builder.setOpacity(0.6);
+    expect(material.version).toBe(version + 1);
+    builder.setOpacity(0.5);
+    expect(material.version).toBe(version + 1);
+    builder.setOpacity(1);
+    expect(material.version).toBe(version + 2);
+    expect(mesh.children.every(child => !child.visible)).toBe(true);
+});
+
+test('AC-30/31 initial opacity and depth pass survive build', () => {
+    const { mesh } = buildTurret(0.5);
+    expect(mesh.material).toMatchObject({ opacity: 0.5, transparent: true, depthWrite: false });
+    expect((mesh.children[0] as THREE.Mesh).material).toMatchObject({ colorWrite: false, depthWrite: true });
+});
 
 describe('VxlNonBatchedBuilder.updateHvaAnimation (AC-1)', () => {
     test('a two-frame HVA alternates between its frames instead of accumulating', () => {

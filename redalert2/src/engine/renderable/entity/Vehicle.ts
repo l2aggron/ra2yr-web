@@ -776,7 +776,10 @@ export class Vehicle {
     updateShapeFrame(t, i, r) {
         if (this.shpRenderable && this.shpAnimRunner) {
             let e;
-            var s = this.objectArt.facings, a = Math.round((((t - 45 + 360) % 360) / 360) * s) % s, s = this.shpAnimRunner.animation.getCurrentFrame();
+            // Retail 0x73C5F0 counts clockwise from screen up (port direction 45).
+            const facings = this.objectArt.facings;
+            const a = Math.round(((45 - t + 360) % 360) * facings / 360) % facings;
+            const s = this.shpAnimRunner.animation.getCurrentFrame();
             (e = r
                 ? this.objectArt.startFiringFrame +
                     this.objectArt.firingFrames * a +

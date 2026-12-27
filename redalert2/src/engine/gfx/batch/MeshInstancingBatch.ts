@@ -40,7 +40,7 @@ export class MeshInstancingBatch {
         }
     }
     private applyClippingPlanes(mesh: InstancedMesh): void {
-        for (const material of [mesh.material as THREE.Material, mesh.customDepthMaterial, mesh.customDistanceMaterial]) {
+        for (const material of [mesh.material as THREE.Material, mesh.depthPass?.material as THREE.Material, mesh.customDepthMaterial, mesh.customDistanceMaterial]) {
             if (material) material.clippingPlanes = this._clippingPlanes;
         }
     }
@@ -50,7 +50,11 @@ export class MeshInstancingBatch {
     set renderOrder(value: number) {
         this._renderOrder = value;
         if (this.instancedMesh) {
-            this.instancedMesh.renderOrder = value;
+            const mesh = this.instancedMesh;
+            mesh.renderOrder = value + (mesh.userData.casterSlotOffset ?? 0);
+            if (mesh.depthPass) {
+                mesh.depthPass.renderOrder = value + mesh.depthPass.userData.casterSlotOffset;
+            }
         }
     }
     get3DObject(): THREE.Object3D | undefined {
@@ -76,7 +80,7 @@ export class MeshInstancingBatch {
                 this.instancedMesh = new InstancedMesh(meshes[0].geometry, meshes[0].material, this.maxInstances, true);
                 this.instancedMesh.castShadow = this._castShadow;
                 this.instancedMesh.receiveShadow = this._receiveShadow;
-                this.instancedMesh.renderOrder = this._renderOrder;
+                this.renderOrder = this._renderOrder;
                 this.applyClippingPlanes(this.instancedMesh);
                 if (hasPalette) {
                     const geometry = this.instancedMesh.geometry as THREE.InstancedBufferGeometry;
