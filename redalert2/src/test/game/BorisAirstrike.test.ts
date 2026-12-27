@@ -1428,9 +1428,12 @@ describe('Boris airstrike - the retreat over real ticks (AC-18, AC-19; MoveTask 
             const cells = edgeCells(side, makeFlightWorld());
             expect(cells.length).toBe(side % 2 ? USABLE.height : USABLE.width);
             for (const cell of cells) {
-                const { game, trait, boris, planes } = launchFlight();
-                // Side 0 is recalled near its own edge: some of its cells lie inside the turning circle.
-                while (laneY(planes[0]) < (side === 0 ? 3 : 6) * 256) flightTick(game, trait, boris, planes);
+                // Recalled 2-6 cells inside the side: some of its cells lie inside the turning circle.
+                const [target, recallAt] = [
+                    [TARGET_TILE, 3], [{ x: 26, y: 15 }, 9.5], [{ x: 26, y: 25 }, 17.5], [{ x: 1, y: 25 }, 17.5],
+                ][side] as [typeof TARGET_TILE, number];
+                const { game, trait, boris, planes } = launchFlight(target);
+                while (laneY(planes[0]) < recallAt * 256) flightTick(game, trait, boris, planes);
                 trait.retreatSide = side as any;
                 trait.getRetreatCells = () => [cell];
                 trait[NotifyTargetChange.onTargetChange](boris, game, undefined);
