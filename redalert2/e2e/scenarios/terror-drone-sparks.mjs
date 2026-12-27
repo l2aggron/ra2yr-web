@@ -222,8 +222,9 @@ export async function run({ page, expect, table, section, log }) {
         && row.tick > (hits[0]?.tick ?? 0) + 30);
     expect(stray.length === 0, 'no burst away from a damage tick (AC-1)', { stray });
 
-    // The killing tick may show its own burst on the first poll without the tank.
-    const afterDeath = rows.slice(deathIndex + 1);
+    // Retail creates the system before the damage (0x629FD0), so the killing tick sparks as well.
+    expect(burstAt(deathIndex) === 1, 'one burst on the killing tick (AC-1)', { bursts: burstAt(deathIndex) });
+    const afterDeath = rows.slice(deathIndex + 2);
     expect(afterDeath.length > 0 && afterDeath.at(-1).tick - deathTick > POST_DEATH_TICKS, 'sampling continued past the death',
         { ticks: rows.at(-1).tick - deathTick });
     const lingering = afterDeath.filter((row) => row.sparks > 0);

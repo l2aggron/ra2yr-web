@@ -113,7 +113,7 @@ describe('ParasiteSparkFxHandler', () => {
         expect(effects.length).toBe(0);
     });
 
-    test('stops once the victim is dead', () => {
+    test('the killing tick sparks too: retail spawns the system before the damage (0x629FD0)', () => {
         const { events, effects } = harness();
         const victim = stubVictim({ health: 0 });
         const drone = stubParasite();
@@ -121,7 +121,7 @@ describe('ParasiteSparkFxHandler', () => {
 
         events.dispatch(EventType.InflictDamage, damage(victim, drone));
 
-        expect(effects.length).toBe(0);
+        expect(effects.length).toBe(1);
     });
 
     test('an infantry victim gets no burst - it has no parasiteableTrait to name a rider', () => {
