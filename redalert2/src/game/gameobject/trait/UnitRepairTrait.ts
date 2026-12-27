@@ -83,24 +83,17 @@ export class UnitRepairTrait {
         }
     }
     private tickRepair(unit: GameObject, world: World, repairBuilding: GameObject): boolean {
+        // Retail 0x6F4AB0 case 0x1C: a step has one price (0x7120D0, integer divisions, at least 1) and heals
+        // RepairStep whole. An owner with less money gets no step at all, and nothing is taken.
         const repairRules = world.rules.general.repair;
-        const repairStep = Math.floor(repairRules.repairStep);
-        const repairPercent = repairRules.repairPercent;
-        let repairAmount: number;
-        if (repairPercent) {
-            const costPerHP = (repairPercent * unit.purchaseValue) / unit.healthTrait.maxHitPoints;
-            const maxCost = Math.min(unit.owner.credits, Math.max(1, Math.floor(costPerHP * repairStep)));
-            repairAmount = costPerHP && maxCost ? Math.floor(maxCost / costPerHP) : repairStep;
-            if (!maxCost)
-                return false;
-            unit.owner.credits -= maxCost;
-        }
-        else {
-            repairAmount = repairStep;
-        }
-        repairAmount = Math.min(repairAmount, unit.healthTrait.maxHitPoints - unit.healthTrait.getHitPoints());
-        if (!repairAmount)
+        const repairStep = Math.max(1, Math.floor(repairRules.repairStep));
+        const { maxHitPoints } = unit.healthTrait;
+        const steps = Math.max(1, Math.floor(maxHitPoints / repairStep));
+        const price = Math.max(1, Math.floor(Math.floor(unit.rules.cost / steps) * repairRules.repairPercent));
+        const repairAmount = Math.min(repairStep, maxHitPoints - unit.healthTrait.getHitPoints());
+        if (unit.owner.credits < price || !repairAmount)
             return false;
+        unit.owner.credits -= price;
         unit.healthTrait.healBy(repairAmount, repairBuilding, world);
         return true;
     }
