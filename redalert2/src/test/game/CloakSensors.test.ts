@@ -7,7 +7,9 @@ import { Building } from '@/game/gameobject/Building';
 import { PoweredTrait } from '@/game/gameobject/trait/PoweredTrait';
 import { PowerTrait } from '@/game/player/trait/PowerTrait';
 import { Minimap } from '@/gui/screen/game/component/Minimap';
-import { Object3D } from 'three';
+import { MinimapModel } from '@/engine/renderable/entity/map/MinimapModel';
+import { EventType } from '@/game/event/EventType';
+import { Color, Object3D } from 'three';
 import { Player } from '@/game/Player';
 import { SharedDetectCloakTrait } from '@/game/trait/SharedDetectCloakTrait';
 import { NotifySpawn } from '@/game/trait/interface/NotifySpawn';
@@ -306,7 +308,7 @@ function minimapFixture(initiallyHidden: boolean) {
     game.rules.general = {};
     game.mapShroudTrait = { getPlayerShroud: () => undefined };
     game.map.tileOccupation = {
-        onChange: { subscribe: () => {} },
+        onChange: { subscribe: () => {}, unsubscribe: () => {} },
         calculateTilesForGameObject: (tile: any) => [tile],
     };
     let scans = 0;
@@ -329,6 +331,45 @@ function minimapFixture(initiallyHidden: boolean) {
     }
     return { b, game, hide, squid, cloak, disc, minimap, frame, scans: () => scans };
 }
+
+test('small AC-8 the painted mark goes from the cell of a hidden squid and from the one it has reserved', () => {
+    const { hide, squid, disc, game, minimap } = minimapFixture(false);
+    const cells = [at(30), at(31)];
+    Object.assign(squid, { moveTrait: { reservedPathNodes: [{ tile: cells[1] }] }, isOverlay: () => false, isTerrain: () => false });
+    Object.assign(squid.owner, { color: { asHex: () => 0xff0000 } });
+    minimap.minimapModel = new MinimapModel(
+        { ...tiles, getMapSize: () => ({ width: 64, height: 64 }), getTileRadarColor: () => new Color(0x0000ff) },
+        { getObjectsOnTile: (t: any) => cells.some(c => c.rx === t.rx) ? [squid] : [] },
+        undefined, game.localPlayer, game.alliances, {});
+    minimap.minimapModel.updateColors(cells);
+    let time = 0;
+    const colors = () => {
+        minimap.update(time += 40);
+        return cells.map(cell => minimap.minimapModel.getTileColor(cell));
+    };
+    expect(colors()).toEqual(['#ff0000', '#ff0000']);
+    hide();
+    expect(colors()).toEqual(['#0000ff', '#0000ff']);
+    disc.add(at(25), 8);
+    expect(colors()).toEqual(['#ff0000', '#ff0000']);
+    disc.remove(at(25), 8);
+    expect(colors()).toEqual(['#0000ff', '#0000ff']);
+});
+
+test('small AC-8 minimap tracks an object that spawns Cloaked, and hears nothing after destroy', () => {
+    const { squid, hide, disc, game, minimap, frame } = minimapFixture(false);
+    squid.isSpawned = false;
+    hide();
+    frame(false);
+    squid.isSpawned = true;
+    game.events.dispatch({ type: EventType.ObjectSpawn, gameObject: squid });
+    disc.add(at(25), 8);
+    frame(true);
+    minimap.disposables.dispose();
+    game.events.dispatch({ type: EventType.ObjectUnspawn, gameObject: squid });
+    disc.remove(at(25), 8);
+    frame(true);
+});
 
 test('small AC-8 minimap follows cloak events and moving coverage on a stationary squid', () => {
     const { hide, frame, disc, cloak, game, scans } = minimapFixture(false);

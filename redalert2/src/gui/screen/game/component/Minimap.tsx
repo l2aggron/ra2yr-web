@@ -165,6 +165,8 @@ export class Minimap extends UiObject {
             if (event.target.isSpawned) {
                 this.map.tileOccupation
                     .calculateTilesForGameObject(event.target.tile, event.target)
+                    // A moving unit also occupies, and marks, the cells it has reserved.
+                    .concat(event.target.moveTrait?.reservedPathNodes.map((node: any) => node.tile) ?? [])
                     .forEach((tile: any) => {
                     this.tilesForRecalc.add(tile);
                     this.tilesForRedraw.add(tile);
