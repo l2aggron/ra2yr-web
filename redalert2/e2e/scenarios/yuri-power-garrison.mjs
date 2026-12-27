@@ -323,8 +323,8 @@ const recomputePower = (page, key) => page.evaluate((name) => {
  *
  * A poll cannot answer AC-4: the claim is about every frame after the men land,
  * and the swap itself is a one-frame event that a 100 ms poll steps over. So
- * the sampling happens in the page on `requestAnimationFrame`, the same idiom
- * tank-bunker's `watchBunker` uses for the bunker's SPECIAL halves.
+ * the sampling hangs off the scene's own `onAfterRender`: every render of the
+ * world is one row, whatever frame rate the machine reaches.
  *
  * One row per frame -- tick and mask -- because the assertion has to be able to
  * say WHICH frames it covered: `AbsorbTrait.release` and the renderable's
@@ -338,9 +338,11 @@ const watchActive = (page, key) => page.evaluate((name) => {
     const renderable = debug.renderableManager.getRenderableByGameObject(building);
     if (!renderable) throw new Error(`watchActive: no renderable for '${name}'`);
     const seen = { rows: [], masks: {}, dropped: 0 };
-    window.__e2eActive = seen;
-    const step = () => {
-        if (window.__e2eActive !== seen) return;
+    const { scene } = debug.worldScene;
+    const afterRender = scene.onAfterRender;
+    window.__e2eActive = { seen, scene, afterRender };
+    scene.onAfterRender = function (...args) {
+        afterRender.apply(this, args);
         const slots = renderable.animObjects.get(2) ?? [];   // AnimationType.ACTIVE
         const mask = slots.map((object) => !!object.get3DObject().visible).join(',');
         seen.masks[mask] = (seen.masks[mask] ?? 0) + 1;
@@ -348,14 +350,13 @@ const watchActive = (page, key) => page.evaluate((name) => {
         // count of what was dropped is reported rather than silently lost.
         if (seen.rows.length < 4000) seen.rows.push({ tick: debug.game.currentTick, mask });
         else seen.dropped++;
-        requestAnimationFrame(step);
     };
-    requestAnimationFrame(step);
     return true;
 }, key);
 
 const stopWatchingActive = (page) => page.evaluate(() => {
-    const seen = window.__e2eActive;
+    const { seen, scene, afterRender } = window.__e2eActive;
+    scene.onAfterRender = afterRender;
     window.__e2eActive = undefined;
     return seen;
 });
@@ -1104,9 +1105,9 @@ export async function run({ page, expect, table, section, log }) {
     expect(beforeDeploy.activeVisible.join(',') === MASK_GARRISONED,
         'a reactor holding five men draws YAPOWR_B alone: the empty look is hidden, not stacked under it',
         { mask: beforeDeploy.activeVisible, drawn: beforeDeploy.activeDrawn, men: beforeDeploy.men });
-    expect(watchedActive.rows.length > 60 && watchedActive.dropped === 0,
-        'the watcher really covered the deploy frame by frame',
-        { frames: watchedActive.rows.length, dropped: watchedActive.dropped });
+    expect(afterMen.length < activeRows.length && watchedActive.dropped === 0,
+        'the watcher recorded every render of the deploy, from before the men landed',
+        { frames: activeRows.length, framesBefore: activeRows.length - afterMen.length, dropped: watchedActive.dropped });
     expect(afterMen.length > 0,
         'and kept recording after the men were on the map',
         { framesAfter: afterMen.length, menTick, lastTick: activeRows.at(-1)?.tick });
