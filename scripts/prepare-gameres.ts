@@ -137,7 +137,8 @@ function convertMovies(archive: string, names: string[]): void {
         const temp = join(dir, name + ".tmp.webm");
         try {
             extractTo(mix, name + ".bik", input);
-            execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", input, "-map", "0:v:0", "-map", "0:a:0",
+            // The logo has no sound track.
+            execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", input, "-map", "0:v:0", "-map", "0:a:0?",
                 "-c:v", "libvpx", "-b:v", "1M", "-cpu-used", "4", "-c:a", "libvorbis", temp]);
             renameSync(temp, join(dir, name + ".webm"));
         } catch (error) {
