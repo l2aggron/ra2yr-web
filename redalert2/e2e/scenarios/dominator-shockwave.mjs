@@ -7,7 +7,7 @@ export const description = 'Dominator AC-4 AC-5 | Ground pixels shift down the s
 
 // The game is parked at the requested tick. Build the oracle outside the browser
 // from the same device-pixel centres that gl_FragCoord addresses, bottom up.
-async function measure(page, n) {
+async function measure(page, n, depthTest = true) {
     const view = await page.evaluate(() => {
         const { renderer, worldScene, ionBlasts } = window.__ra2debug;
         const three = renderer.renderer, ratio = three.getPixelRatio();
@@ -27,7 +27,7 @@ async function measure(page, n) {
         const r = Math.hypot(x + 0.5 - cx, 2 * (y + 0.5 - cy)) / scale;
         mask.push(r < innerRadius(n) || r > outerRadius(n) ? -1 : displacement(r, n));
     }
-    return page.evaluate(({ view, left, bottom, side, mask }) => {
+    return page.evaluate(({ view, left, bottom, side, mask, depthTest }) => {
         const debug = window.__ra2debug;
         const { game, worldScene, renderer, renderableManager } = debug;
         const { scene, camera, meshBatchManager } = worldScene;
@@ -48,6 +48,7 @@ async function measure(page, n) {
         const before = mesh.onBeforeRender, after = mesh.onAfterRender;
         const shadows = three.shadowMap.autoUpdate;
         try {
+            mesh.material.depthTest = depthTest;
             wave.visible = false;
             const hidden = grab();
             let input, output;
@@ -79,8 +80,37 @@ async function measure(page, n) {
                     meshBatchManager.updateMeshes(camera);
                 }
             });
+            // Units and anims draw after the pass: taking them out must not change what it read.
+            const early = [...window.__e2eCast.tanks.map(tank => renderableManager.getRenderableByGameObject(tank)),
+                ...window.__e2eCast.anims].map(renderable => {
+                const root = renderable.get3DObject();
+                if (!root?.parent) return 0;
+                const was = root.visible;
+                try {
+                    root.visible = false;
+                    wave.visible = true;
+                    meshBatchManager.updateMeshes(camera);
+                    grab();
+                    return input.reduce((sum, value, i) => sum + (value !== body[i]), 0);
+                } finally {
+                    root.visible = was;
+                    wave.visible = false;
+                    meshBatchManager.updateMeshes(camera);
+                }
+            });
             input = body;
             output = moved;
+            // The inside of the upper half of each body stands far above the blast plane.
+            const upper = raised.map(absent => {
+                const inside = [];
+                for (let i = width; i < input.length - width; i++) {
+                    if (absent[i] !== input[i] && neighbours.every(o => absent[i + o] !== input[i + o])) inside.push(i);
+                }
+                if (!inside.length) return new Set();
+                const middle = (inside[0] + inside.at(-1)) / 2;
+                return new Set(inside.filter(i => i > middle));
+            });
+            const rippled = upper.map(set => [...set].filter(i => output[i] !== input[i]).length);
             const held = [0, 0];
             let missed = 0;
             for (const tank of window.__e2eCast.tanks) {
@@ -103,7 +133,7 @@ async function measure(page, n) {
                 silhouettes.push(area);
                 hits.push(changed);
             }
-            let changed = 0, matched = 0, covered = 0, outside = 0, wrong = 0, edge = 0;
+            let moves = 0, deepest = 0, changed = 0, matched = 0, covered = 0, outside = 0, wrong = 0, edge = 0;
             const maskAt = (u, v) => u >= 0 && v >= 0 && u < side && v < side ? mask[v * side + u] : -1;
             // A pixel on a contour of d may take the step of a neighbour (float rounding), and a
             // multisampled outline of something above the plane mixes both frames.
@@ -121,13 +151,15 @@ async function measure(page, n) {
                 if (d > 0 && output[i] === input[i]) {
                     const from = col + width * Math.max(0, Math.floor(row + 0.5 - 2 * d * scale));
                     if (input[from] !== input[i]) {
-                        const k = raised.findIndex(absent => absent[i] !== input[i] || neighbours.some(o => absent[i + o] !== input[i + o]));
-                        if (k >= 0) held[k]++;
-                        else if ([-1, 0, 1].every(a => [-1, 0, 1].every(b => maskAt(u + a, v + b) > 0))) missed++;
+                        const deep = [-1, 0, 1].every(a => [-1, 0, 1].every(b => maskAt(u + a, v + b) > 0));
+                        const body = raised.some(absent => absent[i] !== input[i] || neighbours.some(o => absent[i + o] !== input[i + o]));
+                        if (deep) upper.forEach((set, k) => { if (set.has(i)) held[k]++; });
+                        if (deep && !body) missed++;
                     }
                 }
                 if (shown[i] === hidden[i] && input[i] === output[i]) continue;
                 if (shown[i] !== hidden[i]) changed++;
+                if (input[i] !== output[i]) moves++;
                 if (d < 0) {
                     if (onEdge(i, u, v)) edge++;
                     else outside++;
@@ -140,21 +172,23 @@ async function measure(page, n) {
                     else wrong++;
                     continue;
                 }
+                if (input[i] !== output[i]) deepest = Math.max(deepest, d);
                 if (shown[i] === hidden[i]) continue;
                 if (shown[i] === hidden[source]) matched++;
                 else if (hidden[source] !== input[source] || shown[i] !== output[i] || hidden[i] !== input[i]) covered++;
                 else wrong++;
             }
-            return { tick: game.currentTick, n: wave.n, scale, changed, matched, covered,
-                share: matched / Math.max(1, changed), outside, wrong, edge, missed, held, silhouettes, hits };
+            return { tick: game.currentTick, n: wave.n, scale, moves, deepest, changed, matched, covered,
+                share: matched / Math.max(1, changed), outside, wrong, edge, missed, held, rippled, early, silhouettes, hits };
         } finally {
+            mesh.material.depthTest = true;
             mesh.onBeforeRender = before;
             mesh.onAfterRender = after;
             wave.visible = true;
             three.shadowMap.autoUpdate = shadows;
             renderer.render();
         }
-    }, { view, left, bottom, side, mask });
+    }, { view, left, bottom, side, mask, depthTest });
 }
 
 export async function run({ page, config, expect, log }) {
@@ -196,19 +230,30 @@ export async function run({ page, config, expect, log }) {
         const d = window.__ra2debug, game = d.game, cast = window.__e2eCast;
         d.localPlayer.superWeaponsTrait.add(game.createSuperWeapon('PsychicDominatorSpecial', d.localPlayer, true));
         const update = game.update;
-        cast.stopAt = 11;
+        cast.stopAt = 5;
+        cast.anims = [];
+        const createAnim = d.renderableManager.createTransientAnim;
+        d.renderableManager.createTransientAnim = function (...args) {
+            const anim = createAnim.apply(this, args);
+            cast.anims.push(anim);
+            return anim;
+        };
         game.update = function (...args) {
             if (d.ionBlasts()[0]?.n === cast.stopAt) return;
             return update.apply(this, args);
         };
-        cast.restore = () => { game.update = update; };
+        cast.restore = () => {
+            game.update = update;
+            delete d.renderableManager.createTransientAnim;
+        };
         d.actionsApi.activateSuperWeapon(type, tile);
     }, [SuperWeaponType.PsychicDominator, anchor]);
     const rows = [];
     try {
-        // Before n = 11 DominatorFirstAnim, the head, covers the whole ring and both tanks. After
-        // n = 17 the ring leaves the level patch.
-        for (const n of [11, 13, 16]) {
+        // n = 5 has the deep offsets, but DominatorFirstAnim, the head, covers the ring and both
+        // tanks until n = 11: there only the pass itself is judged. After n = 17 the ring leaves
+        // the level patch.
+        for (const n of [5, 11, 13, 16]) {
             await page.evaluate(k => { window.__e2eCast.stopAt = k; }, n);
             await page.waitForFunction(k => {
                 const wave = window.__ra2debug.ionBlasts()[0];
@@ -216,19 +261,31 @@ export async function run({ page, config, expect, log }) {
             }, n, { timeout: 10000 });
             const row = await measure(page, n);
             log(JSON.stringify(row));
-            expect(row.n === n && row.changed > 20 && row.matched > 0 && !row.outside && !row.wrong
-                && row.edge <= 0.03 * row.changed,
-                'AC-4 Over 20 pixels shift by 2d rows. Under 3% lie on a contour. Later draws count as covered', row);
-            expect(row.silhouettes.every(area => area > 0) && row.hits.every(count => count === 0),
-                'AC-5 Neither tank silhouette changes', row);
+            expect(row.n === n && row.moves > 20 && !row.outside && !row.wrong && row.edge <= 0.03 * row.moves,
+                'AC-4 The pass shifts pixels by 2d rows. Under 3% lie on a contour', row);
+            if (n === 5) expect(row.deepest >= 4, 'AC-4 The young ring shifts by 4 or 5 steps', row);
+            else {
+                expect(row.changed > 20 && row.matched > 0, 'AC-4 The shift stays on the screen', row);
+                expect(row.silhouettes.every(area => area > 0) && row.hits.every(count => count === 0),
+                    'AC-5 Neither tank silhouette changes', row);
+            }
+            expect(row.early.length > 2 && row.early.every(count => count === 0),
+                'AC-5 The tanks and the Dominator anims draw after the pass', row.early);
+            expect(row.rippled.every(count => count === 0),
+                'AC-5 The upper half of the building and of the wall stays still', row.rippled);
             expect(row.missed === 0, 'AC-4 Every ground pixel of the ring moves', row);
             rows.push(row);
+            if (n === 13) {
+                // The control: without the depth test the same bodies must be seen to ripple.
+                const flat = await measure(page, n, false);
+                expect(flat.rippled.every(count => count > 0), 'AC-5 Control: with the depth test off both bodies ripple', flat.rippled);
+            }
             await caption(page, `AC-4 AC-5 | Tick ${row.tick} | n = ${n} | ${row.changed} pixels shifted`);
         }
     } finally {
         await page.evaluate(() => window.__e2eCast.restore());
     }
     for (const [k, name] of ['building', 'wall'].entries()) {
-        expect(rows.some(row => row.held[k] > 0), `AC-5 The part of the ${name} above the blast plane stays still`, rows.map(row => row.held));
+        expect(rows.some(row => row.held[k] > 20), `AC-5 The part of the ${name} above the blast plane stays still`, rows.map(row => row.held));
     }
 }

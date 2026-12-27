@@ -197,7 +197,7 @@ export class WorldView {
         superWeaponFxHandler.init();
         debugRoot.ionBlasts = () => Array.from(superWeaponFxHandler.ionBlasts, fx => {
             const mesh = fx.get3DObject();
-            const point = mesh.position.clone().project(worldScene.camera);
+            const point = mesh.getWorldPosition(new THREE.Vector3()).project(worldScene.camera);
             const view = worldScene.viewport;
             return {
                 n: fx.n, mesh,

@@ -5,6 +5,7 @@ import { SuperWeaponFxHandler } from '@/engine/renderable/fx/handler/SuperWeapon
 import { Coords } from '@/game/Coords';
 import { RenderableContainer } from '@/engine/gfx/RenderableContainer';
 import { IonBlastFx } from '@/engine/renderable/fx/IonBlastFx';
+import { ShpRenderable } from '@/engine/renderable/ShpRenderable';
 
 test('AC-2 SPEC-SW-68..69 retail masks', async () => {
     const { displacement, innerRadius, outerRadius, LIFETIME } = await import('@/engine/renderable/fx/ionBlastWave');
@@ -97,4 +98,18 @@ test('SPEC-SW-73 the plane is pulled three rows of flat ground toward the viewer
     const { material } = new IonBlastFx({ currentTick: 0 }, new THREE.Vector3()).get3DObject();
     const pull = Number(/p\.z \+= ([\d.]+);/.exec((material as THREE.ShaderMaterial).vertexShader)![1]);
     expect(pull).toBeCloseTo(3 * (256 * Math.SQRT2 / 60) * Math.sqrt(3), 6);
+});
+
+test('SPEC-SW-74 a half-transparent static body leaves the slot before the wave', () => {
+    const body = new THREE.Object3D(), depthCopy = new THREE.Object3D();
+    const builder = (mesh: THREE.Object3D): any => ({ build: () => mesh, setOpacity() { } });
+    const shp = new ShpRenderable(builder(body), undefined, builder(depthCopy));
+    shp.create3DObject();
+    shp.setBodyRenderOrder(-0.5);
+    const orders = () => [body.renderOrder, depthCopy.renderOrder];
+    expect(orders()).toEqual([-0.5, -0.5]);
+    shp.setOpacity(0.5);
+    expect(orders()).toEqual([0, 0]);
+    shp.setOpacity(1);
+    expect(orders()).toEqual([-0.5, -0.5]);
 });

@@ -568,6 +568,7 @@ export class GameScreen extends RootScreen {
             'worldScene',
             'triggerSounds',
             'runTriggerAction',
+            'ionBlasts',
             'mapRenderable',
             'renderableManager',
             'worldInteraction',

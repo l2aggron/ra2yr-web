@@ -10,6 +10,8 @@ export class ShpRenderable {
     private shapeMesh?: THREE.Object3D;
     private zShapeFixMesh?: THREE.Object3D;
     private shadowMesh?: THREE.Object3D;
+    private bodyRenderOrder?: number;
+    private opacity: number = 1;
     static factory(shpFile: any, palette: any, camera: any, drawOffset: {
         x: number;
         y: number;
@@ -82,6 +84,8 @@ export class ShpRenderable {
     setOpacity(opacity: number): void {
         this.builder.setOpacity(opacity);
         this.zShapeFixBuilder?.setOpacity(opacity);
+        this.opacity = opacity;
+        this.updateBodyRenderOrder();
     }
     setForceTransparent(transparent: boolean): void {
         this.builder.setForceTransparent(transparent);
@@ -95,11 +99,20 @@ export class ShpRenderable {
     getShapeMesh(): THREE.Object3D | undefined {
         return this.shapeMesh;
     }
-    /** Moves the sprite and its flat depth copy in the draw order; the shadow keeps its slot. */
+    /**
+     * Moves the sprite and its flat depth copy in the draw order; the shadow keeps its slot.
+     * A half-transparent body goes back to slot 0: it still writes depth, so drawn first among the
+     * transparent meshes it would cut the shadows and anims behind it out of the picture.
+     */
     setBodyRenderOrder(order: number): void {
+        this.bodyRenderOrder = order;
+        this.updateBodyRenderOrder();
+    }
+    private updateBodyRenderOrder(): void {
+        if (this.bodyRenderOrder === undefined) return;
         for (const mesh of [this.shapeMesh, this.zShapeFixMesh]) {
             if (mesh) {
-                mesh.renderOrder = order;
+                mesh.renderOrder = this.opacity < 1 ? 0 : this.bodyRenderOrder;
             }
         }
     }
