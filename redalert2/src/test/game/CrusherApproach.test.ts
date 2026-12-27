@@ -370,6 +370,8 @@ test('all04dmd AC-4 ordered Fortress crushes a Rhino with stock rules and locomo
         game.spawnObject(unit, game.map.tiles.getByMapCoords(site.rx + 3, site.ry + dy)!);
         return unit;
     };
+    // Yuri's defences on this map would mind-control the Fortress on the first tick.
+    game.rules.getObject('BFRT', ObjectType.Vehicle).immuneToPsionics = true;
     const fort = place('BFRT', mapFile.basic.player, 0);
     const rhino = place('HTNK', 'YuriCountry', 1);
     rhino.attackTrait.setDisabled(true);
