@@ -102,6 +102,13 @@ async function body({ page, expect, section, log, table, doc }) {
     log(`  support base ${JSON.stringify(placed)}`);
     await page.waitForTimeout(500);
 
+    // A Slave Miner on a block with ore beyond SlaveMinerShortScan packs up within ten ticks of its build-up and drives
+    // to it (SPEC-SLAV-14), so its row read "construction did not finish" (5.5br). Equal scans keep it in place.
+    await page.evaluate(() => {
+        const general = window.__ra2debug.game.rules.general;
+        general.slaveMinerShortScan = general.slaveMinerLongScan;
+    });
+
     // Stage queue: chunks, split further when the map has no block big enough.
     const queue = [];
     for (const cls of STAGE_ORDER) {
