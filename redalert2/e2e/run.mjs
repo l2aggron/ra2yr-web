@@ -110,9 +110,11 @@ async function runScenario(entry) {
     // not a result: it has produced no measurement to report. Observed on this
     // machine with a full suite in sequence -- each scenario's browser carries
     // a ~900 MB OPFS profile and its own GPU process, and roughly one boot in
-    // ten does not survive. The boot alone is retried once; once module.run has
+    // ten does not survive. The boot alone is retried; once module.run has
     // started, anything that happens is the scenario's answer.
-    for (let attempt = 0; attempt < 2; attempt++) {
+    // Measured 2026-12-27 on the laptop: two boots in a row without WebGL stopped 4 of 13 scenario runs, so one retry is too few.
+    const BOOTS = 4;
+    for (let attempt = 0; attempt < BOOTS; attempt++) {
         // One seeded profile for everyone, unless the scenario asks for its own
         // (`export const profile = '<name>'`): see config.profile. The scenario
         // name used to be the default here, which meant 42 copies of the 720 MB
@@ -182,7 +184,7 @@ async function runScenario(entry) {
             ran = true;
         } catch (error) {
             const noWebgl = NO_WEBGL.test(String(error));
-            if (!booted && (noWebgl || BROWSER_DIED.test(String(error))) && attempt === 0) {
+            if (!booted && (noWebgl || BROWSER_DIED.test(String(error))) && attempt < BOOTS - 1) {
                 log(`  (the browser ${noWebgl ? 'has no WebGL' : 'died before the scenario started'}; booting it once more)`);
                 reboot = true;
             } else {
