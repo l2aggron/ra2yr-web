@@ -146,7 +146,10 @@ export interface LanMeshAppMessage {
     timestamp: number;
 }
 
+/** With no address at all, the pairing step fails after this time. */
 const ICE_GATHER_TIMEOUT_MILLIS = 10000;
+/** With at least one address, the pairing step goes on after this time. */
+export const ICE_GATHER_SETTLE_MILLIS = 2000;
 /** One ping per direct link per second, from the moment its hello matched until it closes. */
 const PING_INTERVAL_MILLIS = 1000;
 /** Retail averages up to 256 samples per connection (lead: ra2-engine net-protocol.md section 3.1). */
@@ -1024,30 +1027,44 @@ export class LanMeshSession {
         context.channel.send(JSON.stringify(envelope));
     }
 
+    /**
+     * Wait until the local description holds the addresses a peer can dial. "complete" may come very late:
+     * one STUN address that never answers held it for 40 s on a machine that had its host and public
+     * addresses after 81 ms. So the description goes out at the settle time with what it has.
+     * ceiling: an address found later (a TURN relay slower than the settle time) is left out.
+     */
     private async waitForIceGatheringComplete(pc: RTCPeerConnection): Promise<void> {
-        if (pc.iceGatheringState === 'complete') {
+        let settled = false;
+        const ready = () => pc.iceGatheringState === 'complete'
+            || (settled && /^a=candidate:/m.test(pc.localDescription?.sdp ?? ''));
+        if (ready()) {
             return;
         }
 
         await new Promise<void>((resolve, reject) => {
-            const timeoutId = window.setTimeout(() => {
-                cleanup();
-                reject(new Error('ICE candidate gathering timed out. Please try again later.'));
-            }, ICE_GATHER_TIMEOUT_MILLIS);
-
-            const handleChange = () => {
-                if (pc.iceGatheringState === 'complete') {
+            const check = () => {
+                if (ready()) {
                     cleanup();
                     resolve();
                 }
             };
-
+            const settleId = setTimeout(() => {
+                settled = true;
+                check();
+            }, ICE_GATHER_SETTLE_MILLIS);
+            const timeoutId = setTimeout(() => {
+                cleanup();
+                reject(new Error('ICE candidate gathering timed out. Please try again later.'));
+            }, ICE_GATHER_TIMEOUT_MILLIS);
             const cleanup = () => {
+                clearTimeout(settleId);
                 clearTimeout(timeoutId);
-                pc.removeEventListener('icegatheringstatechange', handleChange);
+                pc.removeEventListener('icegatheringstatechange', check);
+                pc.removeEventListener('icecandidate', check);
             };
 
-            pc.addEventListener('icegatheringstatechange', handleChange);
+            pc.addEventListener('icegatheringstatechange', check);
+            pc.addEventListener('icecandidate', check);
         });
     }
 
