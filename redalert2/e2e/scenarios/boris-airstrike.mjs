@@ -1253,7 +1253,8 @@ export async function run({ page, expect, table, section, log }) {
         return seen;
     };
     const approach4 = await sample(page, strikeProbe, {
-        every: APPROACH_POLL_MS, times: 30, arg: ['targetA', MISSILE_TYPE],
+        // Far corner of the edge: the team was still 2-4 tiles short of the frame after 30 polls.
+        every: APPROACH_POLL_MS, times: 100, arg: ['targetA', MISSILE_TYPE],
         until: (row, rows) => row.planes > 0 && inFrame4([...launched4, ...rows]).size >= row.planes,
     });
     launched4.push(...approach4);
