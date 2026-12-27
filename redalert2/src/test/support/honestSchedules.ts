@@ -2,6 +2,8 @@ import { SuperWeaponType } from '@/game/type/SuperWeaponType';
 import type { Schedule } from './honestPlayer';
 
 export const schedules: Record<string, Schedule> = {
+    // ceiling: lost at tick 22000. It needs a player that defends, escorts its miners and clears two bases;
+    // eight tuned runs of a longer schedule (branch feat/honest-missions) did not win either.
     all05umd: {
         limit: 22000,
         buildings: ['GAREFN', 'GAREFN', 'GAWEAP', 'GAAIRC', 'GAPOWR', 'GAPOWR', 'GAPOWR', 'GAPOWR', 'GATECH'],
