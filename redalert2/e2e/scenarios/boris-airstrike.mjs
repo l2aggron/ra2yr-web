@@ -1245,12 +1245,14 @@ export async function run({ page, expect, table, section, log }) {
     log(`  hits ${JSON.stringify(log3.hits)}`);
     expect(missilesB.length >= 1 && missilesA.length === 0, 'the re-pointed planes hit targetB and never targetA',
         { onB: missilesB.length, onA: missilesA.length, hpSeriesB: [...new Set(retarget3.map((row) => row.hp))] });
-    const cruise3 = Math.max(...before3.speeds);
-    const min3 = Math.min(...retarget3.flatMap((row) => row.speeds));
+    // The planes may still gain speed when the order changes: measure from the first sample at cruise.
+    const cruise3 = PLANE_SPEED_LEPTONS;
+    const atCruise3 = retarget3.findIndex((row) => row.speeds.length > 0 && row.speeds.every((speed) => speed >= cruise3 * 0.99));
+    const min3 = Math.min(...retarget3.slice(Math.max(atCruise3, 0)).flatMap((row) => row.speeds));
     log(`  slowest sample after the re-aim: ${min3} of cruise ${cruise3}`);
-    expect(cruise3 > 0 && min3 >= cruise3 * 0.99,
+    expect(atCruise3 >= 0 && atCruise3 <= 2 && min3 >= cruise3 * 0.99,
         '5.5bd AC-2 a re-aimed MiG never slows down: over the new target, in the turn home, up to the map edge',
-        { cruise: cruise3, minimum: min3, samples: retarget3.length });
+        { cruise: cruise3, atCruise: atCruise3, minimum: min3, samples: retarget3.length });
 
     } else log('  phase 3 skipped (E2E_AIR_PHASES)');
 
@@ -1389,7 +1391,7 @@ export async function run({ page, expect, table, section, log }) {
         { tilesOut: outAtBreak, planeTiles: before5.planeTiles, targetCentre: targetA.centre });
     expect(before5.marked === true && before5.retreating.every((flag) => flag === false),
         'the target is still marked and no plane is retreating yet', before5);
-    const cruise5 = Math.max(...before5.speeds);
+    const cruise5 = PLANE_SPEED_LEPTONS;
     log(`  plane speeds before the break ${JSON.stringify(before5.speeds)} leptons a tick ([BPLN] Speed=16 -> ${PLANE_SPEED_LEPTONS})`);
     const ids5 = await castIds(page);
     // Weapons stay ON: if Boris re-acquired the abandoned building on his

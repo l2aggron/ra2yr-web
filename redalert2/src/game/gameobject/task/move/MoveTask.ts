@@ -13,7 +13,6 @@ import { RadialTileFinder } from "@/game/map/tileFinder/RadialTileFinder";
 import { RangeHelper } from "@/game/gameobject/unit/RangeHelper";
 import AppLogger from "@/util/logger";
 const Logger = AppLogger;
-import { rectContainsPoint } from "@/util/geometry";
 import { Coords } from "@/game/Coords";
 import { TaskStatus } from "@/game/gameobject/task/system/TaskStatus";
 import { getZoneType, ZoneType } from "@/game/gameobject/unit/ZoneType";
@@ -40,11 +39,16 @@ const VELOCITY_FACTOR = 1.5;
 const MAX_PLANNING_TICKS = 200;
 const WAIT_TICKS = 40;
 const MAX_UNREACHABLE_TARGETS = 5;
+const isBeyondSide = (area: { x: number; y: number; width: number; height: number }, side: number, tile: { dx: number; dy: number }): boolean =>
+    side === 0 ? tile.dy < area.y
+        : side === 1 ? tile.dx >= area.x + area.width
+        : side === 2 ? tile.dy >= area.y + area.height
+        : tile.dx < area.x;
 interface MoveOptions {
     targetOffset?: Vector2;
     allowOutOfBoundsTarget?: boolean;
-    /** Ends the move as soon as the unit is outside the usable area: a plane on its way off the map. */
-    endOutsideUsableArea?: boolean;
+    /** Ends the move once the unit is beyond this side of the usable area (0 top, 1 right, 2 bottom, 3 left). */
+    endBeyondSide?: number;
     forceMove?: boolean;
     strictCloseEnough?: boolean;
     closeEnoughTiles?: number;
@@ -475,8 +479,8 @@ export class MoveTask extends Task {
     protected hasReachedDestination(unit: Unit): boolean {
         return !this.path!.length;
     }
-    setEndOutsideUsableArea(end: boolean): void {
-        this.options = { ...this.options, endOutsideUsableArea: end };
+    setEndBeyondSide(side: number | undefined): void {
+        this.options = { ...this.options, endBeyondSide: side };
     }
     updateTarget(tile: Tile, toBridge: boolean, targetOffset?: Vector2): void {
         this.targetTile = tile;
@@ -519,8 +523,8 @@ export class MoveTask extends Task {
     onTick(unit: Unit): boolean {
         // MoveTrait drops the locomotor while a task other than a move is in front.
         if (!unit.moveTrait.locomotor) return true;
-        if (this.options?.endOutsideUsableArea && !this.isCancelling() &&
-            !rectContainsPoint(this.game.map.mapBounds.getLocalSize(), { x: unit.tile.dx, y: unit.tile.dy })) {
+        if (this.options?.endBeyondSide !== undefined && !this.isCancelling() &&
+            isBeyondSide(this.game.map.mapBounds.getLocalSize(), this.options.endBeyondSide, unit.tile)) {
             unit.moveTrait.lastMoveResult = MoveResult.Success;
             return true;
         }

@@ -354,7 +354,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
      * callback can still run later: the callback therefore checks that its
      * flight is still the plane's current one.
      */
-    private flyTo(plane: StrikePlane, waypoints: any[], game: any, leaving = false): void {
+    private flyTo(plane: StrikePlane, waypoints: any[], game: any, leavingOver?: ScreenSide): void {
         if (plane.flight) {
             if (plane.flight.status === TaskStatus.NotStarted) {
                 plane.obj.unitOrderTrait.removeTask(plane.flight);
@@ -366,7 +366,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
         }
         const arrival = new FinishAirstrike(plane, game);
         const flight: TaskGroup = new TaskGroup(...waypoints.map((tile) => new MoveTask(game, tile, false, {
-            allowOutOfBoundsTarget: true, endOutsideUsableArea: leaving,
+            allowOutOfBoundsTarget: true, endBeyondSide: leavingOver,
         })), CallbackTask.from(arrival)).setCancellable(false);
         arrival.flight = flight;
         plane.flight = flight;
@@ -487,7 +487,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
             cell.add(OUTWARD_STEP[side]);
         }
         const tile = game.map.tiles.getByMapCoords(cell.x, cell.y) ?? game.map.tiles.getPlaceholderTile(cell.x, cell.y);
-        this.redirect(plane, [tile], game, true);
+        this.redirect(plane, [tile], game, side);
     }
 
     /**
@@ -556,17 +556,18 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
      * `UnitOrderTrait` ran - is replaced through `flyTo`: nothing runs, so
      * nothing has to stop.
      *
-     * `leaving` ends the flight outside the usable area as well as on the cell:
-     * a FlyBy plane circles a cell inside its turning circle and never meets it,
-     * but such a circle always crosses the edge that the cell lies beyond.
+     * `leavingOver` ends the flight beyond that side of the usable area as well
+     * as on the cell: a FlyBy plane circles a cell inside its turning circle and
+     * never meets it, but such a circle always crosses the side that the cell
+     * lies beyond. Another side crossed in the turn does not end the flight.
      */
-    private redirect(plane: StrikePlane, waypoints: any[], game: any, leaving = false): void {
+    private redirect(plane: StrikePlane, waypoints: any[], game: any, leavingOver?: ScreenSide): void {
         const flight = plane.flight;
         if (flight?.status === TaskStatus.Running) {
             const move = flight.children.find((child: any) => child instanceof MoveTask && child.status === TaskStatus.Running) as MoveTask | undefined;
             if (move) {
                 move.updateTarget(waypoints[0], false);
-                move.setEndOutsideUsableArea(leaving);
+                move.setEndBeyondSide(leavingOver);
                 for (let index = flight.children.length - 1; index >= 0; index--) {
                     const child = flight.children[index];
                     if (child instanceof MoveTask && child.status === TaskStatus.NotStarted) {
@@ -578,7 +579,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
                 return;
             }
         }
-        this.flyTo(plane, waypoints, game, leaving);
+        this.flyTo(plane, waypoints, game, leavingOver);
     }
 
     /**
@@ -611,7 +612,8 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
      * branch (`onDestroy`). After a destroy this is a no-op: the target is gone.
      */
     [NotifyUnspawn.onUnspawn](gameObject: any, game: any): void {
-        if (!this.target) {
+        // A recall inside a volley's ROF has cleared the target but left `leaveTick` pending.
+        if (!this.target && !this.planes.some((plane) => plane.leaveTick !== undefined)) {
             return;
         }
         this.clearTarget(game, true);

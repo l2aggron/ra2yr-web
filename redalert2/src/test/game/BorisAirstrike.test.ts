@@ -1083,6 +1083,17 @@ describe('Boris airstrike - volley and departure (SPEC-AIR-61)', () => {
         });
     }
 
+    test('5.5bd AC-4 a designator that enters limbo after a recall inside ROF still turns the planes', () => {
+        const { game, trait, boris } = launch(false);
+        flyPlanesTo(trait, game, TARGET_TILE.x, TARGET_TILE.y);
+        const planes = [...trait.getPlanes()];
+        tick(trait, boris, game, 5);
+        trait[NotifyTargetChange.onTargetChange](boris, game, undefined);
+        expect(planes.map((plane: any) => plane.retreating)).toEqual([false, false]);
+        trait[NotifyUnspawn.onUnspawn](boris, game);
+        for (const plane of planes) expectAcrossTopSide(plane);
+    });
+
     for (const recalled of [false, true]) {
         test('AC-4 a re-aim inside ROF keeps the team, and nobody fires twice, recalled=' + recalled, () => {
             const { game, trait, boris, building } = launch(false);
@@ -1324,11 +1335,11 @@ function flightTick(game: any, trait: any, boris: any, planes: any[]) {
 }
 
 /** Launch a rookie pair at (15, 15) from the north edge of the flight world. */
-function launchFlight() {
+function launchFlight(target = TARGET_TILE) {
     const game = makeFlightWorld();
     const trait = new AirstrikeTrait();
     const boris = makeBoris(false, { startLocation: START_NW });
-    const building = makeBuilding(game.tileAt(TARGET_TILE.x, TARGET_TILE.y));
+    const building = makeBuilding(game.tileAt(target.x, target.y));
     trait.startMission(boris, building, game);
     const planes = trait.getPlanes().map((plane: any) => plane.obj);
     expect(planes.length).toBe(2);
@@ -1366,23 +1377,13 @@ describe('Boris airstrike - the retreat over real ticks (AC-18, AC-19; MoveTask 
         const directions: number[] = [planes[0].direction];
         for (let i = 0; i < 90; i++) {
             flightTick(game, trait, boris, planes);
-            // Until the plane is within two tiles of its retreat cell: a flight
-            // that reaches its destination slows over the last tile, as every
-            // flight end does; the stop manoeuvre this rules out happens at once.
-            speeds.push(...planes.filter((plane: any) => {
-                const entry = trait.getPlanes().find((candidate: any) => candidate.obj === plane);
-                const move = entry?.flight.children.find((child: any) => child instanceof MoveTask);
-                if (!plane.isSpawned || !move) return false;
-                const destination = move['targetTile'];
-                const at = plane.position.getMapPosition();
-                return Math.hypot(at.x - (destination.rx + 0.5) * 256, at.y - (destination.ry + 0.5) * 256) > 2 * 256;
-            }).map(horizSpeed));
+            speeds.push(...planes.filter((plane: any) => plane.isSpawned).map(horizSpeed));
             directions.push(planes[0].direction);
         }
         // A stop manoeuvre (WingedLocomotor's cancel branch heads for the
         // plane's own tile and brakes into it) would drop the speed; a turn at
         // cruise keeps it.
-        expect(Math.min(...speeds)).toBeGreaterThan(cruise * 0.9);
+        expect(Math.min(...speeds)).toBeGreaterThan(cruise * 0.99);
         // The heading changes on the first tick after the teardown...
         expect(directions[1]).not.toBe(directions[0]);
         // ...and within the half-turn time (180 / [BPLN] ROT=2 -> 2.8125 deg a
@@ -1433,6 +1434,24 @@ describe('Boris airstrike - the retreat over real ticks (AC-18, AC-19; MoveTask 
             expect({ cell: [cell.x, cell.y], left: ticks < 1000 }).toEqual({ cell: [cell.x, cell.y], left: true });
             expect(Math.min(...speeds)).toBeGreaterThan(planeRules.speed * 0.99);
         }
+    });
+
+    test('5.5bd AC-3 a MiG that crosses another edge in its turn still flies home over its own', () => {
+        const { game, trait, boris, planes } = launchFlight({ x: 1, y: 20 });
+        const lastTile = new Map<any, any>();
+        let crossedLeft = 0;
+        for (let i = 0; i < 1500 && planes.some((plane: any) => plane.isSpawned); i++) {
+            flightTick(game, trait, boris, planes);
+            for (const plane of planes) {
+                if (!plane.isSpawned) continue;
+                lastTile.set(plane, plane.tile);
+                if (plane.tile.dx < USABLE.x && plane.tile.dy >= USABLE.y) crossedLeft++;
+            }
+        }
+        expect(game.fired.length).toBe(4);
+        expect(planes.every((plane: any) => !plane.isSpawned)).toBe(true);
+        expect(crossedLeft).toBeGreaterThan(0);
+        for (const plane of planes) expect(lastTile.get(plane).dy).toBeLessThan(USABLE.y);
     });
 
     test('AC-3 a completed run turns home and leaves over the owner edge without teardown', () => {
