@@ -18,4 +18,5 @@
 // 34: a tank driving onto a bunker carries a BunkerDriveTask.
 // 35: gas emissions and lightning strikes store animation middle offsets.
 // 36: players store the yard edge and paradrops launch loaded mission planes.
-export const STATE_VERSION = 36;
+// 37: MoveTask drops the forceMove option.
+export const STATE_VERSION = 37;
