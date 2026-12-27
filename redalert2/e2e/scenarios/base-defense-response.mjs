@@ -1,6 +1,6 @@
 // yr-port 3.4d. A normal Attack order against BadGuy1's refinery on sov03.
-// Boris designates buildings for aircraft. Use a Rhino so repeated shells
-// have the same ground attacker. Speed 6 gives 60 ticks/s, movies=0 via pageUrl.
+// Boris designates buildings for aircraft, so a Grizzly attacks. Its ThreatPosed 15 needs 45,
+// which six defenders exceed. A Rhino needs 120, six give 80, and retail then starts no timer. Speed 6 gives 60 ticks/s, movies=0 via pageUrl.
 import { EventType, LandType, ObjectType, OrderType, caption, castSelect, frameCast,
     markAction, orderUnits, revealCast } from '../lib/game.mjs';
 import { Mission } from '../../src/game/type/Mission.ts';
@@ -26,9 +26,9 @@ export async function run({ page, config, expect, table, section, log }) {
         const free = () => units().filter(u => !u.team && u.recruitableA && u.recruitableB
             && !u.rules.harvester && (u.primaryWeapon || u.secondaryWeapon));
         const tiles = (a, b) => Math.hypot(a.rx - b.rx, a.ry - b.ry);
-        const near = free().filter(u => tiles(u.tile, refinery.tile) <= 25);
+        const near = free().filter(u => tiles(u.tile, refinery.tile) <= 17);
         // Prefer a level firing cell clear of the defenders' initial guard scans.
-        const tank = game.createUnitForPlayer(game.rules.getObject('HTNK', vehicle), localPlayer);
+        const tank = game.createUnitForPlayer(game.rules.getObject('MTNK', vehicle), localPlayer);
         const spots = [];
         for (let x = 50; x <= 60; x++) for (let y = 100; y <= 110; y++) {
             const tile = game.map.tiles.getByMapCoords(x, y);
@@ -38,7 +38,7 @@ export async function run({ page, config, expect, table, section, log }) {
             spots.push({ tile, gap: Math.min(...near.map(u => tiles(tile, u.tile))) });
         }
         const spot = spots.sort((a, b) => b.gap - a.gap)[0];
-        if (!spot) throw new Error('AC-1 no clear firing cell in Rhino range');
+        if (!spot) throw new Error('AC-1 no clear firing cell in Grizzly range');
         game.spawnObject(tank, spot.tile);
         tank.healthTrait.maxHitPoints = 10000;
         tank.healthTrait.health = 100;
@@ -59,7 +59,7 @@ export async function run({ page, config, expect, table, section, log }) {
     expect(framed.visible, 'AC-1 tank, refinery and nearby defenders on screen', framed);
     await castSelect(page, ['tank', 'refinery']);
     await markAction(page, { caption: 'AC-1 AC-11 | sov03, speed 6 | Before the hit: no Rescue or timer\n'
-        + 'Player Rhino (probe: 10,000 HP) vs BadGuy1 refinery at 55,105' });
+        + 'Player Grizzly (probe: 10,000 HP) vs BadGuy1 refinery at 55,105' });
 
     const before = await page.evaluate(({ rescue, move, fire, damage, delay, settle }) => {
         const { game, tank, refinery, near } = window.__e2eCast;
@@ -156,7 +156,7 @@ export async function run({ page, config, expect, table, section, log }) {
         table('free units before Attack (distance in tiles)', before.initial);
         expect(before.initial.length > 0 && !before.baseline.length, 'AC-1 no Rescue or refinery post before Attack', before.baseline);
         expect(before.until === undefined, 'AC-11 no timer before Attack', { until: before.until });
-        await caption(page, 'AC-1 AC-9 AC-10 | Rhino ordered to attack GAREFN\nWatch for up to six defenders');
+        await caption(page, 'AC-1 AC-9 AC-10 | Grizzly ordered to attack GAREFN\nWatch for up to six defenders');
         await page.evaluate(() => window.__e2eCast.tank.attackTrait.setDisabled(false));
         await orderUnits(page, [scene.tank], OrderType.Attack, scene.refinery);
         await page.waitForFunction(() => {
@@ -180,20 +180,20 @@ export async function run({ page, config, expect, table, section, log }) {
         await page.waitForFunction(() => window.__defense.result.removed !== undefined, undefined, { timeout: 60000 });
         const fight = await page.evaluate(() => window.__defense.result);
         table('refinery hits', fight.hits);
-        table('defenders hitting the Rhino', fight.incoming);
+        table('defenders hitting the Grizzly', fight.incoming);
         table('pursuit through tick ' + fight.removed, fight.sent);
         expect(fight.hits.some(h => h.tick > fight.first && h.tick < fight.first + delay)
             && !fight.extra.length && fight.timerEnd === fight.until,
             'AC-11 further hits during 225 ticks (3.75 s) send nobody new and leave the timer unchanged', fight);
         const pursuit = fight.sent.filter(u => u.mission === 'Rescue');
         expect(pursuit.length > 0 && pursuit.every(u => u.closest < u.distance || u.shots > 0),
-            'AC-12 every Rescue closes or fires at the Rhino within 225 ticks (3.75 s)', pursuit);
+            'AC-12 every Rescue closes or fires at the Grizzly within 225 ticks (3.75 s)', pursuit);
         expect(fight.incoming.some(h => h.damage > 0 && h.tick < fight.first + delay),
-            'AC-12 at least one responder hits the Rhino within 225 ticks (3.75 s)', fight.incoming);
+            'AC-12 at least one responder hits the Grizzly within 225 ticks (3.75 s)', fight.incoming);
 
         section('AC-13 after destruction');
-        await caption(page, 'AC-13 | Rhino destroyed by probe\nRescue: guard, head to post or retarget within 300 ticks (5 s)');
-        expect(fight.alive && fight.destroyed, 'AC-13 Rhino survived until probe destruction', fight);
+        await caption(page, 'AC-13 | Grizzly destroyed by probe\nRescue: guard, head to post or retarget within 300 ticks (5 s)');
+        expect(fight.alive && fight.destroyed, 'AC-13 Grizzly survived until probe destruction', fight);
         await page.waitForFunction(() => window.__defense.result.done, undefined, { timeout: 60000 });
         const end = await page.evaluate(() => window.__defense.result);
         const exits = end.sent.filter(u => u.mission === 'Rescue');

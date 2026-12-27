@@ -261,12 +261,12 @@ function rangeThreat(leader: TeamMember, game: TeamGame, flags: number, start: T
  * ceiling: flag 2 needs GetGuardRange(1/2) and its mission-dependent cap.
  * Foot+0x688 has no port field. */
 export function greatestThreat(leader: TeamMember, game: TeamGame, flags: number, onlyHouseEnemy: boolean, hunt = false,
-    center?: TeamTile): TeamMember | undefined {
+    center?: TeamMember): TeamMember | undefined {
     const house = leader.owner;
     if (!house || (onlyHouseEnemy && !house.enemyHouse)) return undefined;
     const prepared = prepareThreatFlags(leader, flags, game.isCampaign, hunt);
     if (prepared === undefined || !prepared) return undefined;
-    const start = center ?? cell(game, leader);
+    const start = cell(game, center ?? leader);
     if (!start) return undefined;
     if (prepared & 1) return rangeThreat(leader, game, prepared, start, onlyHouseEnemy);
     const region = leader.type === ObjectType.Aircraft ? undefined :

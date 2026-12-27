@@ -51,7 +51,8 @@ export class RescueTask extends Task {
             this.target = undefined;
         }
         if (!this.target && !this.post && !this.arrived) {
-            const centre = this.victim?.tile ?? unit.tile;
+            // GetCoords: the foundation centre of a building.
+            const centre = this.victim ?? unit;
             const found = greatestThreat(unit, game, 0, false, false, centre);
             if (found && distance3(coordsOf(centre), coordsOf(found)) <
                 unit.armedTrait.computeGuardScanRange() * 384) this.target = found;
@@ -59,16 +60,18 @@ export class RescueTask extends Task {
         const weapon = this.target && unit.attackTrait.selectWeaponVersus(unit, this.target, game, false, false, true);
         let finished = false;
         if (weapon) {
+            this.preventOpportunityFire = true;
             this.children.push(unit.attackTrait.createAttackTask(game, this.target, this.target.tile, weapon, {}));
         } else {
             this.target = undefined;
             if (this.arrived) {
-                unit.guardArea = { tile: unit.tile, onBridge: game.map.tileOccupation.getBridgeOnTile(unit.tile), housePost: true };
+                unit.guardArea = { tile: unit.tile, onBridge: unit.onBridge ? game.map.tileOccupation.getBridgeOnTile(unit.tile) : undefined, housePost: true };
                 unit.guardMode = true;
                 finished = true;
             } else {
                 this.post ??= game.houseProduction.postFor(unit);
                 if (this.post) {
+                    this.preventOpportunityFire = false; // As a plain MoveTask.
                     this.children.push(new MoveTask(game, this.post, !!game.map.tileOccupation.getBridgeOnTile(this.post)));
                 }
                 this.arrived = true;

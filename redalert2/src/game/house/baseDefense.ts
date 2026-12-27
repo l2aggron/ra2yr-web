@@ -26,9 +26,10 @@ function armed(obj: any): boolean {
 /** Foot 0x4D97A0. MoveTrait.maxSpeed already includes the INI conversion to leptons/frame. */
 function weightOf(unit: any, attacker: any, value: number): number {
     // SetTarget takes effect before the queued order's first tick.
-    const head = unit.unitOrderTrait.getTasks()[0];
-    const live = head?.status === TaskStatus.NotStarted || head?.status === TaskStatus.Running;
-    const queued = live && (head instanceof RescueTask || head instanceof AttackTask) ? head : undefined;
+    // A walk that is still cancelling can stand before that order.
+    const live = unit.unitOrderTrait.getTasks()
+        .find((task: any) => task.status === TaskStatus.NotStarted || task.status === TaskStatus.Running);
+    const queued = live instanceof RescueTask || live instanceof AttackTask ? live : undefined;
     const target = (queued instanceof AttackTask ? (queued as any).target.obj : queued?.target)
         ?? unit.attackTrait.currentTarget?.obj;
     if (target === attacker) return -value;
@@ -89,7 +90,8 @@ export function respondToAttack(game: Game, victim: any, attacker: any): void {
             }
         }
     }
-    if (needed <= 0) return;
+    // 0x70875C: units already on the attacker can outweigh the need. Nobody goes, the timer still starts.
+    if (needed <= 0) slots.length = 0;
     for (let i = 0; i < slots.length; i++) {
         for (let j = i + 1; j < slots.length; j++) {
             if (slots[j].weight > slots[i].weight) [slots[i], slots[j]] = [slots[j], slots[i]];
@@ -104,7 +106,7 @@ export function respondToAttack(game: Game, victim: any, attacker: any): void {
             unit.unitOrderTrait.addTask(new RescueTask(game, attacker, victim));
         } else {
             const tile = victim.tile;
-            unit.guardArea = { tile, onBridge: game.map.tileOccupation.getBridgeOnTile(tile), housePost: true };
+            unit.guardArea = { tile, onBridge: victim.onBridge ? game.map.tileOccupation.getBridgeOnTile(tile) : undefined, housePost: true };
             const radius = victim.type === ObjectType.Infantry || victim.type === ObjectType.Vehicle
                 ? general.guardModeStray : Math.trunc(1.1 * unit.armedTrait.computeGuardScanRange() * 256);
             // ceiling: a far walk drops the target immediately. Retaining it for same-tick hits
@@ -115,9 +117,7 @@ export function respondToAttack(game: Game, victim: any, attacker: any): void {
                 : new MoveTask(game, tile, !!victim.onBridge, { closeEnoughTiles: radius / 256 }));
         }
         sent += value;
-        if (sent > needed) {
-            attacker.baseDefenseUntil = game.currentTick + Math.trunc(general.baseDefenseDelay * 900);
-            break;
-        }
+        if (sent > needed) break;
     }
+    if (sent > needed) attacker.baseDefenseUntil = game.currentTick + Math.trunc(general.baseDefenseDelay * 900);
 }

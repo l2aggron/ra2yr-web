@@ -10,6 +10,7 @@ import { HouseProduction } from '@/game/house/HouseProduction';
 import { Techno } from '@/game/gameobject/Techno';
 import { UnitOrderTrait } from '@/game/gameobject/trait/UnitOrderTrait';
 import { Task } from '@/game/gameobject/task/system/Task';
+import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
 import { AttackTrait } from '@/game/gameobject/trait/AttackTrait';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 
@@ -428,3 +429,58 @@ test('AC-14 all01umd Rescue and attacker timer survive a campaign snapshot', asy
         loaded.dispose();
     }
 }, 120000);
+
+test('small AC-8,11 units already on the attacker outweigh the need: nobody goes, the timer starts', () => {
+    const { attacker, add, hit, draws, sent } = scene();
+    attacker.rules.threatPosed = 5;
+    for (const id of [1, 2]) add(id, 10).attackTrait.currentTarget = { obj: attacker };
+    hit();
+    expect(draws).toEqual([]);
+    expect(sent).toEqual([-1]);
+    expect(attacker.baseDefenseUntil).toBe(245);
+});
+
+test('small AC-8 a unit sent in mid-step counts behind its cancelling walk', () => {
+    const { attacker, add, hit, draws } = scene();
+    attacker.rules.threatPosed = 1;
+    const unit = add(1, 3);
+    const walk: any = Object.assign(new Task(), { status: TaskStatus.Cancelling, cancel() {}, getMission: () => Mission.Move });
+    unit.unitOrderTrait.tasks.push(walk);
+    hit();
+    expect(unit.unitOrderTrait.getTasks()[0]).toBe(walk);
+    expect(unit.unitOrderTrait.getTasks()).toHaveLength(2);
+    hit();
+    expect(draws).toEqual([99]);
+});
+
+test('small AC-13 the search is centred on the middle of the building', () => {
+    for (const [rx, taken] of [[4, true], [0, false]] as const) {
+        const { game, cells, add, victim, attacker, hit } = scene();
+        const unit = add(1, 1, T.Infantry, 2);
+        victim.position.getMapPosition = () => ({ x: 3.5 * 256, y: 128 });
+        const enemy = add(2, 1, T.Vehicle, rx);
+        enemy.owner = attacker.owner;
+        game.getAllPlayers = () => [{ getOwnedObjects: () => [enemy] }];
+        game.houseProduction.postFor = () => cells[9];
+        hit();
+        attacker.isDestroyed = true;
+        const task = unit.unitOrderTrait.getTasks()[0];
+        task.onTick(unit);
+        expect(task.children[0]?.target === enemy).toBe(taken);
+        expect(task.preventOpportunityFire).toBe(taken);
+    }
+});
+
+test('small AC-10 a victim under a bridge gives a post on the ground', () => {
+    const { game, victim, rolls, add, hit } = scene();
+    const bridge = {};
+    game.map.tileOccupation.getBridgeOnTile = () => bridge;
+    const unit = add(1);
+    rolls.push(66, 66);
+    hit();
+    expect(unit.guardArea.onBridge).toBeFalsy();
+    unit.unitOrderTrait.cancelAllTasks();
+    victim.onBridge = true;
+    hit();
+    expect(unit.guardArea.onBridge).toBe(bridge);
+});
