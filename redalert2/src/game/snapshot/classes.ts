@@ -169,7 +169,7 @@ import { DropPlayerActionFactory } from '@/game/action/factories/DropPlayerActio
 import { ElapsedScenarioTimeCondition } from '@/game/trigger/condition/ElapsedScenarioTimeCondition';
 import { ElapsedTimeCondition } from '@/game/trigger/condition/ElapsedTimeCondition';
 import { EnterBuildingTask } from '@/game/gameobject/task/EnterBuildingTask';
-import { EnterBunkerTask } from '@/game/gameobject/task/EnterBunkerTask';
+import { BunkerDriveTask, EnterBunkerTask } from '@/game/gameobject/task/EnterBunkerTask';
 import { EnterHospitalTask } from '@/game/gameobject/task/EnterHospitalTask';
 import { EnterObjectEvent } from '@/game/event/EnterObjectEvent';
 import { EnterRecyclerTask } from '@/game/gameobject/task/EnterRecyclerTask';
@@ -755,6 +755,7 @@ export const classes = new Map<string, Function>([
     ['ElapsedScenarioTimeCondition', ElapsedScenarioTimeCondition],
     ['ElapsedTimeCondition', ElapsedTimeCondition],
     ['EnterBuildingTask', EnterBuildingTask],
+    ['BunkerDriveTask', BunkerDriveTask],
     ['EnterBunkerTask', EnterBunkerTask],
     ['EnterHospitalTask', EnterHospitalTask],
     ['EnterObjectEvent', EnterObjectEvent],

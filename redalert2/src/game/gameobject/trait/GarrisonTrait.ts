@@ -1,3 +1,4 @@
+import { NotifyUnspawn } from './interface/NotifyUnspawn';
 import { NotifyDestroy } from './interface/NotifyDestroy';
 import { NotifyTick } from './interface/NotifyTick';
 import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
@@ -206,6 +207,10 @@ export class GarrisonTrait {
             this.evacuate(context);
         }
     }
+    [NotifyUnspawn.onUnspawn](building: Building, context: GameContext): void {
+        // Mission_Selling 0x44A5C4 forces the exit after the foundation is free.
+        if (!building.isDestroyed) this.evacuate(context, true);
+    }
     [NotifyDestroy.onDestroy](building: Building, context: GameContext, reason: any, isImmediate: boolean): void {
         if (isImmediate) {
             for (const unit of this.units) {
@@ -294,7 +299,7 @@ export class GarrisonTrait {
         }
         return undefined;
     }
-    evacuate(context: GameContext, forceDestroy: boolean = false): void {
+    evacuate(context: GameContext, force = false): void {
         const building = this.building;
         const units = this.units;
         if (units.length) {
@@ -310,30 +315,30 @@ export class GarrisonTrait {
             // placement; only if Unlimbo (vtable +0xD8) still refuses does it
             // delete him (vtable +0xF8). Stock Occupier=yes infantry (E1, E2,
             // INIT) are all foot units, so stock rules cannot reach this.
-            const exitTile = this.findExitTile(context, units[0]);
+            let exitTile = this.findExitTile(context, units[0]);
+            if (!exitTile && force) {
+                const { width, height } = building.art.foundation;
+                exitTile = context.map.tiles.getByMapCoords(building.tile.rx + width - 1, building.tile.ry + height - 1);
+            }
             // Retail @0x457DE0 walks Occupants (+0x688) from Count-1 (+0x694)
             // down to 0, so the last man in is the first man out (SPEC-GAR-16).
-            for (let index = units.length - 1; index >= 0; index--) {
-                const unit = units[index];
+            while (units.length) {
+                const unit = units.pop()!;
                 if (exitTile) {
-                    units.splice(index, 1);
                     context.unlimboObject(unit, exitTile);
                     unit.unitOrderTrait.addTask(new ScatterTask(context));
                 }
-                else if (!forceDestroy) {
+                else {
                     context.destroyObject(unit, { player: unit.owner });
-                    units.splice(index, 1);
                 }
             }
-            if (!units.length) {
-                // Retail @0x4585C0 resets FiringOccupantIndex when the garrison empties.
-                this.firingOccupantIndex = 0;
-            }
+            this.firingOccupantIndex = 0;
+            if (building.isSpawned === false) return;
             const oldOwner = building.owner;
             // Only captured civilian structures revert to neutral when
             // emptied; player-built garrisonables (Bio Reactor, bunkers)
             // stay owned.
-            if (!units.length && !building.isDestroyed && building.rules.techLevel === -1) {
+            if (!building.isDestroyed && building.rules.techLevel === -1) {
                 const civilian = context.getCivilianPlayer();
                 if (civilian) {
                     // Retail ProcessStructureAbandoned 0x458200 (c:75056-75066): an emptied garrison whose owner is not

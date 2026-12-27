@@ -29,9 +29,6 @@ interface WeaponRules {
         subjectToWalls: boolean;
         subjectToCliffs: boolean;
     };
-    rules: {
-        spawner: boolean;
-    };
 }
 export class LosHelper {
     private tiles: Tiles;
@@ -43,10 +40,8 @@ export class LosHelper {
     hasLineOfSight(source: GameObject | any, target: GameObject | any, weapon: WeaponRules): boolean {
         const ignoreWalls = weapon.warhead.rules.wall || !weapon.projectileRules.subjectToWalls;
         const checkCliffs = weapon.projectileRules.subjectToCliffs;
-        const isSpawner = weapon.rules.spawner;
-        let cliffCount = 0;
         let wasCliff = false;
-        if (!ignoreWalls || checkCliffs || isSpawner) {
+        if (!ignoreWalls || checkCliffs) {
             const sourceTile = this.hasPosition(source) ? source.tile : source;
             const targetTile = this.hasPosition(target)
                 ? (target.isBuilding() ? target.centerTile : target.tile)
@@ -73,19 +68,6 @@ export class LosHelper {
                         wasCliff = false;
                     }
                 }
-                // Non-retail on purpose: retail's obstacle trace
-                // (FindFirstImpenetrableObstacle 0x4CC310) tests SubjectToCliffs
-                // and SubjectToWalls only and knows nothing about bridges. This
-                // clause stands in for deck geometry our spawn projectiles do not
-                // collide with - a spawner launched from directly beside a high
-                // bridge would otherwise fly through the deck.
-                // ceiling: a step counter, not a deck-intersection test; replace
-                // it with a real projectile/deck collision when projectiles learn
-                // about bridge decks.
-                if (isSpawner && cliffCount < 2 && this.tileOccupation.getBridgeOnTile(tile)?.isHighBridge()) {
-                    return false;
-                }
-                cliffCount++;
             }
         }
         return true;

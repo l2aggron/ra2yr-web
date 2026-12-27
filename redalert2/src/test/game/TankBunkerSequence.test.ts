@@ -17,6 +17,8 @@ import { TurnTask } from '@/game/gameobject/task/TurnTask';
 import { AttackTask } from '@/game/gameobject/task/AttackTask';
 import { ScatterPositionHelper } from '@/game/gameobject/unit/ScatterPositionHelper';
 import { ZoneType } from '@/game/gameobject/unit/ZoneType';
+import { EvacuateGarrison } from '@/game/order/DeployOrder';
+import { GarrisonBuildingTask } from '@/game/gameobject/task/GarrisonBuildingTask';
 import { MoveOrder } from '@/game/order/MoveOrder';
 import { OccupyOrder } from '@/game/order/OccupyOrder';
 
@@ -45,7 +47,7 @@ async function skirmishGame(mapFile: MapFile, seed = 0) {
 const res = locateGameRes();
 const world = test.skipIf(!res.dir);
 
-async function setup(x = 0, y = 0, seed = 0) {
+async function scene(seed = 0) {
     const map = loadMapFile(await loadHeadlessEngine(res.dir!), MAP_NAME);
     const game = await skirmishGame(map, seed);
     game.start();
@@ -59,6 +61,43 @@ async function setup(x = 0, y = 0, seed = 0) {
         game.spawnObject(obj, game.map.tiles.getByMapCoords(start.rx + x, start.ry + 6 + y));
         return obj;
     }
+    return { game, human, ai, spawn };
+}
+
+for (const ac of [16, 17, 18]) {
+    world(`AC-${ac} ${ac === 16 ? 'blocked unload kills the men' : ac === 17 ? 'sale uses the ring' : 'blocked sale uses the foundation'}`, async () => {
+        const { game, human, spawn } = await scene();
+        const bunker = spawn(ObjectType.Building, 'NABNKR', human, 0, 0);
+        const men = [0, 1, 2].map(x => spawn(ObjectType.Infantry, 'E2', human, x, 3));
+        for (const man of men) new GarrisonBuildingTask(game, bunker).onEnter(man);
+        const { width, height } = bunker.art.foundation;
+        const blocked = ac !== 17;
+        if (blocked) {
+            for (let x = -1; x <= width; x++) for (let y = -1; y <= height; y++) {
+                if (x >= 0 && x < width && y >= 0 && y < height) continue;
+                spawn(ObjectType.Building, 'NAWALL', human, x, y);
+            }
+        }
+        if (ac === 16) {
+            new EvacuateGarrison(game, bunker).run();
+            expect(men.every(man => man.isDestroyed)).toBe(true);
+        } else {
+            const exit = game.map.tiles.getByMapCoords(bunker.tile.rx + width - Number(blocked), bunker.tile.ry + height - Number(blocked));
+            game.sellTrait.sell(bunker);
+            for (let tick = 0; bunker.isSpawned && tick < 250; tick++) {
+                expect(bunker.garrisonTrait.units.length).toBe(3);
+                expect(men.every(man => !man.isSpawned && man.limboData)).toBe(true);
+                game.update();
+            }
+            expect(bunker.isSpawned).toBe(false);
+            expect(men.every(man => man.isSpawned && !man.limboData && man.owner === human && man.tile === exit)).toBe(true);
+        }
+        expect(bunker.garrisonTrait.isOccupied()).toBe(false);
+    });
+}
+
+async function setup(x = 0, y = 0, seed = 0) {
+    const { game, human, ai, spawn } = await scene(seed);
     const bunker = spawn(ObjectType.Building, 'NATBNK', human, 0, 0);
     const tank = spawn(ObjectType.Vehicle, 'HTNK', human, x, y);
     tank.direction = 45;
@@ -190,17 +229,28 @@ world('AC-4 turns south at the centre before raising walls', async () => {
 });
 
 for (const allied of [false, true]) {
-    world(`AC-4 retries the drive when ${allied ? "an ally's" : 'an own'} vehicle takes the centre`, async () => {
+    world(`AC-19 drives through when ${allied ? "an ally's" : 'an own'} vehicle takes the centre`, async () => {
         const { game, tank, bunker, task, human, ai, spawn, trait, until } = await setup();
         if (allied) { game.alliances.makeAlly(human, ai); game.alliances.makeAlly(ai, human); }
         until(() => task.children.some(child => child instanceof MoveTask));
         const blocker = spawn(ObjectType.Vehicle, 'MTNK', allied ? ai : human, 1, 1);
         blocker.moveTrait.setDisabled(true);
-        until(() => task.getSimulationFields()[0] === 1);
-        expect(game.map.tileOccupation.isTileOccupiedBy(tank.tile, bunker)).toBe(true);
-        expect(trait.entrant === tank).toBe(true);
-        expect(trait.areWallsUp()).toBe(false);
-        game.unspawnObject(blocker);
+        const other = await skirmishGame(loadMapFile(await loadHeadlessEngine(res.dir!), MAP_NAME));
+        other.start();
+        restore(other, encode(game));
+        until(() => {
+            if (trait.areWallsUp()) return true;
+            other.update();
+            return false;
+        });
+        for (const sim of [game, other]) {
+            const pad = sim.getObjectById(bunker.id);
+            const stored = pad.tankBunkerTrait.entrant;
+            expect(stored?.id).toBe(tank.id);
+            expect(stored.position.getMapPosition()).toEqual(pad.position.getMapPosition());
+            expect(sim.getObjectById(blocker.id).tile === stored.tile).toBe(true);
+            expect(pad.tankBunkerTrait.areWallsUp()).toBe(true);
+        }
         until(() => trait.getUnit() === tank);
     });
 }

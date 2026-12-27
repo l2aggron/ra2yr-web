@@ -4,6 +4,7 @@ import { Task } from "@/game/gameobject/task/system/Task";
 import { BuildStatus } from "@/game/gameobject/BuildStatus";
 import { FacingUtil } from "@/game/gameobject/unit/FacingUtil";
 import { queueScatter } from "@/game/gameobject/unit/scatterContent";
+import type { Unit } from "@/game/gameobject/Unit";
 import type { Tile } from "@/game/map/Tile";
 import { TurnTask } from "./TurnTask";
 import { WaitTicksTask } from "./system/WaitTicksTask";
@@ -41,6 +42,21 @@ function hasLiveMove(task: Task): boolean {
 }
 
 const REPAIR_INTERVAL = 15;
+
+// Once the pad has cleared, retail drives a fixed track even if another unit arrives.
+export class BunkerDriveTask extends MoveTask {
+    protected override ignoredBlockersFor(unit: Unit) {
+        const ignored = [...(super.ignoredBlockersFor(unit) ?? [])];
+        const bunker = this.options!.ignoredBlockers![0];
+        const map = this.game.map;
+        for (const tile of map.tileOccupation.calculateTilesForGameObject(bunker.tile, bunker)) {
+            for (const obj of map.getGroundObjectsOnTile(tile)) {
+                if (obj !== unit && obj.isUnit() && !ignored.includes(obj)) ignored.push(obj);
+            }
+        }
+        return ignored;
+    }
+}
 
 export class EnterBunkerTask extends EnterBuildingTask {
     private phase = 0;
@@ -104,10 +120,9 @@ export class EnterBunkerTask extends EnterBuildingTask {
                 const spot = bunker.getParkingSpot(this.game);
                 this.phase = 3;
                 if (spot && (unit.tile !== spot.tile || !unit.position.getTileOffset().equals(spot.offset))) {
-                    return new MoveTask(this.game, spot.tile, false, {
+                    return new BunkerDriveTask(this.game, spot.tile, false, {
                         targetOffset: spot.offset,
                         closeEnoughTiles: 0,
-                        // A blocked centre must end the drive here, not at a free cell off the pad.
                         strictCloseEnough: true,
                         ignoredBlockers: [this.target],
                     });
@@ -118,6 +133,7 @@ export class EnterBunkerTask extends EnterBuildingTask {
                 if (unit.moveTrait.isMoving()) break;
                 const spot = bunker.getParkingSpot(this.game);
                 if (!spot || unit.tile !== spot.tile || !unit.position.getTileOffset().equals(spot.offset)) {
+                    // A failed path or a displacement can still leave the tank short.
                     this.phase = 1;
                     break;
                 }

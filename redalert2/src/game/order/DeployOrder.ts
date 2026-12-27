@@ -201,7 +201,7 @@ export class EvacuateGarrison {
     constructor(private readonly game: any, private readonly sourceObject: any) {}
     run(): void {
         const { game, sourceObject } = this;
-        sourceObject.garrisonTrait.evacuate(game, true);
+        sourceObject.garrisonTrait.evacuate(game);
     }
 }
 

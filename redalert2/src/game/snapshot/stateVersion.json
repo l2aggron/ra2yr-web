@@ -1,5 +1,5 @@
 {
-  "version": 33,
+  "version": 34,
   "fingerprint": {
     "AbsorbIntoBuildingTask": "11d7c68279431989549d4698",
     "AbsorbTrait": "81b0ba0b104b6f88720faa64",
@@ -78,6 +78,7 @@
     "BuiltInBot": "89e1a73d85e3b8a1e1894f13",
     "BuiltInBotAdapter": "10bd874bddfd6cfaee5f6e39",
     "BulletFuse": "7419d560b0807d0897d3ee66",
+    "BunkerDriveTask": "03123f5f53527f413c4a7844",
     "BunkerWallsEvent": "1d08abec2a5cfd1b1f752bab",
     "C4ChargeTrait": "8bb0f29c96efed8005ec4dab",
     "CabHutTrait": "5e03fa50a83ddd74db3ddae2",

@@ -15,4 +15,5 @@
 // 31: replace airstrike burst counters with the absolute spend and turn-home ticks.
 // 32: a move can end outside the usable area, and a recalled plane waits out its volley.
 // 33: post-delivery gathering, gattling cue state and bunker wall events.
-export const STATE_VERSION = 33;
+// 34: a tank driving onto a bunker carries a BunkerDriveTask.
+export const STATE_VERSION = 34;

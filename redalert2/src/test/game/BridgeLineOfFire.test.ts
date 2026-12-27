@@ -1,3 +1,4 @@
+import { LosHelper } from '@/game/gameobject/unit/LosHelper';
 import { describe, expect, test } from 'bun:test';
 // AttackTrait / AttackTask sit in the task-module import cycle; HarvesterTrait first
 // gives the app's load order.
@@ -98,6 +99,14 @@ const weaponOf = (range: number, arcing = false): any => ({
     projectileRules: { arcing, vertical: false, subjectToElevation: false, isAntiAir: false, subjectToWalls: false, subjectToCliffs: false },
     warhead: { rules: { ivanBomb: false, wall: false, verses: new Map() } },
     targeting: { canTarget: () => true },
+});
+
+test('AC-15 a spawner fires past a nearby high bridge', () => {
+    const map = new BridgeMap().bridge(1, 0);
+    const weapon = weaponOf(5);
+    weapon.rules.spawner = true;
+    const los = new LosHelper({ getByMapCoords: map.tile.bind(map) }, map.tileOccupation);
+    expect(los.hasLineOfSight(unit(map, 0, 0, 0, 0), unit(map, 3, 0, 0, 0), weapon)).toBe(true);
 });
 
 const gameRules: any = { elevationModel: { getBonus: () => 0, bonusCap: 0 } };

@@ -148,7 +148,7 @@ export class MoveTask extends Task {
      * (:166663-166678). Upgrade path: a real link object between unit and
      * building that those three sites close.
      */
-    private ignoredBlockersFor(unit: Unit): GameObject[] | undefined {
+    protected ignoredBlockersFor(unit: Unit): GameObject[] | undefined {
         const ignored = this.options?.ignoredBlockers;
         const grant = this.startBuildingGrant;
         if (!grant) {
