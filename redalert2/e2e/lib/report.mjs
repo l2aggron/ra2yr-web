@@ -4,6 +4,37 @@
 // a failed expectation is recorded and the scenario carries on, so ONE run shows
 // every expectation a broken mechanism turns red.
 import { config } from './config.mjs';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { updateCrash } from './staging.mjs';
+
+// Imported assertion helpers also belong to the run that started them.
+const runs = new AsyncLocalStorage();
+export async function runGuarded(run, args, closeContext) {
+    const state = {};
+    const contexts = new Set();
+    const crash = Promise.withResolvers();
+    const watch = page => updateCrash(page).then(error => {
+        state.error = error;
+        crash.reject(error);
+    });
+    if (args.page) watch(args.page);
+    const launch = async options => {
+        if (state.error) throw state.error;
+        const opened = await args.launch(options);
+        if (state.error) {
+            await closeContext(opened.context);
+            throw state.error;
+        }
+        contexts.add(opened.context);
+        watch(opened.page);
+        return opened;
+    };
+    try {
+        return await Promise.race([crash.promise, runs.run(state, async () => run({ ...args, launch }))]);
+    } finally {
+        if (state.error) await Promise.all([...contexts].map(context => closeContext(context)));
+    }
+}
 
 export class ExpectationFailed extends Error {
     constructor(label, detail) {
@@ -23,6 +54,7 @@ export const section = (title) => console.log(`\n-- ${title}`);
  * it, so a failure line is readable without re-running the scenario.
  */
 export function expect(ok, label, detail) {
+    if (runs.getStore()?.error) return;
     if (ok) {
         console.log(`  PASS  ${label}${detail === undefined ? '' : `  (${fmt(detail)})`}`);
         return;

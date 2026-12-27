@@ -16,7 +16,22 @@ export function stagingSummary() {
 }
 
 const listening = new WeakSet();
+const crashes = new WeakMap();
+const prefix = '[e2e] Game.update at tick ';
+
+// Boot can finish after the first tick. Keep the event for the runner.
+export function updateCrash(page) {
+    if (!crashes.has(page)) crashes.set(page, new Promise(resolve => {
+        page.on('console', message => {
+            const line = message.text();
+            if (line.startsWith(prefix)) resolve(new Error(line));
+        });
+    }));
+    return crashes.get(page);
+}
+
 export async function installStaging(page) {
+    updateCrash(page);
     const { name, mode } = scenario;
     if (mode === 'report' && !listening.has(page)) {
         listening.add(page);
@@ -95,6 +110,18 @@ export function guardSpawns(game, startCellAt, { name, mode, free }, report = co
     if (installed.has(game)) return;
     const exempt = typeof free === 'string' && free.trim();
     installed.add(game);
+    const update = game.update;
+    game.update = function (...args) {
+        try {
+            return update.apply(this, args);
+        } catch (error) {
+            if (!game.e2eUpdateError) {
+                game.e2eUpdateError = `Game.update at tick ${game.currentTick}: ${String(error).replace(/[\r\n]+/g, ' ')}`;
+                report(`[e2e] ${game.e2eUpdateError}`);
+            }
+            throw error;
+        }
+    };
     // Candidate searches must reject the same cells in report and enforce mode.
     game.e2ePlacement = (object, origin, radius = 0) => {
         // An exempt scene can request an exact overlap and still search for legal neighbours.

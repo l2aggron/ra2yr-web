@@ -12,7 +12,7 @@ import { config, hostCandidates, pageUrl, serverCommand, useHost } from './lib/c
 import { setStaging, stagingSummary } from './lib/staging.mjs';
 import { launch, NO_WEBGL, toMenu, toSkirmish, toMission, closeContext, saveVideo } from './lib/browser.mjs';
 import { sample, actionMark } from './lib/game.mjs';
-import { expect, table, section, log, takeFailures, scenarioVerdict } from './lib/report.mjs';
+import { expect, table, section, log, takeFailures, scenarioVerdict, runGuarded } from './lib/report.mjs';
 import { profileDir, pruneStores, dedupeProfile, gcBlobs } from './lib/profileStore.mjs';
 
 const scenariosDir = path.join(config.e2eDir, 'scenarios');
@@ -23,6 +23,11 @@ const discover = () =>
         .map((file) => ({ name: file.slice(0, -4), file: path.join(scenariosDir, file) }))
         .sort((a, b) => a.name.localeCompare(b.name));
 
+/** The module as the wall limit runs it: a crashed game tick ends the run at once, the limit ends a silent hang. */
+const guarded = (module) => ({
+    wallLimitMinutes: module.wallLimitMinutes,
+    run: (args) => runGuarded(module.run, args, closeContext),
+});
 const load = async (entry) => ({ ...entry, module: await import(pathToFileURL(entry.file).href) });
 
 async function serverIsUp() {
@@ -93,7 +98,7 @@ async function runScenario(entry) {
     if (boot === 'self') {
         takeFailures();
         try {
-            await runWithWallLimit(module, { launch, config, expect, table, section, log, sample }, closeContext);
+            await runWithWallLimit(guarded(module), { launch, config, expect, table, section, log, sample }, closeContext);
             return conclude(name, null);
         } catch (error) {
             return conclude(name, error);
@@ -183,7 +188,7 @@ async function runScenario(entry) {
             actionMark.at = null;
             runAt = Date.now();
             takeFailures();
-            await runWithWallLimit(module, { page, context, missionErrors, config, expect, table, section, log, sample, launch }, closeContext);
+            await runWithWallLimit(guarded(module), { page, context, missionErrors, config, expect, table, section, log, sample, launch }, closeContext);
             ran = true;
         } catch (error) {
             const noWebgl = NO_WEBGL.test(String(error));
