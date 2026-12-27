@@ -267,6 +267,8 @@ export class TechnoRules extends ObjectRules {
     declare hoverAttack: boolean;
     declare omniFire: boolean;
     declare fighter: boolean;
+    /** AircraftTypeClass+0xE0B: the plane never throttles down over its destination. */
+    declare flyBy: boolean;
     declare flightLevel?: number;
     declare locomotor: LocomotorType;
     declare speedType?: SpeedType;
@@ -705,6 +707,7 @@ export class TechnoRules extends ObjectRules {
         this.hoverAttack = this.ini.getBool("HoverAttack");
         this.omniFire = this.ini.getBool("OmniFire");
         this.fighter = this.ini.getBool("Fighter");
+        this.flyBy = this.ini.getBool("FlyBy");
         this.flightLevel = this.ini.getNumber("FlightLevel") || void 0;
         // ceiling: MovementRestrictedTo= is not read (spec locomotors SPEC-LOCO-28).
         // Retail reads it for unit types only (UnitTypeClass+0xDFC, cell check

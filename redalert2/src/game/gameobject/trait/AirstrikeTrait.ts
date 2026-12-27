@@ -42,7 +42,7 @@ interface StrikePlane {
      * a re-aim spends the ammo instead of buying a second volley.
      */
     spendTick?: number;
-    /** Absolute tick of the turn home of a dry plane (SPEC-AIR-61). */
+    /** Absolute tick of the turn home of a dry or recalled plane (SPEC-AIR-61). */
     leaveTick?: number;
     /** True once the plane has been told to leave; it drops nothing more. */
     retreating: boolean;
@@ -221,7 +221,8 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
                 plane.ammo--;
                 // ceiling: with Ammo above 1 (no stock type) state 1 also waits the mission delay
                 // before the next volley; ours may fire at once.
-                if (plane.ammo <= 0) {
+                // A recall during the volley's ROF has set leaveTick already: no jitter then.
+                if (plane.ammo <= 0 && plane.leaveTick === undefined) {
                     // State 1 returns the mission delay, state 10 and Mission_Retreat follow.
                     const rate = game.rules.missionControl(Mission.Attack).rate;
                     plane.leaveTick = game.currentTick + Math.trunc(rate * 900) + game.generateRandomInt(0, 2) + 1;
@@ -353,7 +354,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
      * callback can still run later: the callback therefore checks that its
      * flight is still the plane's current one.
      */
-    private flyTo(plane: StrikePlane, waypoints: any[], game: any): void {
+    private flyTo(plane: StrikePlane, waypoints: any[], game: any, leaving = false): void {
         if (plane.flight) {
             if (plane.flight.status === TaskStatus.NotStarted) {
                 plane.obj.unitOrderTrait.removeTask(plane.flight);
@@ -364,7 +365,9 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
             }
         }
         const arrival = new FinishAirstrike(plane, game);
-        const flight: TaskGroup = new TaskGroup(...waypoints.map((tile) => new MoveTask(game, tile, false, { allowOutOfBoundsTarget: true })), CallbackTask.from(arrival)).setCancellable(false);
+        const flight: TaskGroup = new TaskGroup(...waypoints.map((tile) => new MoveTask(game, tile, false, {
+            allowOutOfBoundsTarget: true, endOutsideUsableArea: leaving,
+        })), CallbackTask.from(arrival)).setCancellable(false);
         arrival.flight = flight;
         plane.flight = flight;
         plane.obj.unitOrderTrait.addTask(flight);
@@ -398,6 +401,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
                 continue;
             }
             plane.retreating = false;
+            plane.leaveTick = undefined;
             plane.lane = { fromTile: plane.obj.tile, toTile: flightPath.toTile, targetTile };
             // ResetTarget only hands the plane a new target and the attack
             // mission (`gamemd.exe.c:26421-26430`): no stop in between, so the
@@ -418,7 +422,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
      * `pTarget != Target` clause would wave every designation through and the
      * recharge would never bite.
      */
-    private clearTarget(game: any): void {
+    private clearTarget(game: any, designatorGone = false): void {
         // With no planes out (a finished run) only the link and the mark go.
         // If one plane is out of ammo they all are: a strike is never left half
         // armed to be re-aimed later.
@@ -437,6 +441,12 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
             // new flight, not a cancelled attack.
             // No ammo test either: a spent plane waiting for its leave tick goes now.
             if (!plane.retreating && !plane.obj.isDestroyed && plane.obj.isSpawned) {
+                if (plane.spendTick !== undefined && !designatorGone) {
+                    // The queued Retreat waits: gate 0x41B5E0 refuses it while byte +0x6D2 is
+                    // set, and state 1 clears the byte at the volley's T + ROF.
+                    plane.leaveTick = plane.spendTick + 1;
+                    continue;
+                }
                 this.retreatPlane(plane, game);
             }
         }
@@ -477,7 +487,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
             cell.add(OUTWARD_STEP[side]);
         }
         const tile = game.map.tiles.getByMapCoords(cell.x, cell.y) ?? game.map.tiles.getPlaceholderTile(cell.x, cell.y);
-        this.redirect(plane, [tile], game);
+        this.redirect(plane, [tile], game, true);
     }
 
     /**
@@ -545,13 +555,18 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
      * A flight that has not started yet - issued this tick, before the plane's
      * `UnitOrderTrait` ran - is replaced through `flyTo`: nothing runs, so
      * nothing has to stop.
+     *
+     * `leaving` ends the flight outside the usable area as well as on the cell:
+     * a FlyBy plane circles a cell inside its turning circle and never meets it,
+     * but such a circle always crosses the edge that the cell lies beyond.
      */
-    private redirect(plane: StrikePlane, waypoints: any[], game: any): void {
+    private redirect(plane: StrikePlane, waypoints: any[], game: any, leaving = false): void {
         const flight = plane.flight;
         if (flight?.status === TaskStatus.Running) {
             const move = flight.children.find((child: any) => child instanceof MoveTask && child.status === TaskStatus.Running) as MoveTask | undefined;
             if (move) {
                 move.updateTarget(waypoints[0], false);
+                move.setEndOutsideUsableArea(leaving);
                 for (let index = flight.children.length - 1; index >= 0; index--) {
                     const child = flight.children[index];
                     if (child instanceof MoveTask && child.status === TaskStatus.NotStarted) {
@@ -563,7 +578,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
                 return;
             }
         }
-        this.flyTo(plane, waypoints, game);
+        this.flyTo(plane, waypoints, game, leaving);
     }
 
     /**
@@ -599,7 +614,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
         if (!this.target) {
             return;
         }
-        this.clearTarget(game);
+        this.clearTarget(game, true);
     }
 
     /**
@@ -622,7 +637,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
         // ClearTarget first, while every plane is still in the list: the
         // retreat flight it issues then runs on the plane's own unitOrderTrait
         // and outlives the designator.
-        this.clearTarget(game);
+        this.clearTarget(game, true);
         for (const plane of this.planes.slice()) {
             this.removeAircraft(plane, game);
         }

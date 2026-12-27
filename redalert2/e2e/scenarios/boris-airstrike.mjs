@@ -353,7 +353,7 @@ const strikeProbe = ([targetKey, missileType]) => {
             const entry = entries.find((candidate) => candidate.obj === plane);
             const tasks = plane.unitOrderTrait.getTasks();
             return {
-                id: plane.id, rx: plane.tile.rx, ry: plane.tile.ry,
+                id: plane.id, rx: plane.tile.rx, ry: plane.tile.ry, dx: plane.tile.dx, dy: plane.tile.dy,
                 placeholder: !!renderable?.placeholder,
                 retreating: entry ? entry.retreating : null,
                 ammo: entry ? entry.ammo : null,
@@ -399,6 +399,7 @@ const strikeProbe = ([targetKey, missileType]) => {
         planes: planes.length,
         planeIds: planes.map((plane) => plane.id),
         planeTiles: planes.map((plane) => `${plane.rx},${plane.ry}`),
+        planeDxDy: planes.map((plane) => ({ dx: plane.dx, dy: plane.dy })),
         placeholders: planes.filter((plane) => plane.placeholder).length,
         retreating: planes.map((plane) => plane.retreating),
         ammo: planes.map((plane) => plane.ammo),
@@ -1244,6 +1245,12 @@ export async function run({ page, expect, table, section, log }) {
     log(`  hits ${JSON.stringify(log3.hits)}`);
     expect(missilesB.length >= 1 && missilesA.length === 0, 'the re-pointed planes hit targetB and never targetA',
         { onB: missilesB.length, onA: missilesA.length, hpSeriesB: [...new Set(retarget3.map((row) => row.hp))] });
+    const cruise3 = Math.max(...before3.speeds);
+    const min3 = Math.min(...retarget3.flatMap((row) => row.speeds));
+    log(`  slowest sample after the re-aim: ${min3} of cruise ${cruise3}`);
+    expect(cruise3 > 0 && min3 >= cruise3 * 0.99,
+        '5.5bd AC-2 a re-aimed MiG never slows down: over the new target, in the turn home, up to the map edge',
+        { cruise: cruise3, minimum: min3, samples: retarget3.length });
 
     } else log('  phase 3 skipped (E2E_AIR_PHASES)');
 
@@ -1506,14 +1513,18 @@ export async function run({ page, expect, table, section, log }) {
     expect(destinations5.length > 0 && destinations5.every((destination) => destination.dx !== undefined && acrossSide(destination)),
         `AC-18 on the first sample after the teardown every plane flies to a cell just outside the usable area across the side it came in over (${['top', 'right', 'bottom', 'left'][side5]})`,
         { side: side5, local: local5, destinations: destinations5 });
+    const distanceInside = ({ dx, dy }) => [dy - local5.y, local5.x + local5.width - dx, local5.y + local5.height - dy, dx - local5.x][side5];
     const endings5 = turns.map((turn) => {
         const rows = afterTeardown.filter((row) => row.planeIds.includes(turn.id));
         const lastRow = rows[rows.length - 1];
         const index = lastRow ? lastRow.planeIds.indexOf(turn.id) : -1;
-        return { id: turn.id, lastTick: lastRow?.tick ?? null, offDestination: index >= 0 ? lastRow.destinations[index]?.leptons ?? null : null };
+        // One poll of flight (12 ticks at cruise is 2 tiles) can lie between the last sample and the edge.
+        const inside = index >= 0 ? distanceInside(lastRow.planeDxDy[index]) : null;
+        return { id: turn.id, lastTick: lastRow?.tick ?? null, inside,
+            offDestination: index >= 0 ? lastRow.destinations[index]?.leptons ?? null : null };
     });
-    expect(endings5.every((ending) => ending.offDestination !== null && ending.offDestination <= 3 * 256),
-        'AC-18 and every plane was last seen within 3 tiles of that cell before it left the map',
+    expect(endings5.every((ending) => ending.offDestination !== null && (ending.offDestination <= 3 * 256 || ending.inside <= 6)),
+        'AC-18 and every plane was last seen within 3 tiles of that cell, or of the edge it circles over (5.5bd AC-3)',
         { endings: endings5 });
     /**
      * AC-19, the live half (the unit test over real MoveTask ticks is the
@@ -1525,20 +1536,11 @@ export async function run({ page, expect, table, section, log }) {
     expect(afterTeardown.length > 0 && afterTeardown.every((row) => row.cancelling.every((flag) => flag === false)),
         'AC-19 no plane has a cancelled (stop-manoeuvre) task at any sample after the teardown',
         { cancelling: afterTeardown.map((row) => ({ tick: row.tick, cancelling: row.cancelling })).slice(0, 12) });
-    // Every sample while the plane is more than 2 tiles from its retreat cell:
-    // a flight that reaches its destination slows over the last tile, like any
-    // flight end (WingedLocomotor lerps the speed inside one tile). The cell is
-    // drawn at random, and one inside the turning circle (speed 41, ROT=2, so
-    // 2 x 1174 leptons across) makes WingedLocomotor brake to turn: that is the
-    // open task yr-mig-flyby-no-hover, not this criterion, so that plane is left out.
-    const turnReach5 = 2 * cruise5 / (2 * Math.PI / 180);
-    const nearCell5 = new Set(destinations5.filter((d) => d.leptons <= turnReach5).map((d) => d.id));
-    log(`  planes whose retreat cell is inside their turning circle: ${JSON.stringify([...nearCell5])}`);
-    const cruiseSpeeds5 = afterTeardown.flatMap((row) => row.speeds
-        .filter((speed, index) => !nearCell5.has(row.planeIds[index]) && (row.destinations[index]?.leptons ?? 0) > 2 * 256));
+    // FlyBy: no exception near the retreat cell, nor for one inside the turning circle.
+    const cruiseSpeeds5 = afterTeardown.flatMap((row) => row.speeds);
     const minSpeed5 = Math.min(...cruiseSpeeds5);
-    expect(cruiseSpeeds5.length > 0 && minSpeed5 >= cruise5 * 0.9,
-        `AC-19 and no plane slows below 90 % of cruise (${cruise5}) until it is 2 tiles from its retreat cell -- the minimum was ${minSpeed5}`,
+    expect(cruiseSpeeds5.length > 0 && minSpeed5 >= cruise5 * 0.99,
+        `AC-19, 5.5bd AC-3 and no plane slows below cruise (${cruise5}) on its way out -- the minimum was ${minSpeed5}`,
         { cruise: cruise5, samples: cruiseSpeeds5.length, minimum: minSpeed5 });
     const last5 = strike5[strike5.length - 1];
     expect(last5.planes === 0 && !last5.onMission, 'every plane left the map and the strike is over',

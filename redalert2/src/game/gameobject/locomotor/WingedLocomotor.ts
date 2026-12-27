@@ -198,6 +198,13 @@ export class WingedLocomotor {
             }
             this.deceleratingToTurn = false;
         }
+        // FlyBy: FlyLocomotion keeps the throttle at 1.0 under a destination (0x4D0180,
+        // 0x4CD600) and turns towards it all the way (0x4CEFB0). A destination inside the
+        // turning circle is circled, as in retail.
+        const flyBy = !!t.rules.flyBy && !r;
+        if (flyBy) {
+            this.maneuverType = ManeuverType.None;
+        }
         if (t.zone !== ZoneType.Air) {
             t.onBridge = false;
             t.zone = ZoneType.Air;
@@ -211,7 +218,8 @@ export class WingedLocomotor {
         const h = Coords.tileHeightToWorld(l) + flightLevel;
         const currentY = t.position.worldPosition.y;
         const u = FacingUtil.fromMapCoords(a);
-        if (t.direction === u &&
+        if (!flyBy &&
+            t.direction === u &&
             this.maneuverType === ManeuverType.None &&
             n <= Coords.LEPTONS_PER_TILE) {
             this.maneuverType = ManeuverType.HoverStrafe;
@@ -276,7 +284,8 @@ export class WingedLocomotor {
             v = heightDiff <= 30;
         }
         let b = t.rules.speed;
-        if (n <= Coords.LEPTONS_PER_TILE &&
+        if (!flyBy &&
+            n <= Coords.LEPTONS_PER_TILE &&
             this.maneuverType !== ManeuverType.CircleStrafe) {
             b = lerp(1, b / 2, GameMath.sqrt(n / Coords.LEPTONS_PER_TILE));
         }
@@ -288,7 +297,11 @@ export class WingedLocomotor {
         }
         const S = this.currentHorizSpeed;
         this.deceleratingToTurn = false;
-        if (deltaThrust) {
+        if (flyBy) {
+            T = S;
+            f = n <= S;
+        }
+        else if (deltaThrust) {
             const turnCircle = (S || deltaThrust)
                 ? TargetUtil.computeTurnCircle(s, this.currentMoveDir, Math.sign(deltaThrust) * t.rules.rot, S)
                 : undefined;
@@ -307,7 +320,10 @@ export class WingedLocomotor {
             f = n <= S;
         }
         let w: Vector2;
-        if (n < 1) {
+        if (flyBy) {
+            w = this.currentMoveDir.clone().setLength(T);
+        }
+        else if (n < 1) {
             f = true;
             w = a;
         }
@@ -320,7 +336,8 @@ export class WingedLocomotor {
         const C = new Vector3(w.x, y, w.y);
         const velocity = C.clone();
         t.moveTrait.velocity.copy(velocity);
-        return { distance: C, done: f && v };
+        // A pass is a moment: waiting for the height would mean another circle.
+        return { distance: C, done: f && (v || flyBy) };
     }
     computeCancelDest(e: any, t: Vector2): Vector2 {
         const tileAligned = t

@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test';
 // HarvesterTrait first gives the order the app's own entry point produces.
 import '@/game/gameobject/trait/HarvesterTrait';
 import { readFileSync } from 'fs';
-import { AirstrikeTrait } from '@/game/gameobject/trait/AirstrikeTrait';
+import { AirstrikeTrait, edgeCells } from '@/game/gameobject/trait/AirstrikeTrait';
 import { AttackTrait } from '@/game/gameobject/trait/AttackTrait';
 import { Vector2 } from '@/game/math/Vector2';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
@@ -1049,21 +1049,37 @@ describe('Boris airstrike - volley and departure (SPEC-AIR-61)', () => {
     }
 
     for (const reason of ['break', 'kill']) {
-        test('AC-4 a ' + reason + ' inside ROF spends no ammo and draws only one cell per plane', () => {
+        test('5.5bd AC-4 a ' + reason + ' inside ROF turns the planes at T + ROF + 1, with no jitter draw', () => {
             const { game, trait, boris, building } = launch(false);
             flyPlanesTo(trait, game, TARGET_TILE.x, TARGET_TILE.y);
             const planes = [...trait.getPlanes()];
+            const inbound = laneTiles(planes[0].flight);
             tick(trait, boris, game, 5);
             expect(game.fired.length).toBe(4);
             const calls = recordRandom(game);
+            const drawn = () => calls.filter(([min]) => min === 0);
             if (reason === 'break') trait[NotifyTargetChange.onTargetChange](boris, game, undefined);
             else building.isDestroyed = true;
+            tick(trait, boris, game, 6);
+            expect(laneTiles(planes[0].flight)).toEqual(inbound);
+            expect(planes.map((plane: any) => [plane.ammo, plane.retreating])).toEqual([[0, false], [0, false]]);
+            expect(drawn()).toEqual([]);
+            tick(trait, boris, game);
+            for (const plane of planes) expectAcrossTopSide(plane);
             tick(trait, boris, game, 40);
-            expect(calls.filter(([min]) => min === 0)).toEqual([[0, USABLE.width - 1], [0, USABLE.width - 1]]);
-            for (const plane of planes) {
-                expectAcrossTopSide(plane);
-                expect(plane.ammo).toBe(1);
-            }
+            expect(drawn()).toEqual([[0, USABLE.width - 1], [0, USABLE.width - 1]]);
+        });
+    }
+
+    for (const reason of ['death', 'limbo']) {
+        test('5.5bd AC-4 a designator ' + reason + ' inside ROF turns the planes at once: nothing ticks them later', () => {
+            const { game, trait, boris } = launch(false);
+            flyPlanesTo(trait, game, TARGET_TILE.x, TARGET_TILE.y);
+            const planes = [...trait.getPlanes()];
+            tick(trait, boris, game, 5);
+            if (reason === 'death') trait[NotifyDestroy.onDestroy](boris, game);
+            else trait[NotifyUnspawn.onUnspawn](boris, game);
+            for (const plane of planes) expectAcrossTopSide(plane);
         });
     }
 
@@ -1372,7 +1388,51 @@ describe('Boris airstrike - the retreat over real ticks (AC-18, AC-19; MoveTask 
         // ...and within the half-turn time (180 / [BPLN] ROT=2 -> 2.8125 deg a
         // tick = 64 ticks, plus slack) the plane is flying back north.
         expect(planes.every((plane: any, index: number) => laneY(plane) < breakY[index])).toBe(true);
-        expect(planes.every((plane: any) => plane.moveTrait.velocity.z < 0)).toBe(true);
+        expect(planes.every((plane: any) => !plane.isSpawned || plane.moveTrait.velocity.z < 0)).toBe(true);
+    });
+
+    test('5.5bd AC-2 a re-aimed plane crosses its new target at cruise and leaves', () => {
+        const { game, trait, boris, planes } = launchFlight();
+        while (laneY(planes[0]) < TARGET_CENTRE_Y - 6 * 256) {
+            flightTick(game, trait, boris, planes);
+            expect(game.currentTick).toBeLessThan(400);
+        }
+        const other = game.tileAt(18, 17);
+        trait.startMission(boris, makeBuilding(other), game);
+        const speeds: number[] = [];
+        const closest = planes.map(() => Infinity);
+        for (let i = 0; i < 1000 && planes.some((plane: any) => plane.isSpawned); i++) {
+            flightTick(game, trait, boris, planes);
+            planes.forEach((plane: any, index: number) => {
+                if (!plane.isSpawned) return;
+                speeds.push(horizSpeed(plane));
+                const at = plane.position.getMapPosition();
+                closest[index] = Math.min(closest[index], Math.hypot(at.x - (other.rx + 0.5) * 256, at.y - (other.ry + 0.5) * 256));
+            });
+        }
+        expect(planes.every((plane: any) => !plane.isSpawned)).toBe(true);
+        expect(game.fired.length).toBe(4);
+        expect(Math.max(...closest)).toBeLessThan(256);
+        expect(Math.min(...speeds)).toBeGreaterThan(planeRules.speed * 0.99);
+    });
+
+    test('5.5bd AC-3 every exit cell ends the flight at cruise, one inside the turning circle too', () => {
+        const cells = edgeCells(0, makeFlightWorld());
+        expect(cells.length).toBe(USABLE.width);
+        for (const cell of cells) {
+            const { game, trait, boris, planes } = launchFlight();
+            while (laneY(planes[0]) < 3 * 256) flightTick(game, trait, boris, planes);
+            trait.getRetreatCells = () => [cell];
+            trait[NotifyTargetChange.onTargetChange](boris, game, undefined);
+            const speeds: number[] = [];
+            let ticks = 0;
+            for (; ticks < 1000 && planes.some((plane: any) => plane.isSpawned); ticks++) {
+                flightTick(game, trait, boris, planes);
+                speeds.push(...planes.filter((plane: any) => plane.isSpawned).map(horizSpeed));
+            }
+            expect({ cell: [cell.x, cell.y], left: ticks < 1000 }).toEqual({ cell: [cell.x, cell.y], left: true });
+            expect(Math.min(...speeds)).toBeGreaterThan(planeRules.speed * 0.99);
+        }
     });
 
     test('AC-3 a completed run turns home and leaves over the owner edge without teardown', () => {

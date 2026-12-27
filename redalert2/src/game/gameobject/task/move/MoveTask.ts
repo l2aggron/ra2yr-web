@@ -13,6 +13,7 @@ import { RadialTileFinder } from "@/game/map/tileFinder/RadialTileFinder";
 import { RangeHelper } from "@/game/gameobject/unit/RangeHelper";
 import AppLogger from "@/util/logger";
 const Logger = AppLogger;
+import { rectContainsPoint } from "@/util/geometry";
 import { Coords } from "@/game/Coords";
 import { TaskStatus } from "@/game/gameobject/task/system/TaskStatus";
 import { getZoneType, ZoneType } from "@/game/gameobject/unit/ZoneType";
@@ -42,6 +43,8 @@ const MAX_UNREACHABLE_TARGETS = 5;
 interface MoveOptions {
     targetOffset?: Vector2;
     allowOutOfBoundsTarget?: boolean;
+    /** Ends the move as soon as the unit is outside the usable area: a plane on its way off the map. */
+    endOutsideUsableArea?: boolean;
     forceMove?: boolean;
     strictCloseEnough?: boolean;
     closeEnoughTiles?: number;
@@ -472,6 +475,9 @@ export class MoveTask extends Task {
     protected hasReachedDestination(unit: Unit): boolean {
         return !this.path!.length;
     }
+    setEndOutsideUsableArea(end: boolean): void {
+        this.options = { ...this.options, endOutsideUsableArea: end };
+    }
     updateTarget(tile: Tile, toBridge: boolean, targetOffset?: Vector2): void {
         this.targetTile = tile;
         this.toBridge = toBridge;
@@ -513,6 +519,11 @@ export class MoveTask extends Task {
     onTick(unit: Unit): boolean {
         // MoveTrait drops the locomotor while a task other than a move is in front.
         if (!unit.moveTrait.locomotor) return true;
+        if (this.options?.endOutsideUsableArea && !this.isCancelling() &&
+            !rectContainsPoint(this.game.map.mapBounds.getLocalSize(), { x: unit.tile.dx, y: unit.tile.dy })) {
+            unit.moveTrait.lastMoveResult = MoveResult.Success;
+            return true;
+        }
         // A moving unit replans from its waypoint. Do not latch entry on a step that ends outside.
         if (unit.inPlayfield === false && this.game.map.isWithinBounds(unit.tile) &&
             (unit.moveTrait.moveState !== MoveState.Moving || !unit.moveTrait.currentWaypoint ||

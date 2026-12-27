@@ -13,4 +13,5 @@
 // 29: houses count cloak sensors per cell and mobile sensors remember their contribution.
 // 30: derive submersion from cloak state and store the parasite paralysis deadline.
 // 31: replace airstrike burst counters with the absolute spend and turn-home ticks.
-export const STATE_VERSION = 31;
+// 32: a move can end outside the usable area, and a recalled plane waits out its volley.
+export const STATE_VERSION = 32;
