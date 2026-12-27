@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { ShpFile } from '@/data/ShpFile';
 import { AMMO_IMAGE, pipImage, YR_PIPS_IMAGES, YR_PIPS2_IMAGES } from '@/engine/renderable/entity/occupantPips';
-import { HEALTH_LEVEL_TO_IMAGE } from '@/engine/renderable/entity/PipOverlay';
+import { chevronFrame, HEALTH_LEVEL_TO_IMAGE } from '@/engine/renderable/entity/PipOverlay';
 import { HealthLevel } from '@/game/gameobject/unit/HealthLevel';
 import { loadHeadlessEngine, locateGameRes } from '@/test/support/headlessGame';
 
@@ -26,8 +26,11 @@ test.skipIf(!dir)('each retail pip frame is the right picture in the sheets of b
             expect(own.indexOf(Math.max(...own)), `${mix} health ${i}: ${own}`).toBe(i);
         });
         // One chevron for a veteran, three for an elite.
-        expect([14, 15].map(frame => [image(frame).width, image(frame).height])).toEqual([[8, 5], [8, 13]]);
+        expect([1, 2].map(level => image(chevronFrame(level))).map(({ width, height }) => [width, height])).toEqual([[8, 5], [8, 13]]);
         const ammo = pips2.getImage(pipImage(pips2, AMMO_IMAGE, YR_PIPS2_IMAGES));
         expect([ammo.width, ammo.height]).toEqual([4, 9]);
+        // The next image has the same size but is the empty bar: the ammo bar has the green man's colours.
+        const green = new Set([...pips2.getImage(7).imageData].filter(c => c && !pips2.getImage(6).imageData.includes(c)));
+        expect([...ammo.imageData].some(c => green.has(c)), `${mix} ammo is green`).toBe(true);
     }
 }, 120000);

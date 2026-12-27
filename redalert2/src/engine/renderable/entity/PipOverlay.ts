@@ -35,6 +35,8 @@ export const HEALTH_LEVEL_TO_IMAGE = new Map<HealthLevel, number>()
     .set(HealthLevel.Green, 16)
     .set(HealthLevel.Yellow, 17)
     .set(HealthLevel.Red, 18);
+/** Retail frame of the chevrons: 14 for a veteran, 15 for an elite (0x70A990). */
+export const chevronFrame = (veteranLevel: number): number => 13 + veteranLevel;
 interface SpriteGeometryConfig {
     texture: THREE.Texture;
     textureArea: {
@@ -136,7 +138,7 @@ export class PipOverlay {
     private static pipBrdFile: any;
     private static pipsFile: any;
     private static pips2File: any;
-    /** Retail frames: health 16..18 (0x6F64A0), veteran 14 and elite 15 (0x70A990). */
+    /** The picture of a retail pips.shp frame. */
     private static pipsImage(frame: number): any {
         return PipOverlay.pipsFile.getImage(pipImage(PipOverlay.pipsFile, frame, YR_PIPS_IMAGES));
     }
@@ -665,7 +667,7 @@ export class PipOverlay {
     }
     private createVeteranIndicator(gameObject: GameObject): THREE.Mesh | undefined {
         if (gameObject.veteranLevel) {
-            const image = PipOverlay.pipsImage(13 + gameObject.veteranLevel);
+            const image = PipOverlay.pipsImage(chevronFrame(gameObject.veteranLevel));
             const geometry = PipOverlay.geometries.get(image)!;
             const mesh = this.useSpriteBatching
                 ? new BatchedMesh(geometry, PipOverlay.material!, BatchMode.Merging)
@@ -876,7 +878,7 @@ export class PipOverlay {
         this.veteranIndicator = this.createVeteranIndicator(gameObject);
         if (this.veteranIndicator) {
             this.rootObj!.add(this.veteranIndicator);
-            const offset = Coords.screenDistanceToWorld(Math.floor(PipOverlay.pipBrdFile.getImage(gameObject.isInfantry() ? 1 : 0).width / 2) - Math.floor(PipOverlay.pipsFile.getImage(13).width / 2), 0);
+            const offset = Coords.screenDistanceToWorld(Math.floor(PipOverlay.pipBrdFile.getImage(gameObject.isInfantry() ? 1 : 0).width / 2) - Math.floor(PipOverlay.pipsImage(chevronFrame(1)).width / 2), 0);
             this.veteranIndicator.position.x = offset.x;
             this.veteranIndicator.position.y = 0;
             this.veteranIndicator.position.z = offset.y;
