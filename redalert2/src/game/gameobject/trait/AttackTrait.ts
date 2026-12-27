@@ -1028,6 +1028,12 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         // candidates in creation order, as retail's own lists keep them (see
         // findGreatestThreat).
         for (const d of this.scanTechnosAround(e, c, i)) {
+            // EvaluateTarget 0x6F7CA0 (gamemd.exe.c:628907-628912), ahead of the disguise roll: a
+            // LandTargeting=2 scanner leaves a target on the ground alone unless its cell is Water.
+            if (weaponShooter(e).rules.landTargeting === LandTargeting.LandSecondary && !isInAir(d) &&
+                (d.isBuilding() ? (d.centerTile ?? d.tile) : d.tile).landType !== LandType.Water) {
+                continue;
+            }
             const u = this.selectWeaponFromList(e, d, d.tile, l, i, false, true, true);
             if (u &&
                 this.canPassiveAcquire(d, i) &&

@@ -1805,3 +1805,43 @@ describe('yr-chrono-commando-attack-heavy-armor: a 1% Verses weapon fires on an 
         });
     }
 });
+
+describe('yr-land-targeting-secondary-passive: LandTargeting=2 acquires no land target on its own (SPEC-WSEL-29)', () => {
+    // Retail TechnoClass::EvaluateTarget 0x6F7CA0 (gamemd.exe.c:628907-628912): LandTargeting == 2, the
+    // candidate IsOnFloor (vt+0x50) and its cell's LandType is not Water -> refused.
+    const scan = (firer: any, target: any) => {
+        const trait: any = new AttackTrait({} as any, { calculateTilesForGameObject: (tile: any) => [tile] } as any);
+        trait.scanTechnosAround = () => [target];
+        trait.rangeHelper = { isInWeaponRange: () => true, isInRange: () => true, distance3: () => 256 };
+        trait.losHelper = { hasLineOfSight: () => true };
+        trait.tileOccupation = tileOccupation;
+        trait.autoTargetScore = () => 1;
+        trait.canPassiveAcquire = () => true;
+        const world = { ...game, isValidTarget: () => true, rules: { ...game.rules, elevationModel: { bonusCap: 0 } } };
+        return trait.scanForTarget(firer, firer.primaryWeapon, world, 20, undefined, true).weapon?.rules.name;
+    };
+    const boomer = (rules = {}) => techno('BSUB', 'vehicle', { owner: RED, landType: LandType.Water, rules });
+    test('AC-1: a Boomer passes over a tank, an infantryman and a building on land', () => {
+        expect(scan(boomer(), htk())).toBeUndefined();
+        expect(scan(boomer(), gi())).toBeUndefined();
+        expect(scan(boomer(), techno('HVYBLD', 'building'))).toBeUndefined();
+    });
+    test('AC-1: Beach is land', () => {
+        expect(scan(boomer(), htk({ landType: LandType.Beach }))).toBeUndefined();
+    });
+    test('AC-1: a tank in a Tank Bunker brings its own LandTargeting', () => {
+        const bunker = boomer({ landTargeting: LandTargeting.LandOk });
+        bunker.tankBunkerTrait = { getUnit: () => boomer() };
+        expect(scan(bunker, htk())).toBeUndefined();
+    });
+    test('AC-2: it still acquires a ship, and a tank on a bridge over water', () => {
+        expect(scan(boomer(), ship())).toBe('BoomerTorpedo');
+        expect(scan(boomer(), htk({ landType: LandType.Water, onBridge: true }))).toBe('CruiseLauncher');
+    });
+    test('AC-2: LandTargeting=0 acquires the land tank', () => {
+        expect(scan(boomer({ landTargeting: LandTargeting.LandOk, navalTargeting: 0 }), htk())).toBe('BoomerTorpedo');
+    });
+    test('AC-3: an order still launches at land', () => {
+        expect(choose(boomer(), htk())).toBe('CruiseLauncher');
+    });
+});
