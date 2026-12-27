@@ -79,7 +79,8 @@ export async function run({ page, config, expect, log }) {
                     await caption(page, 'Native UI 125%: residue at the worst column\n16 positions, one device pixel right per step');
                     const scan = await capture({ op: 'scan' });
                     await json('residue', scan);
-                    for (let step = 0; step < 16; step++) {
+                    log(`  residue: ${scan.residue ? 'columns differ' : 'no column differs by more than one level in 15 steps'}`);
+                    for (let step = 0; step < (scan.residue ? 16 : 1); step++) {
                         await pair('residue', step, { op: 'crop', step, crop: scan.crop });
                     }
                 } else {

@@ -246,11 +246,10 @@ export function worldProbe(options, picture) {
         // a pan the scenario invented. Measured 2026-09-07: the `!moved` return
         // below skipped the restore and the recording lost its shadows.
         try {
-            // Start ON the device grid, or the snap swallows the step: the pan the
-            // camera is drawn with is `round(pan x zoom x ratio)`, so a step of one
-            // device pixel from a fractional pan can land back on the same frame.
-            const grid = (value) => Math.round(value * zoom * ratio) / (zoom * ratio);
-            const base = { x: grid(start.x), y: grid(start.y) };
+            // Start ON the device grid, or the snap swallows the step. The snap itself
+            // names the grid point: an odd view size puts it on half a pixel.
+            cameraPan.setPan(start);
+            const base = worldScene.getSnappedPan();
             cameraPan.setPan(base);
             worldScene.updateCamera(cameraPan.getPan(), zoom);
             const before = worldScene.getSnappedPan();
