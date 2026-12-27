@@ -4,6 +4,8 @@ import { NotifyDestroy } from './interface/NotifyDestroy';
 import { NotifyUnspawn } from './interface/NotifyUnspawn';
 import { RadialTileFinder } from '@/game/map/tileFinder/RadialTileFinder';
 import { ScatterTask } from '@/game/gameobject/task/ScatterTask';
+import { queueAllToHunt } from '@/game/gameobject/task/StandingMissionTask';
+import { isHumanHouse } from '@/game/gameobject/unit/crush';
 import { fnv32a } from '@/util/math';
 
 /**
@@ -65,7 +67,7 @@ export class AbsorbTrait {
         if (!this.units.length) {
             return;
         }
-        this.releaseAll(game, game.rules.audioVisual?.leaveBioReactorSound);
+        this.releaseAll(game, false, game.rules.audioVisual?.leaveBioReactorSound);
         // The batteries are gone: the house's output drops by N x ExtraPower.
         const powerTrait = this.building.owner.powerTrait;
         if (powerTrait?.tracks(this.building)) {
@@ -79,13 +81,16 @@ export class AbsorbTrait {
      * building from its power tally a moment later, so refreshing its output
      * here would be noise.
      */
-    private releaseAll(game: any, sound?: string): void {
+    private releaseAll(game: any, buildingGone: boolean, sound?: string): void {
         const units = this.units;
         if (!units.length) {
             return;
         }
         this.units = [];
         const building = this.building;
+        // 0x44A554, c:58313: a sale or a destruction queues Hunt unless a human controls the building's house.
+        const hunts = buildingGone && !isHumanHouse(building.owner) &&
+            !(game.isCampaign && building.owner.isInPlayerControl);
         for (const unit of units) {
             const finder = new RadialTileFinder(game.map.tiles, game.map.mapBounds, building.tile, building.art.foundation, 1, 2, (tile: any) => {
                 return game.map.terrain.getPassableSpeed(tile, unit.rules.speedType, true, false) > 0 &&
@@ -101,19 +106,20 @@ export class AbsorbTrait {
             if (sound) {
                 game.events.dispatch(new TriggerSoundFxEvent(sound, building.tile));
             }
-            unit.unitOrderTrait.addTask(new ScatterTask(game));
+            if (hunts) queueAllToHunt(unit, game);
+            else unit.unitOrderTrait.addTask(new ScatterTask(game));
         }
     }
 
     [NotifyDestroy.onDestroy](building: any, context: any): void {
         // Ordinary destruction ejects the absorbed men along with the crew.
-        this.releaseAll(context);
+        this.releaseAll(context, true);
     }
 
     [NotifyUnspawn.onUnspawn](building: any, context: any): void {
         // Selling (Mission_Selling @0x449C30) frees them first.
         if (!building.isDestroyed) {
-            this.releaseAll(context);
+            this.releaseAll(context, true);
         }
     }
 

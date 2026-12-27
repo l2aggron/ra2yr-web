@@ -574,7 +574,7 @@ function scenario() {
             onDestroy: () => {},
             onOwnerChange: () => {},
             dispose: () => {},
-            unitOrderTrait: { addTask: () => {} },
+            unitOrderTrait: { addTask: () => {}, getTasks: () => [], clearOrders: () => {}, cancelAllTasks: () => {} },
             get tile() { return this.position.tile; },
         };
         manOwner.addOwnedObject(man);
