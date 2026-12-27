@@ -520,9 +520,9 @@ describe('Cluster repeats the detonation (AC-3)', () => {
         expect(blasts({})).toHaveLength(1);
     });
 
-    test('Cluster=3 detonates three times, each 256-512 leptons from the last', () => {
+    test('Cluster=3 detonates three times, each repeat 256-512 leptons from the first', () => {
         // generateRandomInt is fed (distance, bearing) per hop.
-        const game = fakeGame({ randomInts: [0x100, 0, 0x200, 90] });
+        const game = fakeGame({ randomInts: [0x200, 0, 0x200, 0] });
         const points = blasts({ cluster: 3 }, [], game);
         expect(points).toHaveLength(3);
         // AC-12: each hop draws its distance from generateRandomInt(0x100, 0x200)
@@ -530,7 +530,7 @@ describe('Cluster repeats the detonation (AC-3)', () => {
         // queued values above would pass any bounds, so the bounds are asserted.
         expect(game.randomIntCalls).toEqual([[0x100, 0x200], [0, 360], [0x100, 0x200], [0, 360]]);
         for (let i = 1; i < points.length; i++) {
-            const hop = points[i].clone().sub(points[i - 1]).length();
+            const hop = points[i].clone().sub(points[0]).length();
             expect(hop).toBeGreaterThanOrEqual(0x100);
             expect(hop).toBeLessThanOrEqual(0x200);
         }
@@ -548,7 +548,7 @@ describe('Cluster repeats the detonation (AC-3)', () => {
 });
 
 describe('Airburst drops nine sub-bullets (AC-1 wiring)', () => {
-    test('eight compass neighbours plus one on the bullet own target, at speed 50', () => {
+    test('eight compass neighbours plus one on the bullet own cell, at speed 50', () => {
         const game = fakeGame();
         const spawned: any[] = [];
         const p = fakeProjectile({ airburst: true, airburstWeapon: 'V3Cluster', cluster: 9 });
@@ -560,8 +560,9 @@ describe('Airburst drops nine sub-bullets (AC-1 wiring)', () => {
         expect(spawned.every((s) => s.name === 'V3Cluster')).toBe(true);
         expect(spawned.every((s) => s.fromWeapon.speed === Projectile.AIRBURST_SPEED)).toBe(true);
         expect(Projectile.AIRBURST_SPEED).toBe(50);
-        // The ninth carries the parent's own target; the other eight the neighbours.
-        expect(spawned[8].target).toBe(p.target);
+        // The ninth goes to the cell of the detonation; the other eight to its neighbours.
+        expect(spawned[8].target).not.toBe(p.target);
+        expect(spawned[8].target.tile).toEqual(p.tile);
         const neighbours = spawned.slice(0, 8).map((s) => `${s.target.tile.rx},${s.target.tile.ry}`);
         expect(new Set(neighbours).size).toBe(8);
     });

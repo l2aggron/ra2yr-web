@@ -1184,16 +1184,18 @@ export class Projectile extends GameObject {
         }
         if (shouldDetonate) {
             // Retail BulletClass::Explode 0x468D80: an Airburst bullet detonates
-            // once, any other repeats up to Cluster times, hopping a random
-            // 256-512 leptons between blasts. Cluster defaults to 1; Cluster=0
-            // gives a bullet that never goes off at all.
+            // once, any other repeats up to Cluster times. Each repeat lands a
+            // random 256-512 leptons from the first point (0x46905F), not from the
+            // last blast. Cluster defaults to 1; Cluster=0 gives a bullet that
+            // never goes off at all.
             const repeats = this.rules.airburst ? 1 : this.rules.cluster;
-            let blastPos = this.position.worldPosition.clone();
+            const firstPos = this.position.worldPosition.clone();
+            let blastPos = firstPos;
             let blastTile = detonationTile;
             for (let i = 0; i < repeats; i++) {
                 if (i > 0) {
                     const hop = geometry.rotateVec2(new Vector2(game.generateRandomInt(0x100, 0x200), 0), game.generateRandomInt(0, 360));
-                    blastPos = blastPos.clone().add(new Vector3(hop.x, 0, hop.y));
+                    blastPos = firstPos.clone().add(new Vector3(hop.x, 0, hop.y));
                     const hopTile = game.map.tiles.getByMapCoords(Math.floor(blastPos.x / Coords.LEPTONS_PER_TILE), Math.floor(blastPos.z / Coords.LEPTONS_PER_TILE));
                     if (!hopTile) {
                         // A hop off the map ends the chain: there is no cell to
@@ -1217,7 +1219,7 @@ export class Projectile extends GameObject {
             }
         }
         // Retail BulletClass::Detonate 0x4690B0: nine sub-bullets of AirburstWeapon
-        // at speed 50 - one at each compass neighbour, one on the bullet's own target.
+        // at speed 50 - one at each compass neighbour, one on the bullet's own cell (0x469EE4).
         if (this.rules.airburst && this.rules.airburstWeapon) {
             for (const [dx, dy] of Projectile.AIRBURST_DIRECTIONS) {
                 const tile = game.map.tiles.getByMapCoords(detonationTile.rx + dx, detonationTile.ry + dy);
@@ -1225,7 +1227,7 @@ export class Projectile extends GameObject {
                     this.createSubProjectile(game, game.createTarget(undefined, tile), this.rules.airburstWeapon, { speed: Projectile.AIRBURST_SPEED });
                 }
             }
-            this.createSubProjectile(game, this.target, this.rules.airburstWeapon, { speed: Projectile.AIRBURST_SPEED });
+            this.createSubProjectile(game, game.createTarget(undefined, detonationTile), this.rules.airburstWeapon, { speed: Projectile.AIRBURST_SPEED });
         }
         if (warhead.rules.nukeMaker) {
             let nukeProjectile: Projectile;
