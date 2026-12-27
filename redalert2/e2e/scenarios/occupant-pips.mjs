@@ -67,7 +67,8 @@ const GARRISON_ENTRANTS = [
 /** How many of GARRISON_ENTRANTS retail lets in (Occupier=yes). */
 const GARRISON_ADMITTED = 3;
 /** Garrisonable civilian buildings; the first that spawns with art and room for four is used. */
-const BLOCK_CANDIDATES = ['CACITY01', 'CACITY04', 'CANEWY01', 'CAWASH04',
+// Not CACITY01..04: retail left their Palette=City commented out, so the unit palette turns them to noise.
+const BLOCK_CANDIDATES = ['CANEWY01', 'CAWASH04',
     'CALA04', 'CARUS01', 'CASEAT02', 'CAEGYP02', 'CAWA2A'];
 const CROP_SCALE = 3;
 

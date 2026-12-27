@@ -112,8 +112,8 @@ export class Engine {
             type: TheaterType.Temperate,
             theaterIni: "temperatmd.ini",
             mixes: [
-                "isotemp.mix",
                 "isotemmd.mix",
+                "isotemp.mix",
                 "temperat.mix",
                 "tem.mix",
             ],

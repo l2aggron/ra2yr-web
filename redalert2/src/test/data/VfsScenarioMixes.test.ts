@@ -4,6 +4,7 @@
 // (c:255377-255409); only when none exists, every MAPS*.MIX (c:255411-255440).
 import { describe, expect, test } from 'bun:test';
 import { VirtualFileSystem } from '@/data/vfs/VirtualFileSystem';
+import { Engine } from '@/engine/Engine';
 import { EngineType } from '@/engine/EngineType';
 
 const quietLogger = { info: () => {}, warn: () => {}, error: () => {} };
@@ -41,6 +42,16 @@ test('an md archive mounts before the Red Alert 2 archive it extends', async () 
         ['ra2md', 'ra2'], ['cachemd', 'cache'], ['localmd', 'local'], ['ntrlmd', 'neutral'], ['multimd', 'multi']]) {
         expect(mounted).toContain(`${md}.mix`);
         expect(mounted.indexOf(`${md}.mix`), md).toBeLessThan(mounted.indexOf(`${base}.mix`));
+    }
+});
+
+// Retail mounts ISO<theater>MD.MIX before ISO<theater>.MIX (gamemd.exe.c:258275-258291).
+test('a theater mounts its md archive before the Red Alert 2 one', () => {
+    for (const { type, mixes } of Engine.theaterSettings.get(EngineType.YurisRevenge)!) {
+        const md = mixes.findIndex((name) => /^iso\w+md\.mix$/.test(name));
+        const base = mixes.findIndex((name) => /^iso/.test(name) && !name.endsWith('md.mix'));
+        expect(md, `theater ${type}`).toBeGreaterThanOrEqual(0);
+        expect(md, `theater ${type}`).toBeLessThan(base);
     }
 });
 

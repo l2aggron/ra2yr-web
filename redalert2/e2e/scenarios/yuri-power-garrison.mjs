@@ -110,7 +110,8 @@ const meanOccupyRof = (rof, occupants) =>
     [0, 1, 2].reduce((sum, draw) => sum + occupyRof(rof + draw, occupants), 0) / 3;
 
 /** 4x4 garrisonables with CanOccupyFire=yes; the first whose art loads is used. */
-const BLOCK_CANDIDATES = ['CACITY01', 'CACITY04', 'CANEWY01', 'CAWASH04',
+// Not CACITY01..04: retail left their Palette=City commented out, so the unit palette turns them to noise.
+const BLOCK_CANDIDATES = ['CANEWY01', 'CAWASH04',
     'CALA04', 'CARUS01', 'CASEAT02', 'CAEGYP02', 'CAWA2A'];
 
 // ---------------------------------------------------------------- page probes
