@@ -211,6 +211,7 @@ export class Building {
     bunkerAnimPhase?: BunkerAnimPhase;
     lastUnitsGround: number = 0;
     lastHealth: any;
+    layersReplayed = false;
     lastWallType: any;
     lastOverpowered: any;
     renderableManager: any;
@@ -660,6 +661,8 @@ export class Building {
             (c || d || g) &&
                 ((h = this.computeDamageType(this.gameObject.healthTrait.health)),
                     (g = g && h !== this.computeDamageType(this.lastHealth)),
+                    g && this.lastHealth !== undefined && h !== p.DamageType.DESTROYED &&
+                        this.setLayersReplayed(true),
                     (this.lastOccupiedState =
                         !!(this.gameObject.garrisonTrait ??
                             this.gameObject.absorbTrait)?.isOccupied()),
@@ -1075,7 +1078,10 @@ export class Building {
             for (var s of e) {
                 var a = this.animShpFiles.get(s);
                 if (a) {
-                    let e = this.createAnimObject(s, a, n, r++, o);
+                    // SpriteUtils bakes this offset into the geometry. A slot
+                    // index here would compete with the rank in applyAnimDepth.
+                    const depth = this.objectRules.bunker || A.isFactoryDoorAnim(t) ? r++ : 1;
+                    let e = this.createAnimObject(s, a, n, depth, o);
                     e && (l.push(e.get3DObject()), i.push(e));
                 }
             }
@@ -1325,12 +1331,26 @@ export class Building {
             ? A.factoryDoorLayerDepth(animData.type, animData.flat)
             : animDepthOffset(animData, this.objectRules.bunker
                 ? this.gameObject.getFoundationCenterOffset?.()
-                : undefined);
+                : undefined, this.layersReplayed);
         if (!depth) {
             return;
         }
         // Colour half only - see applyArtDepth for the retail shadow rule.
         applyArtDepth(renderable.get3DObject(), this.camera, depth, renderable.getShadowMesh?.());
+    }
+    private setLayersReplayed(replayed: boolean) {
+        if (this.objectRules.bunker || !!this.layersReplayed === replayed) return;
+        this.layersReplayed = replayed;
+        for (const [type, objects] of this.animObjects) {
+            if (A.isFactoryDoorAnim(type) || A.animReplacesBuildingSprite(type)) continue;
+            const slots = this.animArtProps.getByType(type);
+            for (const [index, object] of objects.entries()) {
+                const slot = slots[index];
+                const delta = animDepthOffset(slot, undefined, replayed) -
+                    animDepthOffset(slot, undefined, !replayed);
+                if (delta) applyArtDepth(object.get3DObject(), this.camera, delta, object.getShadowMesh?.());
+            }
+        }
     }
     /**
      * Tank bunker wall state → which of the four SPECIAL slots are shown. The
@@ -1593,6 +1613,9 @@ export class Building {
                 (this.turret.visible = !A.animReplacesBuildingSprite(e)),
             e)) {
             case A.AnimationType.PRODUCTION:
+                // ceiling: retail production does not recreate Active above Idle.
+                // Only YAPOWR overlaps those pixels in this state, and it has no production.
+                this.setLayersReplayed(false);
                 this.setAnimationVisibility(A.AnimationType.PRODUCTION, true),
                     this.animObjects
                         .get(A.AnimationType.PRODUCTION)
@@ -1657,6 +1680,7 @@ export class Building {
                         const list = this.animObjects.get(i);
                         r = list[Math.min(r, list.length - 1)];
                     }
+                    this.setLayersReplayed(false);
                     this.animations.get(r).start(t);
                     break;
                 }
@@ -1670,6 +1694,7 @@ export class Building {
                         const list = this.animObjects.get(r);
                         s = list[Math.min(s, list.length - 1)];
                     }
+                    this.setLayersReplayed(false);
                     this.animations.get(s).start(t);
                     break;
                 }
@@ -1682,6 +1707,7 @@ export class Building {
                     // ActiveAnim comes back with the IDLE transition above,
                     // when the one pass has run out.
                     this.setAnimationVisibility(A.AnimationType.ACTIVE, false);
+                    this.setLayersReplayed(false);
                     const [grindType, grindSlot] = this.getNormalizedAnimType(e);
                     this.setAnimationVisibility(grindType, true, grindSlot);
                     const grindObjects = this.animObjects.get(grindType);
@@ -1702,6 +1728,7 @@ export class Building {
                         const list = this.animObjects.get(s);
                         a = list[Math.min(a, list.length - 1)];
                     }
+                    this.setLayersReplayed(false);
                     this.animations.get(a).start(t);
                     break;
                 }
@@ -1713,6 +1740,7 @@ export class Building {
                         this.hasAnimation(A.AnimationType.SUPER)
                         ? (this.setAnimationVisibility(A.AnimationType.SUPER, true, 0),
                             (a = this.animObjects.get(A.AnimationType.SUPER)[0]),
+                            this.setLayersReplayed(false),
                             this.animations.get(a).start(t))
                         : (this.setAnimationVisibility(A.AnimationType.IDLE, true),
                             this.animObjects

@@ -15,7 +15,9 @@
 //   AC-B5  retail's slot table (SPEC-BAL-14): the Grinder has one IDLE slot
 //   AC-B6  a layer's shadow mesh sits on the building's common shadow plane
 //          (retail 0x422CA0: the shadow blit ignores the layer's ZAdjust)
-//   AC-B7  layers rank against each other as the art's keys say (YACNST,
+//   AC-R5  the Grinder's ball stays still across all 11 idle frames
+//   AC-R3  after damage the replayed Idle layer turns above Active
+//   AC-B7  layers on each side follow YSort then creation order (YACNST,
 //          YAGRND), and a ZAdjust=0 layer of a turreted body is not clipped by
 //          it (YAREFN, measured in pixels)
 //   AC-B8  at ConditionYellow the ACTIVE slot's art is the Damaged section
@@ -71,8 +73,7 @@ const BUILDUP_SILHOUETTE_MAX = 0.10;
 const BUILDUP_COLOUR_MAX = 12;
 /** A layer must keep at least this share of its own pixels visible against the body. */
 const LAYER_VISIBLE_MIN = 0.9;
-/** The grind pass must show at least this many pixels in the full scene (measured 28760 of 57304 own:
- *  the idle layer draws over the rest, and the count moves with the frame the sample lands on). */
+/** Minimum visible contribution from the one-shot grind pass in the full scene. */
 const GRIND_PIXELS_MIN = 5000;
 /** A site keeps this many tiles to every other building and vehicle (the MCV, the map's civilians), so no sprite
  *  reaches into the subject's screen rect. */
@@ -105,11 +106,10 @@ const STAGE = [
     { name: 'NACLON', moving: [A.ACTIVE] },
     { name: 'NARADR', moving: [A.ACTIVE] },
     { name: 'NAPSIS', moving: [A.ACTIVE] },
-    // Yuri MCV: three layers at one YSort, ranked by ZAdjust (SPEC-BAL-2).
-    { name: 'YACNST', moving: [A.ACTIVE], order: [[A.IDLE, A.ACTIVE], [A.ACTIVE, A.PRODUCTION]] },
-    // YAGRND_D (ACTIVE) is a one-frame still (LoopEnd=1); the idle YAGRND_A turns.
-    // Retail reads no IdleAnimTwo, so exactly one idle slot (SPEC-BAL-14).
-    { name: 'YAGRND', moving: [A.IDLE], order: [[A.IDLE, A.ACTIVE]], slotCount: { [A.IDLE]: 1 } },
+    // At equal YSort the newest layer covers the older ones.
+    { name: 'YACNST', moving: [A.ACTIVE], order: [[A.PRODUCTION, A.ACTIVE], [A.ACTIVE, A.IDLE]] },
+    // YAGRND_D covers the turning YAGRND_A until damage replay. No IdleAnimTwo (SPEC-BAL-14).
+    { name: 'YAGRND', moving: [A.IDLE], order: [[A.SPECIAL, A.ACTIVE], [A.ACTIVE, A.IDLE]], slotCount: { [A.IDLE]: 1 } },
     // Deployed Slave Miner: Turret=yes makes the body flat and lifted one
     // ISO_WORLD_SCALE towards the camera; YAREFN_A (ZAdjust=0) is a two-frame lamp.
     //   pixels: the least number of the layer's own pixels that must show in the full scene (measured
@@ -499,6 +499,77 @@ async function stageBuildup(ctx) {
     ctx.log('  the sorting of a yard against the water surface and the shore tiles stays a human look at the recording');
 }
 
+// Read the composed ball, including every building layer. Keep foreign movers
+// and damage fires out of the measurement even if they cross the site.
+const ballProbe = ([idleType, art]) => {
+    const debug = window.__ra2debug;
+    const building = debug.renderableManager.getRenderableByGameObject(window.__e2eCast.bldg);
+    const idle = building.animObjects.get(idleType)[0];
+    const animation = building.animations.get(idle);
+    if (animation.props.getArt().name !== art) return { pending: true };
+    if (!idle.get3DObject().visible) throw new Error(`${art} is hidden`);
+    const root = building.get3DObject();
+    const hide = [...root.parent.children, ...building.fireObjects.map(fire => fire.get3DObject())]
+        .filter(object => object !== root && object.visible);
+    const { camera, viewport: vp, scene, meshBatchManager } = debug.worldScene;
+    const three = debug.renderer.renderer;
+    const gl = three.getContext();
+    const ratio = debug.renderer.pixelRatio ?? three.getPixelRatio();
+    const bottom = three.domElement.height / ratio - vp.y - vp.height;
+    try {
+        for (const object of hide) object.visible = false;
+        three.setViewport(vp.x, bottom, vp.width, vp.height);
+        three.setScissor(vp.x, bottom, vp.width, vp.height);
+        three.setScissorTest(true);
+        // Discard the first draw after changing batch visibility (buildingPixels.mjs).
+        for (let pass = 0; pass < 2; pass++) {
+            meshBatchManager?.updateMeshes(camera);
+            three.clear();
+            three.render(scene, camera);
+        }
+        // ShpBuilder centres the 320x220 image at its floored draw offset.
+        // SpriteUtils scales each pixel by cos(camera yaw) before projection.
+        const anchor = idle.get3DObject();
+        const point = anchor.getWorldPosition(anchor.position.clone()).project(camera);
+        const { offset, scale } = idle.builder;
+        const unit = scale * Math.cos(camera.rotation.y);
+        const x = px => Math.round(ratio * (vp.x + vp.width / 2 * (1 + point.x +
+            (Math.floor(offset.x) + px - 160) * unit * camera.projectionMatrix.elements[0])));
+        const y = py => Math.round(ratio * (bottom + vp.height / 2 * (1 + point.y -
+            (Math.floor(offset.y) + py - 110) * unit * camera.projectionMatrix.elements[5])));
+        const left = x(151), low = y(101), width = x(168) - left, height = y(79) - low;
+        if (width <= 0 || height <= 0 || left < 0 || low < 0 ||
+            left + width > gl.drawingBufferWidth || low + height > gl.drawingBufferHeight) {
+            throw new Error('Grinder ball outside the canvas');
+        }
+        const pixels = new Uint8Array(width * height * 4);
+        gl.readPixels(left, low, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        return { frame: idle.getFrame(), pixels: pixels.join(',') };
+    } finally {
+        for (const object of hide) object.visible = true;
+        three.setScissorTest(false);
+        meshBatchManager?.updateMeshes(camera);
+        debug.renderer.render();
+    }
+};
+
+async function checkGrinderBall(ctx, damaged) {
+    const label = damaged ? 'AC-R3 at 40% health the ball turns' : 'AC-R5 the idle ball stays still';
+    await showCaption(ctx, `building-anim-layers · game speed 6\nYAGRND · ${label}`);
+    const frames = new Set(), images = new Set();
+    await sample(ctx.page, ballProbe, {
+        every: POLL_MS, times: 120, arg: [A.IDLE, damaged ? 'YAGRND_AD' : 'YAGRND_A'],
+        until: row => {
+            if (row.pending) return false;
+            frames.add(row.frame);
+            images.add(row.pixels);
+            return frames.size >= 11;
+        },
+    });
+    ctx.expect(frames.size >= 11 && (damaged ? images.size > 1 : images.size === 1),
+        label, { frames: [...frames], distinctImages: images.size });
+}
+
 async function stageBuilding(entry, ctx) {
     const { page, expect, table, section, log } = ctx;
     section(entry.name);
@@ -643,6 +714,18 @@ async function stageBuilding(entry, ctx) {
         }
     }
 
+    const hurt = (fraction) => page.evaluate((f) => {
+        const game = window.__ra2debug.game;
+        const trait = window.__e2eCast.bldg.healthTrait;
+        trait.applyHitPoints(Math.max(1, Math.floor(trait.getMaxHitPoints() * f)), game);
+    }, fraction);
+    if (entry.name === 'YAGRND') {
+        await clearStage(page, [...known, building.id]);
+        await checkGrinderBall(ctx, false);
+        await hurt(0.4);
+        await checkGrinderBall(ctx, true);
+    }
+
     // AC-B8: past the yellow condition the ACTIVE slot plays the Damaged section, healed back it plays the plain one.
     if (entry.damaged) {
         const artOf = () => page.evaluate(() => {
@@ -650,11 +733,6 @@ async function stageBuilding(entry, ctx) {
             const renderable = debug.renderableManager.getRenderableByGameObject(window.__e2eCast.bldg);
             return (renderable.animObjects.get(2) ?? []).map((slot) => renderable.animations.get(slot).props.getArt().name);
         });
-        const hurt = (fraction) => page.evaluate((f) => {
-            const game = window.__ra2debug.game;
-            const trait = window.__e2eCast.bldg.healthTrait;
-            trait.applyHitPoints(Math.max(1, Math.floor(trait.getMaxHitPoints() * f)), game);
-        }, fraction);
         const whole = await artOf();
         await hurt(0.4);
         await page.waitForTimeout(800);

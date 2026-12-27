@@ -47,18 +47,9 @@ const ANIM_PROP_NAMES = new Map<AnimationType, string[]>([
  */
 export const ANIM_DEPTH_STEP = 1;
 /**
- * Retail sort key of one anim slot, in leptons, positive = nearer the viewer.
- *
- * `ZAdjust` is negative-towards-the-viewer everywhere else in this engine —
- * `Anim.ts` translates a standalone anim by `-zAdjust`, `createTurretObject` by
- * `-turretAnimZAdjust` — and every building `ActiveAnim` in artmd.ini is
- * authored with a negative ZAdjust precisely because it has to draw over the
- * building body ([NAPOWR] -5, [GAPOWR] -32, [NARADR] -50, [NATBNK] -500 for the
- * "always on top" idiom). `YSort` adds to it.
- *
- * The reference renderer forms the same key: ccmaps-net (credited in the
- * README) sorts a building's draw list by `YSort - ZAdjust`
- * (`CNCMaps.Engine/Drawables/BuildingDrawable.cs:71,187-188,330`).
+ * Side of the building body only: negative behind, zero or positive in front.
+ * Retail anims test the body's depth without writing their own (0x422CA0).
+ * Between layers, YSort and creation order decide which pixels survive.
  */
 export function animSortKey(animData: {
     ySort?: number;
@@ -71,8 +62,7 @@ export function animSortKey(animData: {
  * the building's own footprint - positive towards the camera.
  *
  * The sign of `ZAdjust` is NOT the one `animSortKey` uses, and the divergence is
- * in retail's own art, not in this engine. `animSortKey` orders a building's
- * parts against EACH OTHER, where an `ActiveAnim` is authored with a negative
+ * in retail's own art. Against the body an ActiveAnim uses a negative
  * `ZAdjust` precisely because it must come out over the body, so the key negates
  * it. Against an occupant the keys are absolute offsets from that object, and
  * `artmd.ini` labels them: `[NATBNK] SpecialAnimZAdjust=10` carries the comment
@@ -99,9 +89,7 @@ export function occupantSortKey(animData: {
 /**
  * How far towards the camera one building anim slot is drawn, in world units.
  *
- * Without an occupant the slot is placed by its RANK among the building's own
- * layers, not by the raw key: retail's ZAdjust/YSort order the parts of one
- * building, so only their relative order carries meaning here.
+ * Without an occupant only the rank on the selected side matters.
  *
  * `occupantCenterOffset` is passed only by a building that draws a unit of its
  * own inside its footprint — the tank bunker, whose four SPECIAL slots have to
@@ -115,12 +103,13 @@ export function occupantSortKey(animData: {
 export function animDepthOffset(animData: any, occupantCenterOffset?: {
     x: number;
     y: number;
-}): number {
+}, replayed = false): number {
     if (occupantCenterOffset && !replacesBody(animData)) {
         return (-(occupantCenterOffset.x + occupantCenterOffset.y) +
             occupantSortKey(animData)) * Coords.COS_ISO_CAMERA_ALPHA;
     }
-    return (animData.depthRank ?? 0) * ANIM_DEPTH_STEP;
+    const rank = replayed ? animData.depthRankReplayed : animData.depthRank;
+    return (rank ?? 0) * ANIM_DEPTH_STEP;
 }
 /**
  * A slot whose sprite REPLACES the building body instead of layering over it.
@@ -282,34 +271,24 @@ export class BuildingAnimArtProps {
         });
         this.assignDepthRanks();
     }
-    /**
-     * Rank this building's layers by their retail sort key. The reference
-     * renderer (ccmaps-net, credited in the README) builds one draw list per
-     * building - body first, then the anims - and stable-sorts it by
-     * `YSort - ZAdjust` (`BuildingDrawable.cs:71,187,330`), so only the ORDER
-     * of the keys carries meaning, never their magnitude. The body's own key is
-     * `NormalYSort - NormalZAdjust`, which no building declaring an anim sets,
-     * hence rank 0: a layer at or above key 0 draws over the body (the stable
-     * sort keeps the body first on a tie), one below it draws behind.
-     *
-     * BUILDUP/UNBUILD are excluded - they replace the body rather than layering
-     * over it, and never share the screen with the other slots.
+    /** Stable YSort ties retain creation order (0x551A90, 0x551A30).
+     * Placement creates Idle first (0x445F80). Damage replay visits slot 18
+     * after the Super slots (0x451890). Buildup and unbuild replace the body.
      */
     private assignDepthRanks(): void {
-        const layered: BuildingAnimData[] = [];
-        this.animsByType.forEach((anims, type) => {
-            if (type !== AnimationType.BUILDUP && type !== AnimationType.UNBUILD) {
-                layered.push(...anims);
+        const A = AnimationType;
+        const live = [A.ACTIVE, A.PRODUCTION, A.SPECIAL, A.SUPER];
+        const rest = [A.FACTORY_DEPLOYING, A.FACTORY_ROOF_DEPLOYING, A.LOW_POWER];
+        for (const replayed of [false, true]) {
+            const order = replayed ? [...live, A.IDLE, ...rest] : [A.IDLE, ...live, ...rest];
+            const layers = order.flatMap(type => this.getByType(type));
+            layers.sort((a, b) => a.ySort - b.ySort);
+            let behind = -layers.filter(layer => animSortKey(layer) < 0).length;
+            let front = 1;
+            for (const layer of layers) {
+                layer[replayed ? "depthRankReplayed" : "depthRank"] =
+                    animSortKey(layer) < 0 ? behind++ : front++;
             }
-        });
-        const keys = [...new Set(layered.map(animSortKey))].sort((a, b) => a - b);
-        const behind = keys.filter((key) => key < 0);
-        const inFront = keys.filter((key) => key >= 0);
-        for (const anim of layered) {
-            const key = animSortKey(anim);
-            anim.depthRank = key < 0
-                ? behind.indexOf(key) - behind.length
-                : inFront.indexOf(key) + 1;
         }
     }
     /**

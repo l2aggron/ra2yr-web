@@ -115,26 +115,30 @@ describe('a building anim layer is drawn in front of the building body', () => {
 });
 
 describe('layers of one building keep the order the art asks for', () => {
-    test('[YACNST] sorts idle in front of active in front of production', () => {
-        const props = propsFor('YACNST');
-        const idle = depthOf(props, AnimationType.IDLE);
-        const active = depthOf(props, AnimationType.ACTIVE);
-        const production = depthOf(props, AnimationType.PRODUCTION);
+    for (const [name, types] of [
+        ['YACNST', [AnimationType.IDLE, AnimationType.ACTIVE, AnimationType.PRODUCTION]],
+        ['YAGRND', [AnimationType.IDLE, AnimationType.ACTIVE, AnimationType.SPECIAL]],
+        ['YAPOWR', [AnimationType.IDLE, AnimationType.ACTIVE]],
+    ] as const) {
+        test(`AC-R2 [${name}] equal YSort follows creation order, including every ACTIVE slot`, () => {
+            const props = propsFor(name);
+            const slots = types.flatMap(type => props.getByType(type));
+            expect(slots.length).toBe(3);
+            expect(slots.map(slot => animDepthOffset(slot))).toEqual([1, 2, 3].map(n => n * ANIM_DEPTH_STEP));
+            expect(slots.map(slot => animDepthOffset(slot, undefined, true))).toEqual([3, 1, 2].map(n => n * ANIM_DEPTH_STEP));
+        });
+    }
 
-        // Keys: IdleAnim -135, ActiveAnim -130, ProductionAnim -15, all at
-        // YSort 650 - a negative ZAdjust is towards the viewer.
-        expect(idle).toBeGreaterThan(active);
-        expect(active).toBeGreaterThan(production);
-        expect(idle - active).toBe(ANIM_DEPTH_STEP);
-    });
-
-    test('slots with an equal key share a rank instead of splitting apart', () => {
-        const props = propsFor('YAPOWR');
-        const [activeOne, activeTwo] = props.getByType(AnimationType.ACTIVE);
-        expect(animSortKey(activeOne)).toBe(animSortKey(activeTwo));
-        expect(animDepthOffset(activeOne)).toBe(animDepthOffset(activeTwo));
-        // IdleAnim ZAdjust -150 is nearer the viewer than ActiveAnim -20.
-        expect(depthOf(props, AnimationType.IDLE)).toBeGreaterThan(animDepthOffset(activeOne));
+    test('AC-R1 YSort wins over both ZAdjust and creation order on either side', () => {
+        const props = new BuildingAnimArtProps();
+        props.read(new IniFile('[TEST]\nIdleAnim=I\nIdleAnimYSort=5\nActiveAnim=A\nActiveAnimZAdjust=-10\n' +
+            'SpecialAnim=S\nSpecialAnimYSort=-1\nSpecialAnimZAdjust=10\nSuperAnim=U\nSuperAnimYSort=-2\n')
+            .getSection('TEST') as any, objectManager);
+        for (const replayed of [false, true]) {
+            expect([AnimationType.SUPER, AnimationType.SPECIAL, AnimationType.ACTIVE, AnimationType.IDLE]
+                .map(type => animDepthOffset(props.getByType(type)[0], undefined, replayed)))
+                .toEqual([-2, -1, 1, 2].map(n => n * ANIM_DEPTH_STEP));
+        }
     });
 
     test('[CAAIRP] a positive ZAdjust puts the layer behind the body, as retail asks', () => {

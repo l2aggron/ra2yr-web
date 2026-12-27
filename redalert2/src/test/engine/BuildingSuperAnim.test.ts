@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test';
 // pulls it in; without this the module never finishes evaluating.
 import '@/game/gameobject/trait/HarvesterTrait';
 import { IniFile } from '@/data/IniFile';
+import { Camera, Object3D, Vector3 } from 'three';
 
 const { AnimationType } = await import('@/engine/renderable/entity/building/AnimationType');
 const { BuildingAnimArtProps } = await import('@/engine/renderable/entity/building/BuildingAnimArtProps');
@@ -651,6 +652,86 @@ function makeRealBuilding(
     };
     return { building, dish, dishVisible, frame };
 }
+
+describe('building layer replay', () => {
+    const A = AnimationType;
+    function fixture() {
+        const { building } = makeRealBuilding();
+        const props = new BuildingAnimArtProps();
+        const art = new IniFile('[TEST]\nIdleAnim=I\nActiveAnim=A\nProductionAnim=P\nSpecialAnim=S\nSuperAnim=U\nSuperAnimTwo=V\n');
+        props.read(art.getSection('TEST') as any, {
+            hasObject: () => true,
+            getObject: (name: string) => ({ art: new IniFile(`[${name}]\nLoopCount=-1\n`).getSection(name) }),
+        });
+        Object.assign(building, {
+            animArtProps: props, camera: new Camera(), plugins: [], fireObjects: [],
+            highlightAnimRunner: { shouldUpdate: () => false }, updateObjectTint() {},
+            selectionModel: { isSelected: () => false }, toggleRangeCircleVisibility() {},
+            updateMainObjFrame() {}, lastWarpedOut: false, layersReplayed: false,
+            rules: { audioVisual: { conditionYellow: 0.5, conditionRed: 0.25 } },
+        });
+        building.gameObject = { owner: {}, warpedOutTrait: { isActive: () => false }, healthTrait: {} };
+        building.objectRules = {};
+        building.animations.clear();
+        const speed = new BoxedVar(GameSpeed.computeGameSpeed(6));
+        const build = (data: any) => {
+            const root = new Object3D(), shadow = new Object3D();
+            root.add(shadow);
+            const slot = { get3DObject: () => root, getShadowMesh: () => shadow, setFrame() {} };
+            data.damagedArt = data.art;
+            building.animations.set(slot, new Animation(new AnimProps(data.art, 3), speed));
+            building.applyAnimDepth(slot, data);
+            return slot;
+        };
+        props.getAll().forEach((slots, type) => building.animObjects.set(type, slots.map(build)));
+        const frame = (health: number) => {
+            building.gameObject.healthTrait.health = health;
+            building.update(1);
+        };
+        const depths = () => [A.IDLE, A.ACTIVE, A.PRODUCTION, A.SPECIAL, A.SUPER].map(type => {
+            const slot = building.animObjects.get(type)[0];
+            expect(slot.getShadowMesh().getWorldPosition(new Vector3()).z).toBe(0);
+            return slot.get3DObject().position.z;
+        });
+        return { building, frame, depths, lateIdle: () => build(props.getByType(A.IDLE)[0]) };
+    }
+
+    test('AC-R2 the sprite geometry adds no second ordering by slot index', () => {
+        const { building } = fixture();
+        const offsets: number[] = [];
+        building.animShpFiles = new Map(building.animArtProps.getByType(A.SUPER)
+            .map((slot: unknown) => [slot, {}]));
+        building.createAnimObject = (_data: unknown, _file: unknown, _origin: unknown, depth: number) => {
+            offsets.push(depth);
+            return { get3DObject: () => new Object3D() };
+        };
+        building.createAnimObjects({ x: 0, y: 0 }, false);
+        expect(offsets).toEqual([1, 1]);
+    });
+
+    test('AC-R3 damaged placement keeps Idle first until repair, including a late layer', () => {
+        const { frame, depths, lateIdle } = fixture();
+        frame(40);
+        expect(depths()).toEqual([1, 2, 3, 4, 5]);
+        frame(100);
+        expect(depths()).toEqual([6, 1, 2, 3, 4]);
+        expect(lateIdle().get3DObject().position.z).toBe(6);
+    });
+
+    for (const type of [A.PRODUCTION, A.SPECIAL_GRINDING, A.SUPER_CHARGE_START]) {
+        test(`AC-R4 ${A[type]} restores placement depths only on start`, () => {
+            const { building, frame, depths } = fixture();
+            frame(100);
+            frame(40);
+            building.setAnimation(A.SPECIAL_REPAIR_START, 2);
+            expect(depths()).toEqual([6, 1, 2, 3, 4]);
+            building.objectRules.grinding = type === A.SPECIAL_GRINDING;
+            building.objectRules.superWeapon = type === A.SUPER_CHARGE_START;
+            building.setAnimation(type, 3);
+            expect(depths()).toEqual([1, 2, 3, 4, 5]);
+        });
+    }
+});
 
 describe('the weaponless dish under the real transition table (D2)', () => {
     for (const art of SUPERWEAPON_ART) {

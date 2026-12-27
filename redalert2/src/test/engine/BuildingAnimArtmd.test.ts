@@ -77,21 +77,31 @@ describe.skipIf(!file)('every building of the retail artmd.ini', () => {
         expect(extra).toEqual([]);
     });
 
-    // A key below 0 draws behind the body; key 0 and above in front (the body, built first,
-    // keeps its place on a tie: SPEC-BAL-2, assignDepthRanks).
-    test('every slot is drawn on the side of the body its art keys say (YSort - ZAdjust)', () => {
+    test('AC-R2 [NACNST] Active precedes the tied Idle and Production pair', () => {
+        const props = new BuildingAnimArtProps();
+        props.read(art!.getSection('NACNST') as any, objectManager);
+        const slots = [AnimationType.ACTIVE, AnimationType.IDLE, AnimationType.PRODUCTION]
+            .map(type => props.getByType(type)[0]);
+        expect(slots.map(slot => animDepthOffset(slot))).toEqual([1, 2, 3]);
+        expect(slots.map(slot => animDepthOffset(slot, undefined, true))).toEqual([1, 3, 2]);
+    });
+
+    test('AC-R6 every slot stays on its side of the body within one tile', () => {
         const wrong: string[] = [];
         for (const name of buildings) {
             const props = new BuildingAnimArtProps();
             props.read(art!.getSection(name) as any, objectManager);
             props.getAll().forEach((slots: any[]) => slots.forEach((slot) => {
                 const key = animSortKey(slot);
-                const depth = animDepthOffset(slot);
-                // Buildup and unbuild replace the body: its own plane, depth 0 (SPEC-BAL-22).
                 const expected = slot.type === AnimationType.BUILDUP || slot.type === AnimationType.UNBUILD
                     ? 0
                     : (key < 0 ? -1 : 1);
-                if (Math.sign(depth) !== expected) wrong.push(`${name}.${slot.name}: key ${key}, depth ${depth}`);
+                for (const replayed of [false, true]) {
+                    const depth = animDepthOffset(slot, undefined, replayed);
+                    if (Math.sign(depth) !== expected || Math.abs(depth) >= 157) {
+                        wrong.push(`${name}.${slot.name}: key ${key}, replayed ${replayed}, depth ${depth}`);
+                    }
+                }
             }));
         }
         expect(wrong).toEqual([]);
