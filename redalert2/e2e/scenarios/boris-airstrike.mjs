@@ -629,18 +629,34 @@ const laneSeries = (rows, axis) => {
 };
 
 /**
- * What one plane's lane coordinate did around `breakTick`: how many inbound
- * steps it took before, the first sample after the break whose step goes the
- * OTHER way, and where it ended up against where it was when the channel broke.
+ * Tiles by which each plane closed on `target` up to `breakTick`. The entry cell
+ * is random along the edge (SPEC-AIR-9), so a plane may cross the lane axis at a
+ * right angle: only the distance to the target says that it was coming in.
+ */
+const closedOn = (rows, target, breakTick) => {
+    const seen = new Map();
+    for (const row of rows) {
+        if (row.tick > breakTick) continue;
+        row.planeIds.forEach((id, index) => {
+            const [rx, ry] = row.planeTiles[index].split(',').map(Number);
+            const distance = Math.hypot(rx - target.rx, ry - target.ry);
+            const plane = seen.get(id) ?? { id, first: distance };
+            plane.last = distance;
+            seen.set(id, plane);
+        });
+    }
+    return [...seen.values()].map(({ id, first, last }) => ({ id, closed: Number((first - last).toFixed(1)) }));
+};
+
+/**
+ * What one plane's lane coordinate did around `breakTick`: the first sample
+ * after the break whose step goes back out, and where it ended up against where
+ * it was when the channel broke.
  * `sign` is the inbound direction along the lane (+1 from a north or west edge).
  */
 const reversal = (points, breakTick, sign, excursionFromTick = breakTick) => {
     const before = points.filter((point) => point.tick <= breakTick);
     const after = points.filter((point) => point.tick > breakTick);
-    let inboundSteps = 0;
-    for (let i = 1; i < before.length; i++) {
-        if (Math.sign(before[i].v - before[i - 1].v) === sign) inboundSteps++;
-    }
     let reversedAt = null;
     let polls = null;
     for (let i = 1; i < after.length; i++) {
@@ -663,7 +679,7 @@ const reversal = (points, breakTick, sign, excursionFromTick = breakTick) => {
         : Math.max(0, ...points.filter((point) => point.tick > excursionFromTick)
             .map((point) => (point.v - fromV) * sign));
     return {
-        inboundSteps, reversedAt, polls, breakV, finalV, excursion, excursionFromV: fromV,
+        reversedAt, polls, breakV, finalV, excursion, excursionFromV: fromV,
         // Negative = the plane ended nearer the edge it entered from.
         towardTarget: breakV === null ? null : (finalV - breakV) * sign,
         lastSeenTick: points[points.length - 1].tick,
@@ -1212,9 +1228,10 @@ export async function run({ page, expect, table, section, log }) {
     await ensureTarget('targetA', targetA);
     await castSelect(page, ['boris', 'targetA']);
     // A random approach can cross either flank. Include the inbound flight
-    // outside missile range so the team is visible before the first release.
+    // outside missile range (4 tiles) so the team is visible before the first
+    // release. Eight tiles did not fit beside a map corner: the camera clamps.
     const centre4 = (await addToCast(page, 'targetA', (await castIds(page)).targetA)).centre;
-    stage = await stageCamera([[-8, 0], [8, 0], [0, -8], [0, 8]].map(([dx, dy]) =>
+    stage = await stageCamera([[-6, 0], [6, 0], [0, -6], [0, 6]].map(([dx, dy]) =>
         ({ rx: centre4.rx + dx, ry: centre4.ry + dy })));
     expect(stage.revealed.clear && stage.framed.visible, 'AC-12: the inbound approach is clear and visible', stage.framed);
     expectNoShroudOnScreen('before the interception');
@@ -1455,8 +1472,9 @@ export async function run({ page, expect, table, section, log }) {
         { atBreak: broke5.hp, series: hpAfterBreak });
     const turns = [...series5.entries()].map(([id, points]) => ({ id, ...reversal(points, broke5.tick, inward, teardownTick) }));
     log(`  lane axis ${axis5}, inbound sign ${inward}; per plane (reported) ${JSON.stringify(turns)}`);
-    expect(turns.length > 0 && turns.every((turn) => turn.inboundSteps > 0),
-        'every plane was flying INTO the map before the break', { turns });
+    const closed5 = closedOn(strike5, targetA.centre, broke5.tick);
+    expect(closed5.length === turns.length && closed5.length > 0 && closed5.every((plane) => plane.closed > 0),
+        'every plane was closing on the target before the break', { closed: closed5, planes: turns.length });
     /**
      * AC-18: every plane is sent to a cell just outside the usable area
      * (`MapBounds.getLocalSize()`, retail's VisibleRect) across the side the
