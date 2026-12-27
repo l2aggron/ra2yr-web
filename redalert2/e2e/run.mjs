@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { config, hostCandidates, pageUrl, serverCommand, useHost } from './lib/config.mjs';
-import { launch, toMenu, toSkirmish, toMission, closeContext, saveVideo } from './lib/browser.mjs';
+import { launch, NO_WEBGL, toMenu, toSkirmish, toMission, closeContext, saveVideo } from './lib/browser.mjs';
 import { sample, actionMark } from './lib/game.mjs';
 import { expect, table, section, log, takeFailures, scenarioVerdict } from './lib/report.mjs';
 import { profileDir, pruneStores, dedupeProfile, gcBlobs } from './lib/profileStore.mjs';
@@ -181,8 +181,9 @@ async function runScenario(entry) {
             await module.run({ page, context, missionErrors, config, expect, table, section, log, sample, launch });
             ran = true;
         } catch (error) {
-            if (!booted && BROWSER_DIED.test(String(error)) && attempt === 0) {
-                log('  (the browser died before the scenario started; booting it once more)');
+            const noWebgl = NO_WEBGL.test(String(error));
+            if (!booted && (noWebgl || BROWSER_DIED.test(String(error))) && attempt === 0) {
+                log(`  (the browser ${noWebgl ? 'has no WebGL' : 'died before the scenario started'}; booting it once more)`);
                 reboot = true;
             } else {
                 failure = error;
@@ -234,7 +235,7 @@ env: E2E_PORT E2E_HOST E2E_DSF E2E_WINDOW E2E_WINDOW_POS E2E_HEADLESS E2E_SAMPLE
      E2E_GAME_SPEED E2E_ZOOM E2E_VIDEO E2E_FFMPEG E2E_OUT_DIR E2E_BOOT_TIMEOUT_MS
      E2E_CLOSE_TIMEOUT_MS E2E_SETTLE_BETWEEN_MS E2E_PROFILES_DIR E2E_PROFILE
      E2E_SEED_STALL_MS E2E_MIN_SERVE_MBPS E2E_GAMERES_DIR E2E_KEEP_GOING
-     E2E_PRUNE (on|dry|off) E2E_BLOBS_DIR`);
+     E2E_PRUNE (on|dry|off) E2E_BLOBS_DIR E2E_DISABLE_WEBGL`);
     process.exit(0);
 }
 

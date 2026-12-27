@@ -220,6 +220,8 @@ export const config = {
     // A failed `expect` is recorded and the scenario carries on; the runner then
     // fails it with every failed label. One run per mechanism break, not per AC.
     keepGoing: bool(process.env.E2E_KEEP_GOING),
+    // Starts Chromium without WebGL, to exercise the runner's fail-fast on it.
+    disableWebgl: bool(process.env.E2E_DISABLE_WEBGL),
     // Only used to print the dev-server command when the port does not answer.
     gameresDir: process.env.E2E_GAMERES_DIR ?? path.join(repoRoot, 'gameres-export'),
     repoRoot,

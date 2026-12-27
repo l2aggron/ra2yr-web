@@ -108,6 +108,11 @@ export const KEEP_RUNNING_ARGS = [
     '--disable-background-timer-throttling',
 ];
 
+/** The renderer's own message (Renderer.ts) when Chromium gives it no WebGL context. */
+export const NO_WEBGL = /Failed to initialize WebGL renderer/;
+/** Pages that threw it: such a page never reaches the menu, see `waitForShell`. */
+const pagesWithoutWebgl = new WeakSet();
+
 /**
  * Launch a persistent-profile Chromium. The profile keeps the OPFS copy of
  * gameres-export seeded by ?shell=1, so only the first run pays the ~1 min.
@@ -152,6 +157,7 @@ export async function launch({
         '--disk-cache-size=1',
     ];
     if (dsf) args.push(`--force-device-scale-factor=${dsf}`);
+    if (config.disableWebgl) args.push('--disable-3d-apis');
     args.push(...extraArgs);
     const [videoWidth, videoHeight] = placed.window.split(',').map(Number);
     const recordVideo = config.video && record
@@ -226,7 +232,10 @@ export async function launch({
                 if (log.test(text)) console.log('  [page]', text.slice(0, 400));
             });
         }
-        page.on('pageerror', (error) => console.log('  [pageerror]', String(error).slice(0, 300)));
+        page.on('pageerror', (error) => {
+            console.log('  [pageerror]', String(error).slice(0, 300));
+            if (NO_WEBGL.test(String(error))) pagesWithoutWebgl.add(page);
+        });
         return { context, page, video: page.video() ?? null, windowSize: placed.window, audio };
     }
     throw lastError;
@@ -633,6 +642,9 @@ export async function waitForShell(page, timeout) {
                 seed: window.__ra2seed ?? null,
             })).catch(() => null);
             if (state && /Single Player|OK/.test(state.ui)) return;
+            if (pagesWithoutWebgl.has(page)) {
+                throw new Error('Failed to initialize WebGL renderer: the page will not reach the menu');
+            }
             seed = state?.seed ?? seed;
             const seeding = !!seed && !seed.done;
             // Any change counts, not just growth: the seed reloads the page once
