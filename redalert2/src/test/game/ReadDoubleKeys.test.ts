@@ -184,8 +184,8 @@ const ROWS: Row[] = [
     ["CloakDelay", "General", "f64", 1075142, "game/rules/GeneralRules.ts"],
     ["GameSpeedBias", "General", "f64", 1075152, null],
     ["BaseBias", "General", "f64", 1075162, null],
-    ["BaseDefenseDelay", "General", "f64", 1075180, null],
-    ["SuspendDelay", "General", "f64", 1075198, null],
+    ["BaseDefenseDelay", "General", "f64", 1075180, "game/rules/GeneralRules.ts"],
+    ["SuspendDelay", "General", "f64", 1075198, "game/rules/GeneralRules.ts"],
     ["SurvivorRate", "General", "f64", 1075208, "game/rules/general/CrewRules.ts"],
     ["ReloadRate", "General", "f64", 1075242, "game/rules/general/RepairRules.ts"],
     ["BuildupTime", "General", "f64", 1075252, "game/rules/GeneralRules.ts"],
@@ -352,7 +352,7 @@ const ROWS: Row[] = [
     ["AISuperDefenseDistance", "General", "coord", 197069, "game/rules/GeneralRules.ts"],
     ["Stray", "General", "coord", 197069, "game/rules/GeneralRules.ts"],
     ["RelaxedStray", "General", "coord", 197069, "game/rules/GeneralRules.ts"],
-    ["GuardModeStray", "General", "coord", 197069, null],
+    ["GuardModeStray", "General", "coord", 197069, "game/rules/GeneralRules.ts"],
     ["CloseEnough", "General", "coord", 197069, "game/rules/GeneralRules.ts"],
     ["GuardRange", "TechnoType", "coord", 197069, "game/rules/TechnoRules.ts"],
     ["AirRangeBonus", "TechnoType", "coord", 197069, "game/rules/TechnoRules.ts"],
@@ -383,8 +383,8 @@ describe('retail ReadDouble key fixture', () => {
             ROWS.filter((row) => row[2] === store && (row[4] !== null) === isRead).length;
         expect(ROWS.length).toBe(319);
         expect(new Set(ROWS.map(([key, section]) => `${section}:${key}`)).size).toBe(319);
-        expect([count('f32', true), count('f64', true), count('coord', true), count('derived', true)]).toEqual([58, 98, 17, 28]);
-        expect([count('f32', false), count('f64', false), count('coord', false), count('derived', false)]).toEqual([28, 71, 5, 14]);
+        expect([count('f32', true), count('f64', true), count('coord', true), count('derived', true)]).toEqual([58, 100, 18, 28]);
+        expect([count('f32', false), count('f64', false), count('coord', false), count('derived', false)]).toEqual([28, 69, 4, 14]);
     });
 
     test('AC-5: no listed key is read by getNumber or getFixed', () => {
