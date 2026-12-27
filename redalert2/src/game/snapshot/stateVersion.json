@@ -1,5 +1,5 @@
 {
-  "version": 21,
+  "version": 22,
   "fingerprint": {
     "AbsorbIntoBuildingTask": "11d7c68279431989549d4698",
     "AbsorbTrait": "81b0ba0b104b6f88720faa64",
@@ -36,10 +36,10 @@
     "AttackMission": "026f1efee63c260297404833",
     "AttackMissionFactory": "457712c701d80cffedbb85ae",
     "AttackMoveOrder": "e84a1413383164d965f76e0e",
-    "AttackMoveTargetTask": "0b5816acc5b3cf308a5a85e6",
+    "AttackMoveTargetTask": "58aa4dec4ac96e8b7bae81ee",
     "AttackMoveTask": "230f449ffef5c43c5173eb5b",
     "AttackOrder": "a9908f5d746a62b99d2bde31",
-    "AttackTask": "2d85941931aa4c65eebe798a",
+    "AttackTask": "9a782deaf28e5367e891f741",
     "AttackTrait": "12425e91ddb223a4d0506a76",
     "AttackedByHouseCondition": "f0599ad772aa4f771577a636",
     "AttackerInfo": "76b8dd5d008379832d289ba5",

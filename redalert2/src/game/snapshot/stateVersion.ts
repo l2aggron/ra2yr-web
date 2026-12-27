@@ -3,4 +3,5 @@
 // 19: DeployerTrait drops deployFireCount; its delay now counts Guard checks.
 // 20: a tile carries belowCliff, and the land of cells below cliffs changed.
 // 21: a radiation site carries its own duration, time left and timer; cell levels are fractional.
-export const STATE_VERSION = 21;
+// 22: AttackTask carries the drive onto a crushable target and its retry count.
+export const STATE_VERSION = 22;

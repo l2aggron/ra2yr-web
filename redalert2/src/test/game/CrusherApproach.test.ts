@@ -191,7 +191,7 @@ function straightLocomotor() {
     };
 }
 
-function battle(omni = false, human = false, distance = omni ? 5 : 1, tank = omni, passive = false) {
+function battle(omni = false, human = false, distance = omni ? 5 : 1, tank = omni, passive = false, leashTiles?: number) {
     const world = makeWorld(14, 7);
     const { game, occupation } = world;
     const rules = (name: string) => new TechnoRules(name === 'E1' ? ObjectType.Infantry : ObjectType.Vehicle, ini.getSection(name) as any, 0, {});
@@ -213,7 +213,7 @@ function battle(omni = false, human = false, distance = omni ? 5 : 1, tank = omn
         setCurrentTarget: () => {}, selectWeaponVersus: () => gun,
         isDisabled: () => false, isOnCooldown: () => false,
     };
-    const attack = new AttackTask(game, new Target(target, target.tile, occupation), gun, { passive });
+    const attack = new AttackTask(game, new Target(target, target.tile, occupation), gun, { passive, leashTiles });
     unit.unitOrderTrait.addTask(attack);
     const drive = () => attack.children.find(child => child instanceof MoveTargetTask);
     function tick(count = 1) {
@@ -290,6 +290,37 @@ test('AC-7 Iron Curtain during a drive restores the ordinary attack', () => {
     expect(!!b.drive()).toBe(true);
     b.target.invulnerableTrait.isActive = () => true;
     b.stays(4);
+});
+
+test('AC-4 a target that becomes crushable under fire in range starts the drive', () => {
+    const b = battle(true, true, 2);
+    b.target.invulnerableTrait.isActive = () => true;
+    b.stays();
+    b.target.invulnerableTrait.isActive = () => false;
+    b.crushed();
+});
+
+test('AC-8 a lift that ends the attack ends its drive', () => {
+    const b = battle(true, true);
+    b.tick(35);
+    expect(b.shots.length).toBeGreaterThan(0);
+    b.unit.attackTrait.isDisabled = () => true;
+    b.unit.moveTrait.setDisabled(true);
+    b.tick(5);
+    b.unit.attackTrait.isDisabled = () => false;
+    b.unit.moveTrait.setDisabled(false);
+    b.tick(120);
+    expect(b.unit.tile.rx).toBeLessThan(7);
+    expect(b.target.isDestroyed).toBe(false);
+    expect(b.unit.unitOrderTrait.hasTasks()).toBe(false);
+});
+
+test('AC-8 the guard leash ends a drive out of range', () => {
+    const b = battle(true, false, 10, true, true, 3);
+    b.tick(300);
+    expect(b.unit.tile.rx).toBeLessThan(8);
+    expect(b.target.isDestroyed).toBe(false);
+    expect(b.unit.unitOrderTrait.hasTasks()).toBe(false);
 });
 
 test('AC-8 cancellation before the first step never starts the drive', () => {
