@@ -237,6 +237,7 @@ export class SoundHandler {
                 break;
             case EventType.InflictDamage:
                 this.handleDamageSound(event);
+                this.handleVoiceFeedback(event);
                 break;
             case EventType.RadarEvent:
                 this.handleRadarEventSound(event);
@@ -458,6 +459,25 @@ export class SoundHandler {
             if (!playing && (!gameObject.rules?.isGattling || !gameObject.isSpawned)) {
                 this.weaponLoopHandles.delete(gameObject);
             }
+        }
+    }
+    /**
+     * Retail TechnoClass::ReceiveDamage 0x701900 case 2 (gamemd.exe.c:635635-635648): the local player's
+     * object that a hit takes from half its strength to below half cries out in 30 of 100 cases. A hit
+     * that also crosses ConditionRed or kills has another state (0x5F5390, c:418891-418907) and is silent.
+     * The roll is off the scenario RNG there too.
+     */
+    private handleVoiceFeedback(event: any): void {
+        const sounds = event.target.rules.voiceFeedback;
+        const { prevHitPoints, hitPoints, maxHitPoints } = event;
+        const half = maxHitPoints >> 1;
+        const red = maxHitPoints * this.game.rules.audioVisual.conditionRed;
+        if (sounds?.length &&
+            event.target.owner === this.player &&
+            hitPoints > 0 && prevHitPoints >= half && hitPoints < half &&
+            !(prevHitPoints > red && hitPoints < red) &&
+            Math.random() < 0.3) {
+            this.worldSound.playEffect(sounds[Math.floor(Math.random() * sounds.length)], event.target, event.target.owner);
         }
     }
     private handleDamageSound(event: any): void {

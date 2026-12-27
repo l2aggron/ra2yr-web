@@ -280,3 +280,50 @@ describe('MorphIntoTask deploy event', () => {
         expect(place.deployedFrom).toBe(unit);
     });
 });
+
+describe('yr-voice-feedback: a hit below half strength makes the local player\'s unit cry out', () => {
+    // Retail 0x701900 case 2 (gamemd.exe.c:635635-635648); the states come from 0x5F5390 (c:418891-418907).
+    const cries = (hit: { prev: number; now: number; max?: number; mine?: boolean; feedback?: string[] }, roll = 0) => {
+        const { handler, world, player } = setup();
+        handler.game.rules = { audioVisual: { conditionRed: 0.25, conditionYellow: 0.5 } };
+        const max = hit.max ?? 125;
+        const target = {
+            isBuilding: () => false,
+            rules: { voiceFeedback: hit.feedback ?? ['GIFear'] },
+            owner: hit.mine === false ? {} : player,
+        };
+        const random = Math.random;
+        Math.random = () => roll;
+        try {
+            handler.handleGameEvent({
+                type: EventType.InflictDamage, target, damageHitPoints: hit.prev - hit.now,
+                prevHitPoints: hit.prev, hitPoints: hit.now, maxHitPoints: max,
+            });
+        }
+        finally {
+            Math.random = random;
+        }
+        return world.map((w) => (w.position === target ? w.key : 'elsewhere'));
+    };
+    test('AC-1: from half (125 >> 1 = 62) to below it, at the unit', () => {
+        expect(cries({ prev: 125, now: 61 })).toEqual(['GIFear']);
+        expect(cries({ prev: 62, now: 61 })).toEqual(['GIFear']);
+    });
+    test('AC-1: 30 rolls of 100', () => {
+        expect(cries({ prev: 125, now: 61 }, 0.299)).toEqual(['GIFear']);
+        expect(cries({ prev: 125, now: 61 }, 0.3)).toEqual([]);
+    });
+    test('AC-2: no crossing, no cry', () => {
+        expect(cries({ prev: 125, now: 62 })).toEqual([]);
+        expect(cries({ prev: 61, now: 50 })).toEqual([]);
+    });
+    test('AC-2: a hit that kills or crosses ConditionRed is silent', () => {
+        expect(cries({ prev: 125, now: 0 })).toEqual([]);
+        expect(cries({ prev: 125, now: 31 })).toEqual([]);
+        expect(cries({ prev: 125, now: 32 })).toEqual(['GIFear']);
+    });
+    test('AC-2: another house\'s unit, or a type without the key', () => {
+        expect(cries({ prev: 125, now: 61, mine: false })).toEqual([]);
+        expect(cries({ prev: 125, now: 61, feedback: [] })).toEqual([]);
+    });
+});
