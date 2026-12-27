@@ -1048,6 +1048,25 @@ describe('Boris airstrike - volley and departure (SPEC-AIR-61)', () => {
         });
     }
 
+    for (const reason of ['break', 'kill']) {
+        test('AC-4 a ' + reason + ' inside ROF spends no ammo and draws only one cell per plane', () => {
+            const { game, trait, boris, building } = launch(false);
+            flyPlanesTo(trait, game, TARGET_TILE.x, TARGET_TILE.y);
+            const planes = [...trait.getPlanes()];
+            tick(trait, boris, game, 5);
+            expect(game.fired.length).toBe(4);
+            const calls = recordRandom(game);
+            if (reason === 'break') trait[NotifyTargetChange.onTargetChange](boris, game, undefined);
+            else building.isDestroyed = true;
+            tick(trait, boris, game, 40);
+            expect(calls.filter(([min]) => min === 0)).toEqual([[0, USABLE.width - 1], [0, USABLE.width - 1]]);
+            for (const plane of planes) {
+                expectAcrossTopSide(plane);
+                expect(plane.ammo).toBe(1);
+            }
+        });
+    }
+
     for (const recalled of [false, true]) {
         test('AC-4 a re-aim inside ROF keeps the team, and nobody fires twice, recalled=' + recalled, () => {
             const { game, trait, boris, building } = launch(false);

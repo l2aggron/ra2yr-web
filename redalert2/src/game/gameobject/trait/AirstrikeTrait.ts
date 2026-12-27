@@ -219,6 +219,8 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
             if (plane.spendTick !== undefined && !plane.retreating && game.currentTick >= plane.spendTick) {
                 plane.spendTick = undefined;
                 plane.ammo--;
+                // ceiling: with Ammo above 1 (no stock type) state 1 also waits the mission delay
+                // before the next volley; ours may fire at once.
                 if (plane.ammo <= 0) {
                     // State 1 returns the mission delay, state 10 and Mission_Retreat follow.
                     const rate = game.rules.missionControl(Mission.Attack).rate;
