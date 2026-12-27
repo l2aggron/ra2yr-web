@@ -60,9 +60,8 @@ export class AgentTrait {
             agent.owner.credits += stolenAmount;
             return outcome(InfiltrationBranch.Cash);
         }
-        if (target.factoryTrait &&
-            [FactoryType.InfantryType, FactoryType.UnitType].includes(target.factoryTrait.type)) {
-            agent.owner.production?.addVeteranType(target.factoryTrait.type);
+        if ([FactoryType.InfantryType, FactoryType.UnitType].includes(target.rules.factory)) {
+            agent.owner.production?.addVeteranType(target.rules.factory);
             return outcome(InfiltrationBranch.Veteran);
         }
         return outcome(InfiltrationBranch.None);

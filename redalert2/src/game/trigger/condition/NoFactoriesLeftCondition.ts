@@ -6,7 +6,8 @@ export class NoFactoriesLeftCondition extends TriggerCondition {
         if (!this.player)
             return true;
         for (const building of this.player.buildings) {
-            if (building.factoryTrait)
+            // BuildingType+0xEB8 (`Factory=`): Cloning Vats have a factory trait and no such key.
+            if (building.rules.factory)
                 return false;
         }
         return true;

@@ -36,7 +36,7 @@ function setup(spec: { rules?: any; superWeapon?: boolean; factoryType?: any; bu
     const timer = { resetTimer: () => { timer.resets++; }, resets: 0 };
     const target: any = {
         name: 'BLDG', owner: victim, tile: at(10, 10),
-        rules: { radar: false, power: 0, storage: 0, aiBasePlanningSide: 0, spySat: false, ...spec.rules },
+        rules: { radar: false, power: 0, storage: 0, aiBasePlanningSide: 0, spySat: false, factory: spec.factoryType ?? FactoryType.None, ...spec.rules },
         superWeaponTrait: spec.superWeapon ? { getSuperWeapon: () => timer } : undefined,
         factoryTrait: spec.factoryType !== undefined ? { type: spec.factoryType } : undefined,
     };
@@ -174,6 +174,13 @@ describe('SoundHandler', () => {
         const { handler, plays } = sound(spy);
         handler.handleGameEvent(event(branch));
         expect(plays).toEqual(SPY[branch]);
+    });
+    test('9.37 AC-2 Cloning Vats make no veterans: they have no Factory key', () => {
+        const s = setup({ factoryType: FactoryType.InfantryType, rules: { factory: FactoryType.None, cloning: true } });
+        const kinds: any[] = [];
+        s.spy.production.addVeteranType = (kind: any) => kinds.push(kind);
+        expect(run(s).branch).toBe(B.None);
+        expect(kinds).toEqual([]);
     });
     test('1.8n-2 AC-12 a third player hears nothing', () => {
         const { handler, plays } = sound(other);
