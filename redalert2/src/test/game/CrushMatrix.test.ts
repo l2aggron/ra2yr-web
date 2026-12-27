@@ -485,7 +485,7 @@ describe('the 128-lepton gate (AC-1)', () => {
 });
 
 describe('built walls', () => {
-    const task = Object.assign(Object.create(MoveTask.prototype), { game: { areFriendly: () => true } });
+    const task = Object.assign(Object.create(MoveTask.prototype), { game: { isAlliedWithObject: (a: any, b: any) => a.owner === b.owner } });
     function section(name = 'GAWALL', owner = 'me') {
         const rules = technoRules(name, ObjectType.Building);
         const art = new IniFile('[' + name + ']\nFoundation=1x1\nToOverlay=CAKRMW\n');
@@ -502,7 +502,13 @@ describe('built walls', () => {
     });
 
     test('AC-1: the next waypoint permits driving over a built wall', () => {
-        expect(task.canDriveOver(actor(BATTLE_FORTRESS, 'vehicle'), section())).toBe(true);
+        expect(task.canDriveOver(actor(BATTLE_FORTRESS, 'vehicle', { owner: 'me' }), section('GAWALL', 'enemy'))).toBe(true);
+    });
+
+    test('AC-8: a friendly wall is closed to a Fortress, a friendly Crushable=yes one is not', () => {
+        const fortress = actor(BATTLE_FORTRESS, 'vehicle', { owner: 'me' });
+        expect(task.canDriveOver(fortress, section())).toBe(false);
+        expect(task.canDriveOver(fortress, section('GASAND'))).toBe(true);
     });
 
     test('AC-2: a Rhino must go around concrete', () => {

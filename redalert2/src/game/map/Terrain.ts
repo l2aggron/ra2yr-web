@@ -70,6 +70,8 @@ interface PathOptions {
     maxExpandedNodes?: number;
     bestEffort?: boolean;
     excludeTiles?: (node: PathNode) => boolean;
+    /** No step leads into such a node; the best-effort path ends before it. */
+    isClosed?: (node: PathNode) => boolean;
     ignoredBlockers?: GameObject[];
     /** The mover's MovementZone is CrusherAll, so no wall stops it. */
     crushesAllWalls?: boolean;
@@ -270,14 +272,15 @@ export class Terrain {
                 // Unreachable/unknown endpoint: "no path", never a crash.
                 return [];
             }
-            const { gateStepCost } = options;
+            const { gateStepCost, isClosed } = options;
             const pathFinder = new PathFinder(graph, {
                 bestEffort,
                 maxExpandedNodes,
                 excludedNodes: excludeTiles,
-                distance: gateStepCost ? (from, to: GraphNode<NodeData>) => {
+                distance: gateStepCost || isClosed ? (from, to: GraphNode<NodeData>) => {
+                    if (isClosed?.(to.data)) return Infinity;
                     const distance = calculateDistance(from, to);
-                    if (!to.data.gate) return distance;
+                    if (!gateStepCost || !to.data.gate) return distance;
                     const cost = gateStepCost(to.data.gate);
                     // Move 7 is forbidden except at the goal (c:36649-36660).
                     return distance * (cost === Infinity && to.id === finalEndId ? 10000 : cost);

@@ -353,9 +353,12 @@ export class MoveTask extends Task {
         ];
         const allBlockedNodes = [...this.blockedPathNodes, ...plan.blockedPathNodes];
         const offLimits = this.getOffLimitsCheck(unit);
+        // The passability graph knows no house, so it opens every wall to CrusherAll.
+        const crushesWalls = crushesAllWalls(unit.rules.movementZone);
         const hasExcludedNodes = forceGroundLayer || this.allObstaclesAreBlockers || !!allBlockedNodes.length || !!offLimits;
         const path = this.game.map.terrain.computePath(unit.rules.speedType, unit.isInfantry(), startTile, !!startBridge, this.targetTile, forceGroundLayer ? false : this.toBridge, {
             gateStepCost: gate => this.gateStepCost(unit, gate as Building),
+            isClosed: crushesWalls ? (node) => this.hasFriendlyWall(unit, node) : undefined,
             maxExpandedNodes: this.allObstaclesAreBlockers
                 ? Math.min(300, this.options?.maxExpandedPathNodes ?? Number.POSITIVE_INFINITY)
                 : this.options?.maxExpandedPathNodes,
@@ -1097,9 +1100,22 @@ export class MoveTask extends Task {
      */
     private canDriveOver(unit: Unit, obj: GameObject): boolean {
         if (obj.isOverlay() || isWallObject(obj)) {
-            return isCrushableOverlay(obj, unit);
+            return isCrushableOverlay(obj, unit) && !this.isFriendlyWall(unit, obj);
         }
         return obj.isTechno() && unit.isVehicle() && unit.crusher && isCrushableBy(obj, unit, this.game);
+    }
+    /**
+     * Retail 0x73F0A0 (c:683836-683861): a wall whose house the mover's house treats as an ally answers
+     * code 4, and the locomotor does not enter. A map wall has no house. A Crushable=yes wall (GASAND,
+     * overlay 0) is entered all the same (c:150344-150350).
+     * ceiling: retail plans through such a wall at 60 cells' cost (0x81870C) and then shoots it; the port
+     * has no wall-attack leg, so the wall is closed. Upgrade path: a step cost beside gateStepCost.
+     */
+    private isFriendlyWall(unit: Unit, obj: GameObject): boolean {
+        return obj.isBuilding() && isWallObject(obj) && !obj.rules.crushable && this.game.isAlliedWithObject(unit, obj);
+    }
+    private hasFriendlyWall(unit: Unit, node: PathNode): boolean {
+        return !node.onBridge && this.game.map.getGroundObjectsOnTile(node.tile).some((obj) => this.isFriendlyWall(unit, obj));
     }
     /**
      * Retail TryCrushCell(cell, warn=1) -> CellClass::ScatterContent with

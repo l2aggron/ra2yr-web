@@ -12,7 +12,7 @@
 //            5.3g AC-7     dies by crush, the BFRT does not stall (a second BFRT on a
 //            5.3g AC-12    clear lane is the timing control); the Rhino plays one
 //                          [HTNK] Explosion= anim, the BFRT tilts nose up on approach
-//   stage 2  AC-7 / AC-10  Kremlin and own GAWALL columns: the BFRT drives
+//   stage 2  AC-7 / AC-10  Kremlin and enemy GAWALL columns: the BFRT drives
 //                          over a section and that section goes down; a Rhino ordered
 //                          the same way never enters an intact wall tile (the engine's
 //                          rule; retail's Destroyer zone differs, a known gap in
@@ -409,17 +409,18 @@ export async function run({ page, expect, section, log, table }) {
         const wallTiles = rows.map((dy) => at(5, dy));
         const builtTiles = rows.map((dy) => at(8, dy));
         await begin('wall', 'AC-7 / AC-10',
-            'the BFRT crosses Kremlin and friendly GAWALL columns, the Rhino goes round',
+            'the BFRT crosses Kremlin and enemy GAWALL columns and goes round its own GAWALL section, the Rhino goes round',
             {
                 bfrt: ['BFRT', ObjectType.Vehicle, 0, 5],
                 rhino: ['HTNK', ObjectType.Vehicle, 0, 3],
-                walls: rows.map((dy) => ['GAWALL', ObjectType.Building, 8, dy, 'local']),
+                walls: rows.map((dy) => ['GAWALL', ObjectType.Building, 8, dy, 'enemy']),
+                ownWall: ['GAWALL', ObjectType.Building, 10, 5, 'local'],
             }, ['bfrt', 'rhino'], [at(11, 5), at(11, 3), ...wallTiles, ...builtTiles]);
         const builtIds = await page.evaluate(() => {
             const { bfrt, walls } = window.__e2eCast;
-            return walls.filter(w => w.isSpawned && w.owner === bfrt.owner).map(w => w.id);
+            return walls.filter(w => w.isSpawned && w.owner !== bfrt.owner).map(w => w.id);
         });
-        expect(builtIds.length === 5, 'five GAWALL sections belong to the Fortress owner', builtIds);
+        expect(builtIds.length === 5, 'five GAWALL sections belong to the enemy of the Fortress', builtIds);
         const placed = await spawnOverlays(page, 'CAKRMW', wallTiles);
         expect(placed.every((count) => count === 1), 'five CAKRMW sections stand on the column', placed);
         await legs(page, ['bfrt', 'rhino']);
@@ -462,6 +463,9 @@ export async function run({ page, expect, section, log, table }) {
         const noseUp = snap.trace.bfrt.filter((row) => row.rockFacing === 180 && row.tick <= wallTick && wallTick - row.tick <= 60);
         expect(noseUp.length > 0, 'AC-4: the BFRT tilts nose up within 60 ticks before the GAWALL falls',
             { wallTick: wallTick - start, facings: snap.trace.bfrt.filter((r) => r.tick <= wallTick).slice(-8).map((r) => [r.tick - start, r.rockFacing]) });
+        const ownStands = await page.evaluate(() => window.__e2eCast.ownWall.isSpawned && !window.__e2eCast.ownWall.isDestroyed);
+        expect(ownStands && arrival(snap.trace, 'bfrt', x0 + 10, y0 + 5) === null,
+            '5.9k AC-8: the BFRT goes round its own GAWALL section, which stands', { ownStands });
         expect(bfrtEnd !== null, 'AC-10: the BFRT reaches the far side of the column (the path is not blocked)', lastOf(snap.trace, 'bfrt'));
         expect(rhinoOnWall.length === 0, 'AC-7: the Rhino never enters a tile of an intact wall (the port\'s rule; retail\'s Destroyer zone differs)',
             { entered: rhinoOnWall.slice(0, 3) });

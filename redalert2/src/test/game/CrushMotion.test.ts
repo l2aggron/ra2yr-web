@@ -248,6 +248,7 @@ function makeWorld(width: number, height: number) {
         },
         alliances: { haveSharedIntel: (a: any, b: any) => a === b },
         areFriendly: (a: any, b: any) => a.owner === b.owner,
+        isAlliedWithObject: (a: any, b: any) => a.owner === b.owner,
         events: { dispatch: () => {} },
         traits: { filter: () => [] },
         crateGeneratorTrait: { pickupCrate: () => {}, peekInsideCrate: () => undefined },
@@ -472,6 +473,37 @@ describe('a CrusherAll mover over a Kremlin wall line (AC-10, AC-18)', () => {
         expect(run.visited.some((id) => id.startsWith('5_'))).toBe(true);
         expect(walls.filter((w) => w.isDestroyed)).toHaveLength(1);
         expect(run.pathComputations).toBe(1);
+    });
+
+    function builtWalls(owner: string, rows: number[]) {
+        const world = makeWorld(10, 5);
+        const walls = rows.map((ry) => Object.assign(spawnOverlay(world, KREMLIN_WALL, 5, ry), {
+            owner, isOverlay: () => false, isBuilding: () => true,
+        }));
+        return { world, walls };
+    }
+
+    test('5.9k AC-8: a Fortress takes the gap in its own wall and goes straight through an enemy one', () => {
+        for (const [owner, fallen, row] of [['me', 0, '5_4'], ['enemy', 1, '5_2']] as const) {
+            const { world, walls } = builtWalls(owner, [0, 1, 2, 3]);
+            const bfrt = spawnUnit(world, BATTLE_FORTRESS, 'vehicle', 2, 2, { owner: 'me' });
+            const run = drive(world, bfrt, 8, 2);
+            expect(run.finished).toBe(true);
+            expect(bfrt.tile.id).toBe('8_2');
+            expect(run.visited.filter((id) => id.startsWith('5_'))).toEqual([row]);
+            expect(walls.filter((w) => w.isDestroyed)).toHaveLength(fallen);
+            expect(run.pathComputations).toBe(1);
+        }
+    });
+
+    test('5.9k AC-8: a Fortress shut in by its own wall stops before it, with no replan loop', () => {
+        const { world, walls } = builtWalls('me', [0, 1, 2, 3, 4]);
+        const bfrt = spawnUnit(world, BATTLE_FORTRESS, 'vehicle', 2, 2, { owner: 'me' });
+        const run = drive(world, bfrt, 8, 2);
+        expect(run.finished).toBe(true);
+        expect(bfrt.tile.rx).toBe(4);
+        expect(walls.some((w) => w.isDestroyed)).toBe(false);
+        expect(run.pathComputations).toBeLessThanOrEqual(2);
     });
 
     // The move task's and the planner's queries. DriveLocomotor.ts:113 asks for
