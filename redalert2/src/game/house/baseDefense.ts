@@ -2,12 +2,14 @@ import { ObjectType } from '@/engine/type/ObjectType';
 import type { Game } from '@/game/Game';
 import { isVehicleBuilding } from '@/game/houseTracking';
 import { Mission } from '@/game/type/Mission';
-import { canBeRecruited, coordsOf, distance3, isHumanControlled, isInLimbo, missionOf } from '@/game/team/Team';
+import { canBeRecruited, coordsOf, distance3, distanceTo, isHumanControlled, isInLimbo, missionOf } from '@/game/team/Team';
 import { cachedMovementRegion } from '@/game/map/movementRegion';
 import { isEnslaved } from '@/game/gameobject/unit/isEnslaved';
 import { technoThreatValue } from '@/game/gameobject/trait/AttackTrait';
 import { replaceMission } from '@/game/gameobject/task/StandingMissionTask';
 import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
+import { AttackTask } from '@/game/gameobject/task/AttackTask';
+import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
 import { RescueTask } from '@/game/gameobject/task/RescueTask';
 
 interface Candidate {
@@ -23,7 +25,12 @@ function armed(obj: any): boolean {
 
 /** Foot 0x4D97A0. MoveTrait.maxSpeed already includes the INI conversion to leptons/frame. */
 function weightOf(unit: any, attacker: any, value: number): number {
-    const target = unit.attackTrait.currentTarget?.obj;
+    // SetTarget takes effect before the queued order's first tick.
+    const head = unit.unitOrderTrait.getTasks()[0];
+    const live = head?.status === TaskStatus.NotStarted || head?.status === TaskStatus.Running;
+    const queued = live && (head instanceof RescueTask || head instanceof AttackTask) ? head : undefined;
+    const target = (queued instanceof AttackTask ? (queued as any).target.obj : queued?.target)
+        ?? unit.attackTrait.currentTarget?.obj;
     if (target === attacker) return -value;
     if (!value || (target && armed(target)) || missionOf(unit) === Mission.Harvest) return 0;
     const distance = distance3(coordsOf(unit), coordsOf(attacker));
@@ -36,8 +43,9 @@ function weightOf(unit: any, attacker: any, value: number): number {
 export function respondToAttack(game: Game, victim: any, attacker: any): void {
     if (!game.isCampaign || !attacker || attacker.isDestroyed || isInLimbo(attacker) ||
         (attacker.type !== ObjectType.Infantry && attacker.type !== ObjectType.Vehicle) ||
-        game.areFriendly(victim, attacker) || isHumanControlled(victim.owner, true) ||
-        victim.rules.insignificant || armed(victim) || (victim.isBuilding() && isVehicleBuilding(victim)) ||
+        game.isAlliedWithObject(victim, attacker) || isHumanControlled(victim.owner, true) ||
+        // Retail walls are overlays, outside BuildingClass.
+        victim.rules.insignificant || victim.rules.wall || armed(victim) || (victim.isBuilding() && isVehicleBuilding(victim)) ||
         (attacker.baseDefenseUntil !== undefined && game.currentTick < attacker.baseDefenseUntil)) return;
 
     const house = victim.owner;
@@ -72,9 +80,12 @@ export function respondToAttack(game: Game, victim: any, attacker: any): void {
             if (slots.length < 6) slots.push(entry);
             else {
                 // The first overflow finds no zero. Later overflows replace ALL tied minima.
-                for (let i = 0; i < 6; i++) if (slots[i].weight === minimum) slots[i] = entry;
-                minimum = slots[0].weight;
-                for (let i = 1; i < 6; i++) if (slots[i].weight < minimum) minimum = slots[i].weight;
+                let next = weight;
+                for (let i = 0; i < 6; i++) {
+                    if (slots[i].weight === minimum) slots[i] = entry;
+                    else if (slots[i].weight < next) next = slots[i].weight;
+                }
+                minimum = next;
             }
         }
     }
@@ -94,12 +105,14 @@ export function respondToAttack(game: Game, victim: any, attacker: any): void {
         } else {
             const tile = victim.tile;
             unit.guardArea = { tile, onBridge: game.map.tileOccupation.getBridgeOnTile(tile), housePost: true };
-            // Mission_AreaGuard 0x4D6E9D: beyond GuardModeStray of the guarded object the unit drops
-            // the attacker and goes to that object. The guard scan finds a target from there.
-            const near = distance3(coordsOf(unit), coordsOf(victim)) <= general.guardModeStray;
+            const radius = victim.type === ObjectType.Infantry || victim.type === ObjectType.Vehicle
+                ? general.guardModeStray : Math.trunc(1.1 * unit.armedTrait.computeGuardScanRange() * 256);
+            // ceiling: a far walk drops the target immediately. Retaining it for same-tick hits
+            // would require storing the attacker until the first Area Guard mission step.
+            const near = distanceTo(unit, victim) <= radius;
             unit.unitOrderTrait.addTask(near
                 ? unit.attackTrait.createAttackTask(game, attacker, attacker.tile, weapon, {})
-                : new MoveTask(game, tile, false, { closeEnoughTiles: general.guardModeStray / 256 }));
+                : new MoveTask(game, tile, !!victim.onBridge, { closeEnoughTiles: radius / 256 }));
         }
         sent += value;
         if (sent > needed) {

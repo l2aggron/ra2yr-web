@@ -525,7 +525,7 @@ export function distance3(a: Coord3, b: Coord3): number {
 }
 
 /** ObjectClass::DistanceTo 0x5F6360 (c:419624-419655), including the foundation allowance. */
-function distanceTo(from: TeamMember, to: TeamTarget | undefined): number {
+export function distanceTo(from: TeamMember, to: TeamTarget | undefined): number {
     if (!to) return 0;
     const distance = distance3(coordsOf(from), coordsOf(to));
     const size = isTargetObject(to) && to.type === ObjectType.Building && to.getFoundation?.();

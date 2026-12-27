@@ -4,11 +4,14 @@ import { ObjectType as T } from '@/engine/type/ObjectType';
 import { Mission } from '@/game/type/Mission';
 import { MovementZone } from '@/game/type/MovementZone';
 import { Team } from '@/game/team/Team';
+import { Coords } from '@/game/Coords';
 import { Warhead } from '@/game/Warhead';
 import { HouseProduction } from '@/game/house/HouseProduction';
 import { Techno } from '@/game/gameobject/Techno';
 import { UnitOrderTrait } from '@/game/gameobject/trait/UnitOrderTrait';
 import { Task } from '@/game/gameobject/task/system/Task';
+import { AttackTrait } from '@/game/gameobject/trait/AttackTrait';
+import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 
 function scene() {
     const sent: number[] = [], draws: number[] = [], rolls: number[] = [], objects: any[] = [];
@@ -60,7 +63,7 @@ test('small AC-1,2,15 gates precede the draw and the building answers before dam
     add(1);
     for (const [obj, key, value] of [[game, 'isCampaign', false], [owner, 'isInPlayerControl', true],
         [attacker, 'owner', owner], [attacker, 'limboData', {}], [attacker, 'isSpawned', false],
-        [attacker, 'type', T.Aircraft], [attacker, 'type', T.Building], [victim.rules, 'insignificant', true],
+        [attacker, 'type', T.Aircraft], [attacker, 'type', T.Building], [victim.rules, 'insignificant', true], [victim.rules, 'wall', true],
         [victim, 'primaryWeapon', {}], [victim.rules, 'undeploysInto', 'MCV']] as const) {
         victim.art = { foundation: { width: 1, height: 1 } };
         const old = obj[key];
@@ -75,7 +78,7 @@ test('small AC-1,2,15 gates precede the draw and the building answers before dam
     expect(sent).toEqual([1, -1]);
 });
 
-test('small AC-3,4 ToProtect skips threshold crossings, Whiner answers after damage', () => {
+test('small AC-3,4 ToProtect skips threshold crossings, Whiner alone never answers', () => {
     const { victim, add, hit, sent } = scene();
     add(1);
     victim.type = T.Vehicle;
@@ -85,14 +88,15 @@ test('small AC-3,4 ToProtect skips threshold crossings, Whiner answers after dam
     victim.healthTrait.inflictDamage = function () { this.health--; this.level++; sent.push(-1); };
     hit();
     victim.rules.toProtect = false;
+    add(2);
     victim.team = { type: { whiner: true } };
     hit();
-    expect(sent).toEqual([-1, 1, -1, -1, 1]);
+    expect(sent).toEqual([-1, 1, -1, -1]);
 });
 
 test('small AC-5,6,7 suspend before scanning, skip vehicles for a slave', () => {
     const { game, owner, victim, cells, add, sent, hit } = scene();
-    add(1, 1, T.Vehicle);
+    const vehicle = add(1, 1, T.Vehicle);
     const member = add(2);
     const team = Object.assign(Object.create(Team.prototype), { game, owner, type: { priority: 0 },
         members: [member], enterIdleMode() {} });
@@ -111,6 +115,8 @@ test('small AC-5,6,7 suspend before scanning, skip vehicles for a slave', () => 
     hit();
     expect(team.isSuspended).toBeTrue();
     expect(team.suspendTimer).toEqual({ start: 20, left: 1800 });
+    vehicle.unitOrderTrait.cancelAllTasks();
+    member.unitOrderTrait.cancelAllTasks();
     victim.slaveOwnerMiner = { isSpawned: true };
     hit();
     expect(sent).toEqual([2, 1, -1, 2, -1]);
@@ -128,7 +134,7 @@ test('small AC-6 GetFireError 5 and disguise-free weapon selection', () => {
 test('small AC-8,11 negative weight ends the scan, strict excess alone starts the timer', () => {
     const { attacker, game, add, sent, hit } = scene();
     attacker.rules.threatPosed = 1;
-    add(1, 3);
+    const first = add(1, 3);
     const busy = add(2, 3);
     busy.attackTrait.currentTarget = { obj: attacker };
     const last = add(3);
@@ -139,12 +145,15 @@ test('small AC-8,11 negative weight ends the scan, strict excess alone starts th
     last.recruitableB = false;
     hit();
     expect(attacker.baseDefenseUntil).toBeUndefined();
+    first.unitOrderTrait.cancelAllTasks();
     last.recruitableB = true;
     last.attackTrait.selectWeaponVersus = () => last.primaryWeapon;
     hit();
     expect(attacker.baseDefenseUntil).toBe(245);
     hit();
     game.currentTick = 245;
+    first.unitOrderTrait.cancelAllTasks();
+    last.unitOrderTrait.cancelAllTasks();
     hit();
     expect(sent).toEqual([-1, 1, -1, 1, 3, -1, -1, 1, 3, -1]);
 });
@@ -154,6 +163,9 @@ test('small AC-8,9 travel frames, strict exchange and tied minimum replacement',
     [1, 1, 3, 3, 4, 5, 99, 6].forEach((v, i) => add(i + 1, v));
     add(9, 80, T.Vehicle, 5);
     hit();
+    // In units of 1024, 99 misses zero and sets min to 1. Both ones become 6,
+    // leaving min 3. Vehicle 9 scores 80 / trunc(1024/10) < 3, so it misses.
+    // Strict exchanges move IDs 6 and 5 ahead of the tied threes.
     expect(sent).toEqual([8, 8, 6, 5, 3, 4, -1]);
     expect(draws).toHaveLength(6);
 });
@@ -184,11 +196,11 @@ test('small AC-10,12,14 Rescue cadence and both Area Guard draws', () => {
     }
 });
 
-test('small AC-13 lost victim and friendly attacker, search from last tile then take a post', () => {
+test('small AC-13 lost victim and friendly attacker, search from current cell then take a post', () => {
     const { game, owner, cells, add, victim, attacker, hit } = scene();
     const unit = add(1);
     victim.tile = cells[10];
-    const enemy = add(2, 1, T.Vehicle, 12);
+    const enemy = add(2, 1, T.Vehicle, 2);
     enemy.owner = attacker.owner;
     game.getAllPlayers = () => [{ getOwnedObjects: () => [enemy] }];
     hit();
@@ -198,7 +210,7 @@ test('small AC-13 lost victim and friendly attacker, search from last tile then 
     victim.tile = undefined;
     attacker.owner = owner;
     task.onTick(unit);
-    expect(task.children[0].target).toBe(enemy);
+    expect(task.children[0]?.target).toBe(enemy);
     task.children.length = 0;
     game.currentTick += 100;
     enemy.limboData = {};
@@ -216,6 +228,9 @@ test('small AC-13 lost victim and friendly attacker, search from last tile then 
 test('small AC-10 a far Area Guard drops the attacker and goes to the victim', () => {
     const { add, rolls, victim, hit } = scene();
     const near = add(1, 1, T.Infantry, 2), far = add(2, 1, T.Infantry, 3);
+    victim.getFoundation = () => ({ width: 2, height: 2 });
+    near.position.getMapPosition = () => ({ x: 128 + 256 + 563, y: 128 });
+    far.position.getMapPosition = () => ({ x: 128 + 256 + 564, y: 128 });
     rolls.push(66, 66);
     hit();
     expect(near.unitOrderTrait.getTasks()[0].getMission()).not.toBe(Mission.Move);
@@ -233,7 +248,7 @@ test('small AC-8 a unit with no threat value is no candidate', () => {
 });
 
 test('small AC-13 the best target decides, and a lost post ends in Area Guard', () => {
-    const { game, cells, add, attacker, hit } = scene();
+    const { game, cells, add, attacker, hit, draws } = scene();
     const unit = add(1);
     const close = add(2, 1, T.Vehicle, 1), best = add(3, 1, T.Vehicle, 12);
     close.owner = best.owner = attacker.owner;
@@ -251,9 +266,122 @@ test('small AC-13 the best target decides, and a lost post ends in Area Guard', 
     game.currentTick += 100;
     expect(task.onTick(unit)).toBeTrue();
     expect(unit.guardArea.tile).toBe(cells[4]);
-    task.post = undefined;
-    game.houseProduction.postFor = () => undefined;
+    expect(draws).toEqual([99, 2, 2]);
+});
+
+test('small AC-9 a lower overflow sets a minimum absent from the table', () => {
+    const { add, hit, sent } = scene();
+    [5, 5, 5, 5, 5, 5, 3, 9].forEach((v, i) => add(i + 1, v));
+    hit();
+    expect(sent).toEqual([1, 2, 3, 4, 5, 6, -1]);
+});
+
+for (const roll of [0, 66]) test('small AC-8 same tick dispatch subtracts queued target, roll ' + roll, () => {
+    const { game, attacker, add, hit, rolls, draws } = scene();
+    attacker.rules.threatPosed = 1;
+    const unit = add(1, 3);
+    unit.attackTrait.createAttackTask = AttackTrait.prototype.createAttackTask;
+    rolls.push(roll);
+    hit();
+    unit.attackTrait.currentTarget = { obj: { primaryWeapon: {} } };
+    add(2);
+    hit();
+    expect(draws).toEqual([99]);
+});
+
+test('small AC-10 vehicle uses GuardModeStray and the far walk follows the bridge', () => {
+    const { game, victim, attacker, rolls, add } = scene();
+    victim.type = T.Vehicle;
+    victim.isBuilding = () => false;
+    victim.onBridge = true;
+    const near = add(1, 1, T.Infantry, 2), far = add(2, 1, T.Infantry, 3);
+    far.position.getMapPosition = () => ({ x: 128 + 513, y: 128 });
+    rolls.push(66, 66);
+    game.houseProduction.respondToAttack(victim, attacker);
+    expect(near.unitOrderTrait.getTasks()[0].target).toBe(attacker);
+    expect(far.unitOrderTrait.getTasks()[0].toBridge).toBeTrue();
+});
+
+test('small AC-2 only the victim checks the alliance', () => {
+    const { game, victim, attacker, add, hit, draws } = scene();
+    game.isAlliedWithObject = (a: any, b: any) => a === victim && b === attacker;
+    add(1);
+    hit();
+    expect(draws).toEqual([]);
+});
+
+test('small AC-13 only the rescuing unit checks the alliance', () => {
+    const { game, attacker, add, hit, cells } = scene();
+    const unit = add(1);
+    hit();
+    game.isAlliedWithObject = (a: any, b: any) => a === unit && b === attacker;
+    game.houseProduction.postFor = () => cells[1];
+    const task = unit.unitOrderTrait.getTasks()[0];
+    task.onTick(unit);
+    expect(task.children[0].targetTile).toBe(cells[1]);
+});
+
+test('small AC-12 unstarted opportunity fire cannot overwrite the Rescue child attack', () => {
+    const { game, add, hit, attacker } = scene();
+    const unit = add(1);
+    unit.isUnit = () => true;
+    hit();
+    const task = unit.unitOrderTrait.getTasks()[0];
+    task.onTick(unit);
+    const trait: any = new AttackTrait(game.map.tiles, game.map.tileOccupation);
+    trait.shouldPassiveAcquire = () => false;
+    trait.currentTarget = { obj: task.children[0].target };
+    trait.opportunityFireTask = Object.assign(new Task(), {
+        onStart() { trait.currentTarget = undefined; }, onTick: () => true,
+    });
+    trait[NotifyTick.onTick](unit, game);
+    expect(trait.currentTarget?.obj).toBe(attacker);
+    expect(trait.opportunityFireTask).toBeUndefined();
+});
+
+for (const post of [true, false]) test('small AC-13 final draw and interrupted walk, post ' + post, () => {
+    const { game, add, attacker, hit, draws, cells } = scene();
+    const unit = add(1);
+    hit();
+    attacker.isDestroyed = true;
+    game.houseProduction.postFor = () => post ? cells[4] : undefined;
+    const task = unit.unitOrderTrait.getTasks()[0];
+    expect(task.onTick(unit)).toBeFalse();
+    task.children.length = 0;
+    if (post) {
+        const copy = task.duplicate();
+        game.houseProduction.postFor = () => undefined;
+        expect(copy.onTick(unit)).toBeFalse();
+        expect(copy.children[0].targetTile).toBe(cells[4]);
+        const fields = task.getSimulationFields();
+        task.arrived = false;
+        expect(task.getSimulationFields()).not.toEqual(fields);
+        task.arrived = true;
+    }
+    game.currentTick += 100;
     expect(task.onTick(unit)).toBeTrue();
+    expect(draws).toEqual(post ? [99, 2, 2, 2] : [99, 2, 2]);
+});
+
+for (const damage of [0, 1, -1]) test('small AC-1,3 one building response per blast, one more per ToProtect wound, damage ' + damage, () => {
+    const { game, victim, attacker, cells, sent } = scene();
+    game.gameOpts = {};
+    game.map.mapBounds = game.map;
+    game.map.getObjectsOnTile = () => [victim];
+    game.rules.combatDamage.maxDamage = 100;
+    game.houseProduction.respondToAttack = () => sent.push(1);
+    Object.assign(victim, { isAircraft: () => false, isOverlay: () => false, isTerrain: () => false,
+        invulnerableTrait: { isActive: () => false } });
+    victim.rules.toProtect = true;
+    victim.healthTrait.health = 50;
+    victim.healthTrait.healBy = () => sent.push(0);
+    const blast: any = new Warhead({ cellSpread: 1, percentAtMax: 1 } as any);
+    blast.canDamage = () => true;
+    blast.computeDamage = () => damage;
+    blast.detonate(game, damage < 0 ? -1 : 1, cells[0], 0, Coords.tile3dToWorld(.5, .5, 0),
+        0, undefined, { obj: victim }, { obj: attacker, weapon: { rules: {} } }, false, undefined,
+        undefined, false, false);
+    expect(sent).toEqual(damage < 0 ? [0, 0] : damage ? [1, -1, 1, -1, 1] : [1]);
 });
 
 test('small AC-14,15 timer changes the techno hash only when present', () => {

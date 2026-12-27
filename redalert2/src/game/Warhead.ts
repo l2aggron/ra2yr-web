@@ -68,7 +68,6 @@ interface GameObject {
     traits: { get(type: unknown): TiberiumTrait };
 }
 interface TechnoObject extends GameObject {
-    team?: { type: { whiner: boolean } };
     warpedOutTrait: WarpedOutTrait;
     invulnerableTrait: InvulnerableTrait;
     veteranTrait?: VeteranTrait;
@@ -450,23 +449,23 @@ export class Warhead {
         }
         return damage > 0 ? Math.floor(damage) : Math.ceil(damage);
     }
-    inflictDamage(damage: number, target: GameObject, weaponInfo: WeaponInfo | undefined, gameWorld: GameWorld, isDirectHit = false, preventPassengerEscape = false): boolean {
+    inflictDamage(damage: number, target: GameObject, weaponInfo: WeaponInfo | undefined, gameWorld: GameWorld, isDirectHit = false, preventPassengerEscape = false, buildingAnswered = false): boolean {
         const healthTrait = target.healthTrait!;
         if (damage === Number.POSITIVE_INFINITY) {
             damage = healthTrait.getHitPoints();
         }
         const hitPointsBefore = healthTrait.getHitPoints();
         const beforeLevel = healthTrait.level;
-        const attacker = gameWorld.isCampaign && target.isTechno() && weaponInfo?.obj;
+        const attacker = damage >= 0 && gameWorld.isCampaign && target.isTechno() && weaponInfo?.obj;
         // Building 0x4422BC runs before the common ReceiveDamage body, even on a fatal hit.
-        if (attacker && target.isBuilding()) gameWorld.houseProduction?.respondToAttack(target, attacker);
+        if (attacker && target.isBuilding() && !buildingAnswered) gameWorld.houseProduction?.respondToAttack(target, attacker);
         healthTrait.inflictDamage(damage, weaponInfo, gameWorld);
         if (attacker && healthTrait.health && healthTrait.getHitPoints() < hitPointsBefore) {
-            // 0x7027E9 needs damage state 1. Foot 0x4D749A also answers a threshold crossing.
+            // 0x7027E9 needs damage state 1. A ToProtect building asks here again, after its own call.
+            // Whiner alone never requests defence.
             if (target.rules.toProtect && beforeLevel === healthTrait.level) {
                 gameWorld.houseProduction?.respondToAttack(target, attacker);
             }
-            if ((target as TechnoObject).team?.type.whiner) gameWorld.houseProduction?.respondToAttack(target, attacker);
         }
         this.addHitAnger(target, weaponInfo?.obj, hitPointsBefore - healthTrait.getHitPoints(), gameWorld, weaponInfo?.weapon);
         gameWorld.traits.filter(NotifyAttack).forEach((trait: any) => {
@@ -850,6 +849,8 @@ export class Warhead {
                     damage = 0;
                 }
             }
+            const buildingAnswered = gameWorld.isCampaign && obj.isBuilding();
+            if (buildingAnswered && baseDamage >= 0 && sourceObj) gameWorld.houseProduction?.respondToAttack(obj, sourceObj);
             if (!damage)
                 continue;
             for (const distance of objectDistances.get(hitObject)!) {
@@ -898,7 +899,7 @@ export class Warhead {
                             }
                         }
                     }
-                    if (this.inflictDamage(finalDamage, obj, weaponInfo, gameWorld, !directHitTarget)) {
+                    if (this.inflictDamage(finalDamage, obj, weaponInfo, gameWorld, !directHitTarget, false, buildingAnswered)) {
                         break;
                     }
                     this.rockVehicle(obj, baseDamage, centerCoords);

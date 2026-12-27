@@ -1668,6 +1668,7 @@ function placed<T extends object>(obj: T, owner?: string): T {
 
 /** The Techno fields every techno row starts from (Techno.ts), fresh per instance. */
 const technoFields = () => ({
+    baseDefenseUntil: 200,
     transportReturnCell: tile(10, 12),
     guardMode: true,
     guardArea: { tile: tile(3, 4), onBridge: false },

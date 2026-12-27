@@ -5,6 +5,7 @@ import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { firingHouse, isFriendlyTarget, weaponShooter } from "@/game/WeaponTargeting";
 import { WeaponType } from "@/game/WeaponType";
 import { AttackTask } from "@/game/gameobject/task/AttackTask";
+import { Mission } from "@/game/type/Mission";
 import { HuntTask } from "@/game/gameobject/task/HuntTask";
 import { SideType } from "@/game/SideType";
 import { NotifyTick } from "@/game/gameobject/trait/interface/NotifyTick";
@@ -537,14 +538,15 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
                     (a.isUnit() &&
                         !a.unitOrderTrait.getTasks()[0]
                             .preventOpportunityFire) ||
-                    // An attack or a hunt (whose attack child shares this
+                    // Attack, Hunt or Rescue (whose attack children share this
                     // trait's attackState and currentTarget) first in the
                     // queue: drop the answer without running it. Cancel is a
                     // no-op on a task that never started, so the cancel branch
                     // would start it and its onStart/onEnd would overwrite the
                     // state the order's own attack fires from.
                     (a.unitOrderTrait.getTasks()[0] instanceof AttackTask ||
-                        a.unitOrderTrait.getTasks()[0] instanceof HuntTask
+                        a.unitOrderTrait.getTasks()[0] instanceof HuntTask ||
+                        a.unitOrderTrait.getTasks()[0].getMission() === Mission.Rescue
                         ? (this.opportunityFireTask = undefined)
                         : this.opportunityFireTask.cancel()),
                     this.opportunityFireTask)) {

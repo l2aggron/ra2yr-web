@@ -10,9 +10,9 @@ import { MoveTask } from './move/MoveTask';
 export class RescueTask extends Task {
     private nextScanTick = -1;
     private post?: Tile;
+    private arrived = false;
 
-    constructor(private readonly game: any, private target: any, private victim: any,
-        private lastTile: Tile = victim.tile) {
+    constructor(private readonly game: any, public target: any, private victim: any) {
         super();
         this.useChildTargetLines = true;
     }
@@ -22,12 +22,12 @@ export class RescueTask extends Task {
     }
 
     getSimulationFields(): number[] {
-        return [0x4ddf90, this.target?.id ?? -1, this.victim?.id ?? -1, this.lastTile.rx, this.lastTile.ry,
+        return [0x4ddf90, this.target?.id ?? -1, this.victim?.id ?? -1, Number(this.arrived),
             this.nextScanTick, this.post?.rx ?? -1, this.post?.ry ?? -1];
     }
 
     duplicate(): RescueTask {
-        const copy = new RescueTask(this.game, this.target, this.victim, this.lastTile);
+        const copy = new RescueTask(this.game, this.target, this.victim);
         copy.post = this.post;
         return copy;
     }
@@ -46,38 +46,36 @@ export class RescueTask extends Task {
         if (this.isCancelling()) return true;
         const game = this.game;
         if (this.children.length || game.currentTick < this.nextScanTick) return false;
-        if (this.victim) {
-            if (this.victim.isDestroyed || isInLimbo(this.victim)) {
-                this.lastTile = this.victim.tile ?? this.lastTile;
-                this.victim = undefined;
-            } else this.lastTile = this.victim.tile;
-        }
-        if (this.target && (this.target.isDestroyed || isInLimbo(this.target) || game.areFriendly(unit, this.target))) {
+        if (this.victim && (this.victim.isDestroyed || isInLimbo(this.victim))) this.victim = undefined;
+        if (this.target && (this.target.isDestroyed || isInLimbo(this.target) || game.isAlliedWithObject(unit, this.target))) {
             this.target = undefined;
         }
-        if (!this.target && !this.post) {
-            // Retail takes the best target of the map first, then measures it from the victim.
-            const found = greatestThreat(unit, game, 0, false, false, this.lastTile);
-            if (found && distance3(coordsOf(this.lastTile), coordsOf(found)) <
+        if (!this.target && !this.post && !this.arrived) {
+            const centre = this.victim?.tile ?? unit.tile;
+            const found = greatestThreat(unit, game, 0, false, false, centre);
+            if (found && distance3(coordsOf(centre), coordsOf(found)) <
                 unit.armedTrait.computeGuardScanRange() * 384) this.target = found;
         }
         const weapon = this.target && unit.attackTrait.selectWeaponVersus(unit, this.target, game, false, false, true);
+        let finished = false;
         if (weapon) {
             this.children.push(unit.attackTrait.createAttackTask(game, this.target, this.target.tile, weapon, {}));
         } else {
             this.target = undefined;
-            const arrived = !!this.post;
-            this.post ??= game.houseProduction.postFor(unit);
-            // Status 1: with no destination left the unit guards the cell it stands on, reached or not.
-            if (arrived || !this.post || unit.tile === this.post) {
+            if (this.arrived) {
                 unit.guardArea = { tile: unit.tile, onBridge: game.map.tileOccupation.getBridgeOnTile(unit.tile), housePost: true };
                 unit.guardMode = true;
-                return true;
+                finished = true;
+            } else {
+                this.post ??= game.houseProduction.postFor(unit);
+                if (this.post) {
+                    this.children.push(new MoveTask(game, this.post, !!game.map.tileOccupation.getBridgeOnTile(this.post)));
+                }
+                this.arrived = true;
             }
-            this.children.push(new MoveTask(game, this.post, !!game.map.tileOccupation.getBridgeOnTile(this.post)));
         }
         this.nextScanTick = game.currentTick + Math.trunc(game.rules.missionControl(Mission.Rescue).rate * 900)
             + game.generateRandomInt(0, 2);
-        return false;
+        return finished;
     }
 }
