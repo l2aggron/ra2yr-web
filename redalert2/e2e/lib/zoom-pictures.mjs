@@ -117,9 +117,11 @@ export function capture({ op, step = 0, wanted = 1, crop }) {
             const pan = { x: base.x + n / ((a ? zoom : wanted) * ratio), y: base.y };
             // GL y grows upward. Compensate for the clean camera's snap in
             // both axes so the two views have the same world-space centre.
-            const phase = value => {
+            // An odd size snaps to half a pixel (WorldScene.snapPanToDevicePixels).
+            const phase = (value, size) => {
                 const device = value * z * ratio;
-                return clean === wanted ? 0 : device - Math.round(device);
+                const centre = (size % 2) / 2;
+                return clean === wanted ? 0 : device - centre - Math.round(device - centre);
             };
             if (a) {
                 world.cameraPan.setPan({ ...pan });
@@ -129,7 +131,7 @@ export function capture({ op, step = 0, wanted = 1, crop }) {
                 }
             }
             world.updateCamera(pan, z);
-            const filter = a ? null : filtered(ctx, clean, wanted, phase(pan.x), -phase(pan.y));
+            const filter = a ? null : filtered(ctx, clean, wanted, phase(pan.x, rect.width), -phase(pan.y, rect.height));
             const render = a ? () => renderRect(false) : filter.draw;
             try {
                 if (op === 'cost') {

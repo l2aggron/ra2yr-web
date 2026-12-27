@@ -56,15 +56,27 @@ const SHADOW_CASTER_MARGIN = 1600;
  * positions -- touch centroids, zoomed pan deltas, clamped limits -- otherwise
  * cause tile seams in the shroud while scrolling.
  */
-function snapPanToDevicePixels(pan: {
+//
+// The camera looks at the centre of the viewport. With an odd number of device pixels that
+// centre is the middle of a pixel, so the pan has to end on half a pixel, or every tile edge
+// crosses pixel centres and the ground shows through the shroud as rows of dim dots.
+export function snapPanToDevicePixels(pan: {
     x: number;
     y: number;
-}, zoom: number): {
+}, zoom: number, viewport: {
+    width: number;
+    height: number;
+}): {
     x: number;
     y: number;
 } {
-    const snap = zoom * Renderer.activePixelRatio;
-    return { x: Math.round(pan.x * snap) / snap, y: Math.round(pan.y * snap) / snap };
+    const ratio = Renderer.activePixelRatio;
+    const snap = zoom * ratio;
+    const axis = (value: number, size: number) => {
+        const centre = (Math.round(size * ratio) % 2) / 2;
+        return (Math.round(value * snap - centre) + centre) / snap;
+    };
+    return { x: axis(pan.x, viewport.width), y: axis(pan.y, viewport.height) };
 }
 const ORIGIN = new THREE.Vector3(0, 0, 0);
 const UP = new THREE.Vector3(0, 1, 0);
@@ -218,7 +230,7 @@ export class WorldScene extends RenderableContainer {
         camera.translateZ(CAMERA_FAR * Coords.ISO_WORLD_SCALE);
         // Pan is expressed in zoom-1 screen pixels (matching the pan limits from
         // MapPanningHelper), so the translation must not depend on camera.zoom.
-        const { x: panX, y: panY } = snapPanToDevicePixels(pan, zoom);
+        const { x: panX, y: panY } = snapPanToDevicePixels(pan, zoom, this.viewport);
         translation.set(elements[0], elements[1], elements[2]);
         translation.multiplyScalar((panX * (camera.right - camera.left)) / this.viewport.width);
         camera.position.add(translation);
@@ -239,7 +251,7 @@ export class WorldScene extends RenderableContainer {
         x: number;
         y: number;
     } {
-        return snapPanToDevicePixels(this.cameraPan.getPan(), this.cameraZoom.getZoom());
+        return snapPanToDevicePixels(this.cameraPan.getPan(), this.cameraZoom.getZoom(), this.viewport);
     }
     create3DObject(): void {
         super.create3DObject();

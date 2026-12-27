@@ -303,3 +303,33 @@ describe('the ground lattice', () => {
         }
     });
 });
+
+// Task yr-desktop-scroll-artifacts, round 2026-12-27. A world rect of 1478x795 device pixels at a
+// 125% display scale left 4851 half-bright pixels in 42 rows on a covered map: the camera looks at
+// the centre of the rect, which for an odd size is the middle of a pixel, so a pan on whole pixels
+// put every tile edge on a pixel centre.
+describe('snapPanToDevicePixels', () => {
+    test('the tile lattice lands on whole device pixels for even and odd viewports', async () => {
+        const { snapPanToDevicePixels } = await import('@/engine/renderable/WorldScene');
+        const { Renderer } = await import('@/engine/gfx/Renderer');
+        const before = Renderer.activePixelRatio;
+        try {
+            for (const [ratio, zoom] of [[1, 1], [1.25, 19 / 18.75], [1.5, 23 / 22.5]]) {
+                Renderer.activePixelRatio = ratio;
+                for (const [width, height] of [[1478, 795], [1477, 796], [1477, 795], [1478, 796]]) {
+                    for (const pan of [{ x: 137.37, y: -55.19 }, { x: 0, y: 0 }, { x: 500.5, y: 1200.25 }]) {
+                        const drawn = snapPanToDevicePixels(pan, zoom, { width: width / ratio, height: height / ratio });
+                        // Device pixel of the lattice point 0: half the viewport minus the pan.
+                        for (const at of [width / 2 - drawn.x * zoom * ratio, height / 2 + drawn.y * zoom * ratio]) {
+                            expect(Math.abs(at - Math.round(at))).toBeLessThan(1e-6);
+                        }
+                        expect(Math.abs(drawn.x - pan.x) * zoom * ratio).toBeLessThanOrEqual(0.5 + 1e-6);
+                        expect(Math.abs(drawn.y - pan.y) * zoom * ratio).toBeLessThanOrEqual(0.5 + 1e-6);
+                    }
+                }
+            }
+        } finally {
+            Renderer.activePixelRatio = before;
+        }
+    });
+});
