@@ -837,6 +837,7 @@ const TABLE_REST: TraitCase[] = [
             { field: 'stage.timerDuration', stateKey: 'stageTimerDuration', mutate: (t) => bump(t.stage, 'timerDuration') },
             { field: 'delayStart', stateKey: 'delayStart', mutate: (t) => (t.delayStart = undefined) },
             { field: 'delayDuration', stateKey: 'delayDuration', mutate: (t) => bump(t, 'delayDuration') },
+            { field: 'cloakableByte', stateKey: 'cloakableByte', mutate: (t) => (t.cloakableByte = true) },
         ],
     },
     {

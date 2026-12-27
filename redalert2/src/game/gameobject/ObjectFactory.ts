@@ -167,7 +167,7 @@ export class ObjectFactory {
                 gameObject.traits.add(gameObject.disguiseTrait);
             }
             if (gameObject.rules.cloakable) {
-                gameObject.cloakableTrait = new CloakableTrait(gameObject, rulesIni.general.cloakDelay, rulesIni.general.cloakingStages);
+                gameObject.cloakableTrait = new CloakableTrait(gameObject, rulesIni.general.cloakDelay, rulesIni.general.cloakingStages, true);
                 gameObject.traits.add(gameObject.cloakableTrait);
             }
             if (gameObject.rules.sensors) {

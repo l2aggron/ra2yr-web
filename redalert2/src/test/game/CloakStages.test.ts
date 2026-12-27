@@ -51,7 +51,7 @@ function fakeUnit(cloakingSpeed: number, owner: any = { name: 'enemy' }) {
     return {
         name: 'SQD',
         owner,
-        rules: { cloakingSpeed, cloakable: true },
+        rules: { cloakingSpeed },
         inPlayfield: true,
         healthTrait: { health: 100, getHitPoints(): number { return this.health; } },
         zone: ZoneType.Ground,
@@ -164,7 +164,7 @@ describe('5.4i cloak (SPEC-CLK-27..29)', () => {
     test('AC-5 outside vehicle starts submerged and silently Cloaked', () => {
         const game = fakeGame();
         const unit = { ...fakeUnit(1), inPlayfield: false, submergibleTrait: new SubmergibleTrait() };
-        const trait = new CloakableTrait(unit, CLOAK_DELAY, STAGES);
+        const trait = new CloakableTrait(unit, CLOAK_DELAY, STAGES, true);
         trait[NotifySpawn.onSpawn](unit, game);
         expect(trait.isCloaked()).toBe(true);
         expect(unit.submergibleTrait.isSubmerged()).toBe(true);
@@ -177,8 +177,7 @@ describe('5.4i cloak (SPEC-CLK-27..29)', () => {
             const unit = fakeUnit(1);
             unit.inPlayfield = false;
             unit.isVehicle = () => vehicle;
-            unit.rules.cloakable = !vehicle;
-            const trait = new CloakableTrait(unit, CLOAK_DELAY, STAGES);
+            const trait = new CloakableTrait(unit, CLOAK_DELAY, STAGES, !vehicle);
             if (vehicle) trait[NotifyTick.onTick](unit, game);
             trait[NotifySpawn.onSpawn](unit, game);
             expect(trait.getCloakState()).toBe(CloakState.Uncloaked);
@@ -190,7 +189,6 @@ describe('5.4i cloak (SPEC-CLK-27..29)', () => {
         const game = fakeGame();
         const unit = fakeUnit(1);
         unit.inPlayfield = false;
-        unit.rules.cloakable = false;
         const trait = new CloakableTrait(unit, CLOAK_DELAY, STAGES, true);
         trait[NotifySpawn.onSpawn](unit, game);
         expect(trait.isCloaked()).toBe(true);

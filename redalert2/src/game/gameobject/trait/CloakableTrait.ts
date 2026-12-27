@@ -75,7 +75,7 @@ export class CloakableTrait {
     // TechnoClass+0x3D2: copied from the type's Cloakable (0x7353C0) and set by
     // the Cloak crate. A promotion does not set it.
     private cloakableByte: boolean;
-    constructor(gameObject: any, cloakDelayMinutes: number, cloakingStages: number, cloakableByte: boolean = !!gameObject.rules.cloakable) {
+    constructor(gameObject: any, cloakDelayMinutes: number, cloakingStages: number, cloakableByte: boolean = false) {
         this.cloakableByte = cloakableByte;
         this.gameObject = gameObject;
         this.cloakDelayMinutes = cloakDelayMinutes;
@@ -270,9 +270,9 @@ export class CloakableTrait {
      */
     getHash(): number {
         const stage = this.stage;
-        return fnv32a([this.state, stage.value, stage.step, stage.rate, stage.timerStart, stage.timerDuration, this.delayStart ?? -1, this.delayDuration]);
+        return fnv32a([this.state, stage.value, stage.step, stage.rate, stage.timerStart, stage.timerDuration, this.delayStart ?? -1, this.delayDuration, this.cloakableByte ? 1 : 0]);
     }
-    debugGetState(): Record<string, number> {
+    debugGetState(): Record<string, number | boolean> {
         const stage = this.stage;
         return {
             state: this.state,
@@ -283,6 +283,7 @@ export class CloakableTrait {
             stageTimerDuration: stage.timerDuration,
             delayStart: this.delayStart ?? -1,
             delayDuration: this.delayDuration,
+            cloakableByte: this.cloakableByte,
         };
     }
 }
