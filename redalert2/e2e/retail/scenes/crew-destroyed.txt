@@ -1,0 +1,16 @@
+# Who leaves a destroyed building, with what health and what order? Enemy tanks shoot each building at 1 hit point.
+seed 12345
+at 5 create yard GACNST 0 60 24
+at 5 create tank1 HTNK 1 65 25
+at 5 create barracks NAHAND 1 60 34
+at 5 create tank2 HTNK 0 65 35
+at 5 create neutral GACNST 0 60 42
+at 5 create tank3 HTNK 0 66 43
+at 6 health yard 1
+at 6 health barracks 1
+at 6 health neutral 1
+at 10 attack tank1 yard
+at 10 attack tank2 barracks
+at 10 attack tank3 neutral
+dump 6 400 1
+end 400

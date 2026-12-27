@@ -1,0 +1,15 @@
+# Who leaves a sold building? A yard, a barracks and a refinery of the player and of the computer are sold (mission 19).
+# The crew has no name in the scene, so the whole map is written: look for the infantry that appears.
+seed 12345
+at 5 create yard GACNST 0 60 24
+at 5 create barracks GAPILE 0 66 24
+at 5 create refinery GAREFN 0 60 32
+at 5 create reactor YAPOWR 1 70 30
+at 5 create yyard YACNST 1 60 40
+at 30 mission yard 19
+at 30 mission barracks 19
+at 30 mission refinery 19
+at 30 mission reactor 19
+at 30 mission yyard 19
+dump 6 300 1
+end 300
