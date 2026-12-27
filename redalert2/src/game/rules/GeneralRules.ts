@@ -59,6 +59,9 @@ export class GeneralRules {
     public aiMinorSuperReadyPercent = 0.8;
     // ceiling: stock values until the constructor defaults are traced.
     public fillEarliestTeamProbability = [100, 100, 100];
+    public baseDefenseDelay = .25;
+    public suspendDelay = 2;
+    public suspendPriority = 1;
     public placementDelay = 0.05;
     public prereqCategories = new Map<PrereqCategory, string[]>();
     // Retail [General] PrerequisiteProcAlternate: unit types that satisfy a
@@ -127,6 +130,8 @@ export class GeneralRules {
     // the cell value for its other readers.
     public closeEnoughLeptons: number = 0x280;
     public stray: number = 0x200;
+    /** [General] GuardModeStray, leptons (Rules+0x1724, asm:1075391-1075399). */
+    public guardModeStray: number = 0x200;
     public aiSafeDistance = 8; // Rules+0xD74, asm:1062327,1074314-1074321
     public relaxedStray: number = 0x200;
     public maxWaypointPathLength!: number;
@@ -270,6 +275,9 @@ export class GeneralRules {
         this.aiMinorSuperReadyPercent = X87Chop.toFloat32(ini.getDouble('AIMinorSuperReadyPercent', Math.fround(0.8)));
         const probability = ini.getNumberArray('FillEarliestTeamProbability');
         if (probability.length) this.fillEarliestTeamProbability = probability.map(Math.trunc);
+        this.baseDefenseDelay = ini.getDouble('BaseDefenseDelay', this.baseDefenseDelay);
+        this.suspendDelay = ini.getDouble('SuspendDelay', this.suspendDelay);
+        this.suspendPriority = ini.getNumber('SuspendPriority', this.suspendPriority);
         this.placementDelay = ini.getDouble('PlacementDelay', this.placementDelay);
         for (const key of ionClasses) {
             this.ionValues.set(key, ini.getNumberArray('AIIonCannon' + key + 'Value').map(Math.trunc));
@@ -315,6 +323,7 @@ export class GeneralRules {
         this.stray = Math.trunc(ini.getDouble('Stray', 2) * 256);
         this.aiSafeDistance = Math.trunc(ini.getNumber('AISafeDistance', 8));
         this.relaxedStray = Math.trunc(ini.getDouble('RelaxedStray', 2) * 256);
+        this.guardModeStray = Math.trunc(ini.getDouble('GuardModeStray', 2) * 256);
         this.cMisl = new MissileRules('CMisl').readIni(ini);
         this.crew = new CrewRules().readIni(ini);
         this.defaultMirageDisguises = ini.getArray('DefaultMirageDisguises');

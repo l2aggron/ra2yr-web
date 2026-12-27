@@ -589,8 +589,8 @@ export function missionOf(obj: TeamMember): Mission {
 }
 
 /** FootClass::CanBeRecruited 0x4DA230. The production count ignores the team's join exceptions. */
-export function canBeRecruited(obj: TeamMember, house: TeamHouse, game: TeamGame): boolean {
-    return obj.owner === house && !isInLimbo(obj) && !obj.team && obj.recruitableA
+export function canBeRecruited(obj: TeamMember, house: TeamHouse, game: TeamGame, defense = false): boolean {
+    return obj.owner === house && !isInLimbo(obj) && (!obj.team || (defense && obj.team.type.isBaseDefense)) && obj.recruitableA
         && game.rules.missionControl(missionOf(obj)).recruitable;
 }
 
@@ -876,9 +876,17 @@ export class Team {
     /**
      * +0x64/+0x6C: the suspend timer (SPEC-TEAM-25), from the constructor as the guard timer
      * (c:617169-617170). Its only writer is 0x6EC250, the house AI's suspension of low-priority
-     * teams (c:619814-619830, row 3.4d), so in the port only tests set it.
+     * teams (c:619814-619830), called by respondToAttack before recruitment.
      */
     suspendTimer: TeamTimer;
+
+    suspend(frames: number): void {
+        while (this.members.length) this.liberateMember(this.members[0]);
+        this.justAltered = true;
+        this.needsCount = true;
+        this.isSuspended = true;
+        this.suspendTimer = { start: this.game.currentTick, left: frames };
+    }
 
     /**
      * The constructor 0x6E8A90 (c:617150-617276): the flags of SPEC-TEAM-12, the team at the end

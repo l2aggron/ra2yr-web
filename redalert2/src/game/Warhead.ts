@@ -68,6 +68,7 @@ interface GameObject {
     traits: { get(type: unknown): TiberiumTrait };
 }
 interface TechnoObject extends GameObject {
+    team?: { type: { whiner: boolean } };
     warpedOutTrait: WarpedOutTrait;
     invulnerableTrait: InvulnerableTrait;
     veteranTrait?: VeteranTrait;
@@ -97,6 +98,7 @@ interface HealthTrait {
     healBy(amount: number, healer: GameObject | undefined, gameWorld: GameWorld): void;
 }
 interface GameObjectRules {
+    toProtect?: boolean;
     armor: ArmorType;
     warpable: boolean;
     immune: boolean;
@@ -166,6 +168,8 @@ interface WeaponInfo {
     destroyer?: GameObject;
 }
 interface GameWorld {
+    isCampaign?: boolean;
+    houseProduction?: { respondToAttack(victim: GameObject, attacker: GameObject): void };
     map: GameMap;
     alliances: AllianceManager;
     traits: TraitContainer;
@@ -452,7 +456,18 @@ export class Warhead {
             damage = healthTrait.getHitPoints();
         }
         const hitPointsBefore = healthTrait.getHitPoints();
+        const beforeLevel = healthTrait.level;
+        const attacker = gameWorld.isCampaign && target.isTechno() && weaponInfo?.obj;
+        // Building 0x4422BC runs before the common ReceiveDamage body, even on a fatal hit.
+        if (attacker && target.isBuilding()) gameWorld.houseProduction?.respondToAttack(target, attacker);
         healthTrait.inflictDamage(damage, weaponInfo, gameWorld);
+        if (attacker && healthTrait.health && healthTrait.getHitPoints() < hitPointsBefore) {
+            // 0x7027E9 needs damage state 1. Foot 0x4D749A also answers a threshold crossing.
+            if (target.rules.toProtect && beforeLevel === healthTrait.level) {
+                gameWorld.houseProduction?.respondToAttack(target, attacker);
+            }
+            if ((target as TechnoObject).team?.type.whiner) gameWorld.houseProduction?.respondToAttack(target, attacker);
+        }
         this.addHitAnger(target, weaponInfo?.obj, hitPointsBefore - healthTrait.getHitPoints(), gameWorld, weaponInfo?.weapon);
         gameWorld.traits.filter(NotifyAttack).forEach((trait: any) => {
             trait[NotifyAttack.onAttack](target, weaponInfo?.obj, gameWorld);

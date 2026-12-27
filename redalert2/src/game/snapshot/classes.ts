@@ -224,6 +224,7 @@ import { HoverBobTrait } from '@/game/gameobject/trait/HoverBobTrait';
 import { HoverHeading } from '@/game/gameobject/locomotor/HoverLocomotor';
 import { HoverLocomotor } from '@/game/gameobject/locomotor/HoverLocomotor';
 import { HoverMotion } from '@/game/gameobject/locomotor/HoverLocomotor';
+import { RescueTask } from '@/game/gameobject/task/RescueTask';
 import { HuntTask } from '@/game/gameobject/task/HuntTask';
 import { IdleActionTrait } from '@/game/gameobject/trait/IdleActionTrait';
 import { Infantry } from '@/game/gameobject/Infantry';
@@ -812,6 +813,7 @@ export const classes = new Map<string, Function>([
     ['HoverLocomotor', HoverLocomotor],
     ['HoverMotion', HoverMotion],
     ['HuntTask', HuntTask],
+    ['RescueTask', RescueTask],
     ['IdleActionTrait', IdleActionTrait],
     ['Infantry', Infantry],
     ['InfiltrateBuildingTask', InfiltrateBuildingTask],

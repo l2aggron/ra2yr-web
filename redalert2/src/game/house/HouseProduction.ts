@@ -19,6 +19,7 @@ import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
 import { SlaveMinerTrait } from "@/game/gameobject/trait/SlaveMinerTrait";
 import type { BaseNode } from "../MapHouses";
 import { chooseNode, isNodeBuilt, placeNode } from "./baseNodes";
+import { respondToAttack } from "./baseDefense";
 import { HouseFactory } from "./HouseFactory";
 
 const kinds = [ObjectType.Vehicle, ObjectType.Infantry, ObjectType.Aircraft];
@@ -54,6 +55,10 @@ export class HouseProduction {
     private readonly items = new Map<Building, HouseFactory>();
 
     constructor(private readonly game: Game) {}
+
+    respondToAttack(victim: any, attacker: any): void {
+        respondToAttack(this.game, victim, attacker);
+    }
 
     readonly nodes = new Map<Player, BaseNode[]>();
 

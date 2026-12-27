@@ -6,4 +6,5 @@
 // 22: AttackTask carries the drive onto a crushable target and the tick of its next try.
 // 23: both miner forms carry the workforce, boarding count and mobile return task.
 // 24: an undeploy task remembers that its order named an ore cell.
-export const STATE_VERSION = 24;
+// 25: campaign attackers carry a base defence deadline and responders can hold RescueTask.
+export const STATE_VERSION = 25;

@@ -1,4 +1,5 @@
 export class AiRules {
+    public computerBaseDefenseResponse = 3;
     public buildConst: string[] = [];
     private buildPower: string[] = [];
     private buildRefinery: string[] = [];
@@ -24,6 +25,7 @@ export class AiRules {
         return this.buildRefinery;
     }
     readIni(ini: any): AiRules {
+        this.computerBaseDefenseResponse = ini.getNumber("ComputerBaseDefenseResponse", this.computerBaseDefenseResponse);
         this.buildConst = ini.getArray("BuildConst");
         this.buildPower = ini.getArray("BuildPower");
         this.buildRefinery = ini.getArray("BuildRefinery");

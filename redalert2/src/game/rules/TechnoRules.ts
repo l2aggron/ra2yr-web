@@ -114,6 +114,7 @@ export class TechnoRules extends ObjectRules {
     declare unitRepair: boolean;
     declare unitReload: boolean;
     declare unitSell: boolean;
+    declare toProtect: boolean;
     declare isBaseDefense: boolean;
     // Retail YR Industrial Plant ([NAINDP] FactoryPlant=yes): per-category
     // purchase-price multipliers, default 1, stacking multiplicatively across
@@ -507,6 +508,7 @@ export class TechnoRules extends ObjectRules {
         this.unitRepair = this.ini.getBool("UnitRepair");
         this.unitReload = this.ini.getBool("UnitReload");
         this.unitSell = this.ini.getBool("UnitSell");
+        this.toProtect = this.ini.getBool("ToProtect");
         this.isBaseDefense = this.ini.getBool("IsBaseDefense");
         this.superWeapon = this.parseWeaponName(this.ini.getString("SuperWeapon"));
         this.chargedAnimTime = X87Chop.toFloat32(this.ini.getDouble("ChargedAnimTime"));

@@ -1678,6 +1678,7 @@ const technoFields = () => ({
 });
 
 const technoCases: FieldCase[] = [
+    { field: 'baseDefenseUntil', stateKey: 'fields.baseDefenseUntil', mutate: (t) => (t.baseDefenseUntil = 245) },
     { field: 'transportReturnCell rx', stateKey: 'fields.transportReturnCell', mutate: (t) => (t.transportReturnCell = tile(11, 12)) },
     { field: 'transportReturnCell ry', stateKey: 'fields.transportReturnCell', mutate: (t) => (t.transportReturnCell = tile(10, 13)) },
     { field: 'transportReturnCell (absent)', stateKey: 'fields.transportReturnCell', mutate: (t) => (t.transportReturnCell = undefined) },
