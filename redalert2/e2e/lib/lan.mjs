@@ -80,7 +80,7 @@ export async function closeLanPair(pair, name, { markAt = null, endAt = null, lo
     const sides = [pair?.host, pair?.guest].filter(Boolean);
     // Both at once: the cut counts back from each recording's end, which is its close.
     const closed = await Promise.all(sides.map(async (side) => {
-        const inner = await side.page.evaluate(() => [window.innerWidth, window.innerHeight]).catch(() => null);
+        const inner = await side.page.evaluate(() => [window.innerWidth, window.innerHeight, window.devicePixelRatio]).catch(() => null);
         await closeContext(side.context, { log });
         return { side, inner, closedAt: now() };
     }));

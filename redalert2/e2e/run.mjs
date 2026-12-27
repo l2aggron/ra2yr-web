@@ -172,7 +172,7 @@ async function runScenario(entry) {
                 }
             }
             booted = true;
-            inner = await page.evaluate(() => [window.innerWidth, window.innerHeight]);
+            inner = await page.evaluate(() => [window.innerWidth, window.innerHeight, window.devicePixelRatio]);
             const placed = await page.evaluate(() => [window.screenX, window.screenY]);
             log(`  window at ${placed.join(',')}, inner ${inner.join('x')}`);
             actionMark.at = null;

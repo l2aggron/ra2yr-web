@@ -271,12 +271,14 @@ async function resetProfileState(page) {
  * Playwright records the page's viewport (`window.inner*`, the window minus
  * Chromium's own chrome) scaled to fit the requested size and padded below --
  * so a 1366x768 recording of a 1366,768 window holds a 1352x674 frame scaled
- * by 1.0104 over a grey band. libvpx wants even dimensions.
+ * by 1.0104 over a grey band. It never scales up past the page's physical
+ * pixels: at a display scale of 1 the page stays 1:1 (measured on the laptop,
+ * 2026-12-27). libvpx wants even dimensions.
  */
-function canvasCrop(inner, size) {
-    const [innerW, innerH] = inner;
+export function canvasCrop(inner, size) {
+    const [innerW, innerH, dpr = Infinity] = inner;
     const [width, height] = size.split(',').map(Number);
-    const scale = Math.min(width / innerW, height / innerH);
+    const scale = Math.min(width / innerW, height / innerH, dpr);
     const even = (value) => Math.floor(value / 2) * 2;
     return `crop=${even(innerW * scale)}:${even(innerH * scale)}:0:0`;
 }
