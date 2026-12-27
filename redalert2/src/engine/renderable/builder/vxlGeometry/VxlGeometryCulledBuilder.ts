@@ -1,4 +1,5 @@
 import { BufferGeometryUtils } from "@/engine/gfx/BufferGeometryUtils";
+import { voxelNormal } from "@/data/vxl/normals";
 import * as THREE from 'three';
 export class VxlGeometryCulledBuilder {
     build(e: any) {
@@ -18,7 +19,7 @@ export class VxlGeometryCulledBuilder {
         let T = 0;
         for (let E = 0, r = a.length; E < r; E++) {
             const v = a[E];
-            const b = y[Math.min(a[E].normalIndex, y.length - 1)];
+            const b = voxelNormal(y, a[E].normalIndex);
             const e = new Array(l);
             for (let t = 0, i = 3 * l; t < i; t += 3) {
                 if (!n.get(v.x + c[t], v.y + c[t + 1], v.z + c[t + 2])) {

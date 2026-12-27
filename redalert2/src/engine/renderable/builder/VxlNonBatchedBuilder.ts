@@ -42,7 +42,7 @@ export class VxlNonBatchedBuilder extends VxlBuilder {
         frameCount: number;
     }>;
     private lastHvaFrame: number = 0;
-    constructor(vxlFile: VxlFile, palette: Palette, hvaFile: HvaFile | null, vxlGeometryPool: VxlGeometryPool, parent: THREE.Camera) {
+    constructor(vxlFile: VxlFile, palette: Palette, hvaFile: HvaFile | null, vxlGeometryPool: VxlGeometryPool, parent: THREE.Camera, private shadeTable: THREE.Texture) {
         super(parent);
         this.vxlFile = vxlFile;
         this.hvaFile = hvaFile;
@@ -54,6 +54,7 @@ export class VxlNonBatchedBuilder extends VxlBuilder {
     createVxlMeshes(): Map<string, THREE.Mesh> {
         const paletteTexture = TextureUtils.textureFromPalette(this.palette);
         const material = this.material = new PalettePhongMaterial({
+            shadeTable: this.shadeTable,
             palette: paletteTexture,
             vertexColors: true,
         });

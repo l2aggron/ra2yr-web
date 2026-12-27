@@ -61,6 +61,7 @@ function buildTurret(opacity = 1) {
         { sections: [{ getMatrix: (index: number) => matrices[index], matrices }] } as any,
         { get: () => new THREE.BufferGeometry() } as any,
         { rotation: { y: 0 } } as any,
+        new THREE.Texture(),
     );
     builder.setOpacity(opacity);
     builder.build();

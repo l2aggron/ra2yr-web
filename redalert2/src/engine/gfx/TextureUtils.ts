@@ -1,3 +1,4 @@
+import type { VplFile } from "@/data/VplFile";
 import { RgbaBitmap } from "../../data/Bitmap";
 import { Palette } from "../../data/Palette";
 import { fnv32a } from "../../util/math";
@@ -5,6 +6,15 @@ import { CanvasUtils } from "./CanvasUtils";
 import { PalDrawable } from "./drawable/PalDrawable";
 import * as THREE from 'three';
 class TextureUtilsClass {
+    static textureFromVpl(file: VplFile): THREE.DataTexture {
+        const texture = new THREE.DataTexture(file.table, 256, 32, THREE.RedFormat, THREE.UnsignedByteType);
+        texture.minFilter = texture.magFilter = THREE.NearestFilter;
+        texture.generateMipmaps = false;
+        texture.colorSpace = THREE.NoColorSpace;
+        texture.unpackAlignment = 1;
+        texture.needsUpdate = true;
+        return texture;
+    }
     static cache = new Map<number, THREE.Texture>();
     static textureFromPalette(palette: Palette): THREE.Texture {
         const hash = palette.hash;

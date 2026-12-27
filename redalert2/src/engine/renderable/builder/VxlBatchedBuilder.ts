@@ -31,7 +31,7 @@ export class VxlBatchedBuilder extends VxlBuilder {
     }>;
     private lastHvaFrame: number = 0;
     private extraLight: any;
-    constructor(vxlFile: VxlFile, hvaFile: HvaFile | undefined, palettes: Palette[], palette: Palette, vxlGeometryPool: any, camera: any) {
+    constructor(vxlFile: VxlFile, hvaFile: HvaFile | undefined, palettes: Palette[], palette: Palette, vxlGeometryPool: any, camera: any, private shadeTable: THREE.Texture) {
         super(camera);
         this.vxlFile = vxlFile;
         this.hvaFile = hvaFile;
@@ -116,6 +116,7 @@ export class VxlBatchedBuilder extends VxlBuilder {
         }
         else {
             material = new PalettePhongMaterial({
+                shadeTable: this.shadeTable,
                 palette: texture,
                 paletteCount: this.palettes.length,
                 vertexColors: true,

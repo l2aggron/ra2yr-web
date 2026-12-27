@@ -23,7 +23,7 @@ function stage(batch: boolean, aircraft = false, consideredAircraft = true, noSh
     const root = new THREE.Group();
     root.position.set(35, 700, 22);
     const palette = { hash: 1 } as any;
-    const factory = new VxlBuilderFactory({ get: (s: typeof sections[number]) => s.geometry } as any, batch, new THREE.Camera());
+    const factory = new VxlBuilderFactory({ get: (s: typeof sections[number]) => s.geometry } as any, batch, new THREE.Camera(), new THREE.Texture());
     const matrices = [new THREE.Matrix4(), new THREE.Matrix4().makeTranslation(0, 0, 10)];
     const hva = { sections: sections.map(() => ({ matrices, getMatrix: (i: number) => matrices[i] })) };
     const body = factory.create({ sections } as any, hva as any, [palette], palette) as import("@/engine/renderable/builder/VxlBatchedBuilder").VxlBatchedBuilder | import("@/engine/renderable/builder/VxlNonBatchedBuilder").VxlNonBatchedBuilder;

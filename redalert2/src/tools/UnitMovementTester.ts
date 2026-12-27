@@ -212,7 +212,7 @@ export class UnitMovementTester {
         catch (e) {
             console.warn('[UnitMovementTester] Failed to spawn buildings:', e);
         }
-        const vxlFactory = new VxlBuilderFactory(new VxlGeometryPool(new VxlGeometryCache(null, null)), false, worldScene.camera);
+        const vxlFactory = new VxlBuilderFactory(new VxlGeometryPool(new VxlGeometryCache(null, null)), false, worldScene.camera, Engine.getShadeTable());
         const renderableFactory = new RenderableFactory(new BoxedVar(player) as any, unitSelection as any, alliances as any, rules as any, art as any, mapRenderable as any, imageFinder as any, Engine.getPalettes() as any, Engine.getVoxels() as any, Engine.getVoxelAnims() as any, theater as any, worldScene.camera as any, lighting, lightingDirector as any, new BoxedVar(false) as any, new BoxedVar(false) as any, new BoxedVar(1) as any, null as any, new Strings({ TXT_PRIMARY: "Primary" }) as any, new BoxedVar(FlyerHelperMode.Selected) as any, new BoxedVar(false) as any, vxlFactory as any, new Map() as any, false, false, () => game.currentTick);
         const renderableManager = (this.renderableManager = new RenderableManager(world, worldScene, worldScene.camera as any, renderableFactory));
         renderableManager.init();

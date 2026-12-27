@@ -57,7 +57,7 @@ function build(opts: { hva?: boolean } = {}) {
         : { sections: [{ getMatrix: (i: number) => matrices[i], matrices }] } as any;
     const builder = new VxlBatchedBuilder(
         { sections: [section] } as any, hva, [palette], palette,
-        { get: () => new THREE.BoxGeometry(1, 1, 1) } as any, { rotation: { y: 0 } } as any);
+        { get: () => new THREE.BoxGeometry(1, 1, 1) } as any, { rotation: { y: 0 } } as any, new THREE.Texture());
     const root = builder.build();
     root.updateMatrixWorld(true); // one forced pass at build
     return { builder, root, mesh: builder.getSection('prop') as any };
@@ -152,7 +152,7 @@ describe('VxlBatchedBuilder material transparency', () => {
         const builder = new VxlBatchedBuilder(
             { sections: [{ name: 's', transfMatrix: new THREE.Matrix4(), scaleHvaMatrix: (m: any) => m }] } as any,
             undefined, [palette], palette,
-            { get: () => new THREE.BoxGeometry(1, 1, 1) } as any, { rotation: { y: 0 } } as any);
+            { get: () => new THREE.BoxGeometry(1, 1, 1) } as any, { rotation: { y: 0 } } as any, new THREE.Texture());
         builder.setOpacity(0.5);
         builder.build();
         expect((builder.getSection('s') as any).material.transparent).toBe(true);

@@ -1,4 +1,5 @@
 import { BufferGeometryUtils } from "@/engine/gfx/BufferGeometryUtils";
+import { voxelNormal } from "@/data/vxl/normals";
 import * as THREE from 'three';
 class VxlGeometryMonotoneBuilder {
     build(e, t = false) {
@@ -137,7 +138,7 @@ class VxlGeometryMonotoneBuilder {
                 (h[g++] = 0),
                 t ||
                     ((p = p.value % 256),
-                        (p = o[Math.min(p, o.length - 1)]),
+                        (p = voxelNormal(o, p)),
                         (c[d++] = p.x),
                         (c[d++] = p.y),
                         (c[d++] = p.z));

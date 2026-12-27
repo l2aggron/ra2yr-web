@@ -181,7 +181,7 @@ export class WorldView {
         debugRoot.gasCloudRenderable = gasCloudRenderable;
         this.disposables.add(gasCloudRenderable);
         const useInstancing = this.renderer.supportsInstancing?.() ?? false;
-        const vxlBuilderFactory = new VxlBuilderFactory(this.vxlGeometryPool, useInstancing, worldScene.camera);
+        const vxlBuilderFactory = new VxlBuilderFactory(this.vxlGeometryPool, useInstancing, worldScene.camera, Engine.getShadeTable());
         const renderableFactory = new RenderableFactory(localPlayer, this.game.getUnitSelection(), this.game.alliances, this.game.rules, this.game.art, mapRenderable, imageFinder, palettes, voxels, voxelAnims, theater, worldScene.camera, lighting, lightingDirector as any, this.runtimeVars.debugWireframes, this.runtimeVars.debugText, this.game.speed, worldSound, this.strings, this.generalOptions.flyerHelper, this.generalOptions.hiddenObjects, vxlBuilderFactory, this.buildingImageDataCache, true, useInstancing, () => this.game.currentTick, this.game.isCampaign ? this.game.playerList.getAll() : undefined);
         const renderableManager = new RenderableManager(this.game.getWorld(), worldScene, worldScene.camera as any, renderableFactory);
         renderableManager.init();

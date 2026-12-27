@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { paletteShaderLib } from '@/engine/gfx/material/paletteShaderLib';
+import { voxelShadeVertex } from "./voxelShade";
+
 interface PalettePhongMaterialParameters extends THREE.MeshPhongMaterialParameters {
+    shadeTable?: THREE.Texture;
     palette?: THREE.Texture;
     paletteCount?: number;
     paletteOffset?: number;
@@ -17,13 +20,23 @@ const shaderMaterial: ShaderMaterial = {
     uniforms: THREE.UniformsUtils.merge([
         THREE.ShaderLib.phong.uniforms,
         paletteShaderLib.uniforms,
+        { shadeTable: { value: null } },
     ]),
     vertexShader: THREE.ShaderChunk.meshphong_vert
-        .replace("#include <common>", "#include <common>\n" + paletteShaderLib.instanceParsVertex)
+        .replace("#include <common>", "#include <common>\n" + paletteShaderLib.instanceParsVertex + "varying float vVoxelShade;")
+        .replace("#include <defaultnormal_vertex>", "#include <defaultnormal_vertex>" + voxelShadeVertex)
         .replace("void main() {", "void main() {\n" + paletteShaderLib.instanceVertex),
     fragmentShader: THREE.ShaderChunk.meshphong_frag
-        .replace("#include <common>", "#include <common>\n" + paletteShaderLib.paletteColorParsFrag)
-        .replace("#include <color_fragment>", "#include <color_fragment>\n" + paletteShaderLib.paletteColorFrag)
+        .replace("#include <common>", "#include <common>\n" + paletteShaderLib.paletteColorParsFrag + `
+uniform sampler2D shadeTable;
+varying float vVoxelShade;
+`)
+        .replace("#include <color_fragment>", "#include <color_fragment>\n" + paletteShaderLib.paletteColorFrag.replace(
+            "paletteColorIndex = vColor.r;", `
+  float index = floor(vColor.r * 255.0 + 0.5);
+  vec2 uvTable = (vec2(index, vVoxelShade) + 0.5) / vec2(256.0, 32.0);
+  float shaded = texture2D(shadeTable, uvTable).r;
+  paletteColorIndex = (floor(shaded * 255.0 + 0.5) + 0.5) / 256.0;`))
         .replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\n" + paletteShaderLib.paletteFullLightFragment)
         // See PaletteBasicMaterial: the output encode is dropped, not wrapped.
         .replace("#include <colorspace_fragment>", paletteShaderLib.paletteOutputFrag),
@@ -35,9 +48,10 @@ export class PalettePhongMaterial extends THREE.MeshPhongMaterial {
     public vertexShader: string;
     public fragmentShader: string;
     constructor(parameters: PalettePhongMaterialParameters = {}) {
-        const { palette, paletteCount, paletteOffset, extraLight, ...materialParams } = parameters;
+        const { shadeTable, palette, paletteCount, paletteOffset, extraLight, ...materialParams } = parameters;
         super(materialParams);
         this.uniforms = THREE.UniformsUtils.clone(shaderMaterial.uniforms);
+        if (shadeTable) this.uniforms.shadeTable.value = shadeTable;
         if (palette) {
             this.palette = palette;
         }
@@ -84,6 +98,7 @@ export class PalettePhongMaterial extends THREE.MeshPhongMaterial {
         this.vertexShader = source.vertexShader;
         this.uniforms = THREE.UniformsUtils.clone(source.uniforms);
         this.palette = source.palette;
+        this.uniforms.shadeTable.value = source.uniforms.shadeTable.value;
         return this;
     }
 }

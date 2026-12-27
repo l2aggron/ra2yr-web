@@ -72,7 +72,8 @@ export class VxlGeometryCache {
         return VxlGeometryCache.cacheFilePrefix + modPrefix + filename.replace('.vxl', '') + '_' + vxlName;
     }
     getModPrefix(): string {
-        return this.activeMod ? this.activeMod + '#' : '#';
+        // v2 stores corrected VXL normals, including the zero sentinel.
+        return 'v2#' + (this.activeMod ?? '') + '#';
     }
     clear(): void {
         this.geometries.forEach((geometry) => {

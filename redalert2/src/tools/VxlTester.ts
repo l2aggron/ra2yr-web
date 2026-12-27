@@ -1,5 +1,6 @@
 import { Palette } from '../data/Palette';
 import { VxlFile } from '../data/VxlFile';
+import { Engine } from '../engine/Engine';
 import { Renderer } from '../engine/gfx/Renderer';
 import { WorldScene } from '../engine/renderable/WorldScene';
 import { VxlNonBatchedBuilder } from '../engine/renderable/builder/VxlNonBatchedBuilder';
@@ -62,7 +63,7 @@ class VxlWrapper implements Renderable {
     private builder: VxlNonBatchedBuilder;
     private wrapper: THREE.Object3D;
     constructor(vxlFile: VxlFile, hvaFile: any | undefined, palette: Palette, vxlGeometryPool: VxlGeometryPool, camera: THREE.Camera) {
-        this.builder = new VxlNonBatchedBuilder(vxlFile, palette, hvaFile ?? null, vxlGeometryPool, camera);
+        this.builder = new VxlNonBatchedBuilder(vxlFile, palette, hvaFile ?? null, vxlGeometryPool, camera, Engine.getShadeTable());
         this.wrapper = new THREE.Object3D();
     }
     get3DObject(): THREE.Object3D {

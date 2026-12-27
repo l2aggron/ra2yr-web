@@ -105,17 +105,7 @@ varying vec3 vInstanceExtraLight;
   vec3 vxlCellLight = extraLight.rgb;
   #endif
 
-  float vxlDotNL = 0.0;
-  #if ( NUM_DIR_LIGHTS > 0 )
-  vxlDotNL = saturate( dot( geometryNormal, normalize( directionalLights[ 0 ].direction ) ) );
-  #endif
-
-  // Retail voxel shading (CNCMaps VxlRenderer: Ambient 0.8, Diffuse 1.3):
-  // palette byte x (0.8 + 1.3*dotNL), then the per-cell map/lamp light
-  // (vxlCellLight = Lighting.compute for the occupied tile), all in the
-  // palette's stored-byte domain. This REPLACES the stock Phong result:
-  // retail voxels are diffuse-only with no specular highlight.
-  reflectedLight.directDiffuse = ( 0.8 + 1.3 * vxlDotNL ) * vxlCellLight * material.diffuseColor;
+  reflectedLight.directDiffuse = vxlCellLight * material.diffuseColor;
   reflectedLight.indirectDiffuse = vec3( 0.0 );
   reflectedLight.directSpecular = vec3( 0.0 );
   reflectedLight.indirectSpecular = vec3( 0.0 );

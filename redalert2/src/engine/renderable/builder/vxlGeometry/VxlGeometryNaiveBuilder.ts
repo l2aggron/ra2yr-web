@@ -1,3 +1,4 @@
+import { voxelNormal } from "@/data/vxl/normals";
 import * as THREE from 'three';
 import { BufferGeometryUtils } from '@/engine/gfx/BufferGeometryUtils';
 export class VxlGeometryNaiveBuilder {
@@ -37,7 +38,7 @@ export class VxlGeometryNaiveBuilder {
         const normalTable = vxl.getNormals();
         for (let i = 0; i < voxels.length; i++) {
             const offset = i * vertexCount * 3;
-            const normal = normalTable[Math.min(voxels[i].normalIndex, normalTable.length - 1)];
+            const normal = voxelNormal(normalTable, voxels[i].normalIndex);
             for (let j = 0; j < 3 * vertexCount; j += 3) {
                 normals[offset + j] = normal.x;
                 normals[offset + j + 1] = normal.y;

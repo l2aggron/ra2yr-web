@@ -1,4 +1,10 @@
 import { Vector3 } from 'three';
+const zeroNormal = new Vector3();
+
+export function voxelNormal(table: Vector3[], index: number): Vector3 {
+    return index >= 253 ? zeroNormal : table[Math.min(index, table.length - 1)];
+}
+
 export const normals1: Vector3[] = [
     new Vector3(0.54946297, -183e-6, -0.835518),
     new Vector3(0.00014400001, 0.54940403, -0.83555698),
@@ -363,7 +369,7 @@ export const normals4: Vector3[] = [
     new Vector3(0.518246, -0.28489101, 0.80638599),
     new Vector3(0.493451, -0.066532999, 0.86722499),
     new Vector3(-0.328188, 0.140251, 0.93414301),
-    new Vector3(0.328188, 0.140251, 0.93414301),
+    new Vector3(-0.328188, 0.140251, 0.93414301),
     new Vector3(-0.328188, 0.140251, 0.93414301),
     new Vector3(-0.328188, 0.140251, 0.93414301),
     new Vector3(-0.328188, 0.140251, 0.93414301),

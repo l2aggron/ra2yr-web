@@ -6,6 +6,9 @@ import { Palette } from '../data/Palette';
 import { Theater } from './Theater';
 import { TheaterType } from './TheaterType';
 import { version as appVersion } from '../version';
+import { VplFile } from "../data/VplFile";
+import { TextureUtils } from "./gfx/TextureUtils";
+import type { DataTexture } from "three";
 import { VirtualFileSystem } from '../data/vfs/VirtualFileSystem';
 import { RealFileSystem } from '../data/vfs/RealFileSystem';
 import { LazyResourceCollection } from './LazyResourceCollection';
@@ -235,6 +238,8 @@ export class Engine {
         return rfsInstance;
     }
     static async initVfs(rfsInstance: RealFileSystem | undefined, logger: VfsLogger): Promise<VirtualFileSystem> {
+        this.shadeTable?.dispose();
+        this.shadeTable = undefined;
         this.vfs = new VirtualFileSystem(rfsInstance, logger);
         this.iniFiles.setVfs(this.vfs);
         this.palettes.setVfs(this.vfs);
@@ -507,6 +512,11 @@ export class Engine {
     }
     static getImages(): LazyResourceCollection<ShpFile> {
         return this.images;
+    }
+    private static shadeTable?: DataTexture;
+    static getShadeTable(): DataTexture {
+        if (!this.vfs) throw new Error("Cannot open voxels.vpl before VFS initialization");
+        return this.shadeTable ??= TextureUtils.textureFromVpl(new VplFile(this.vfs.openFile("voxels.vpl").getBytes()));
     }
     static getVoxels(): LazyResourceCollection<VxlFile> {
         return this.voxels;

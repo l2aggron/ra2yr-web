@@ -95,7 +95,7 @@ export class InfantryTester {
         const uiAnimationLoop = (this.uiAnimationLoop = new UiAnimationLoop(renderer));
         uiAnimationLoop.start();
         this.worldScene = worldScene;
-        this.vxlBuilderFactory = new VxlBuilderFactory(new VxlGeometryPool(new VxlGeometryCache(null, null)), false, worldScene.camera);
+        this.vxlBuilderFactory = new VxlBuilderFactory(new VxlGeometryPool(new VxlGeometryCache(null, null)), false, worldScene.camera, Engine.getShadeTable());
         this.addGrid();
         this.syncState();
     }
