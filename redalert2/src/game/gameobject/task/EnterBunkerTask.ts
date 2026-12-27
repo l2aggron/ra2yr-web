@@ -44,6 +44,8 @@ function hasLiveMove(task: Task): boolean {
 const REPAIR_INTERVAL = 15;
 
 // Once the pad has cleared, retail drives a fixed track even if another unit arrives.
+// ceiling: a Stop, or the loss of the bunker, in the middle of the drive can leave two vehicles on one cell until the
+// next move order; scatter the tank there if it shows.
 export class BunkerDriveTask extends MoveTask {
     protected override ignoredBlockersFor(unit: Unit) {
         const ignored = [...(super.ignoredBlockersFor(unit) ?? [])];
