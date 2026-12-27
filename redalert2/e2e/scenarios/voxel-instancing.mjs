@@ -553,6 +553,9 @@ export async function run({ page, config, expect, table, section, log }) {
     await caption(page, 'voxel-instancing (instancing ON)\nAC-29: HVA animation under instancing:'
         + ' Gattling Tank, Spy Plane, Siege Chopper');
     const hvaBefore = await hvaMatrices(page);
+    // The Gattling's turret file has two frames, posed by the shot counter (SPEC-VXLANIM-13). An idle
+    // tank keeps its frame, so step that counter: only the renderer reads it.
+    await page.evaluate(() => { window.__e2eCast.hva[0].gattlingTrait.barrelCounter++; });
     await page.waitForTimeout(3000);
     const hvaAfter = await hvaMatrices(page);
     table('  HVA-animated meshes', hvaAfter.map((row) => ({ name: row.name, animated: row.animated, frames: row.frames })),
@@ -561,7 +564,7 @@ export async function run({ page, config, expect, table, section, log }) {
         'AC-29: at least one unit holds a multi-frame HVA animation', hvaAfter);
     const moved = hvaAfter.filter((row, i) => row.matrices.some((m, j) => m !== hvaBefore[i].matrices[j]));
     expect(moved.length > 0,
-        'AC-29: an animated section matrix CHANGED over 3 s (the animation advances under instancing)',
+        'AC-29: an animated section matrix follows its frame counter under instancing',
         { sections: hvaAfter.map((row) => [row.name, row.sections, row.rotors]), moved: moved.map((row) => row.name), before: hvaBefore.map((r) => r.matrices.length), unchanged: hvaAfter.map((r) => r.name) });
 
     section('AC-29..32: translucent voxels overlapping');
