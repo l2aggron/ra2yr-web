@@ -121,7 +121,7 @@ test('AC-7 two empty seats follow the gunner', () => {
         .map(p => p.slot)).toEqual([0, 3, 4]);
 });
 test('AC-8 ammo follows the scale even on a vehicle', () => {
-    expect(frames({ ...actor('ORCA'), ammo: 2 })).toEqual([12, 12]);
+    expect(frames({ ...actor('ORCA'), ammo: 2 })).toEqual([13, 13]);
     expect(frames({ ...actor('ORCA'), ammo: 0 })).toEqual([]);
     expect(frames({ ...actor('MOD', ObjectType.Aircraft), ammo: 2 })).toEqual([]);
 });

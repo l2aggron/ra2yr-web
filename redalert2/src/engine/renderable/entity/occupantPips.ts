@@ -46,8 +46,17 @@ export interface PipSource {
     absorbTrait?: { units: { length: number } };
 }
 
-// ShpFile skips empty frame 12 in pips.shp and pips2.shp, so retail frame 13 is image 12.
-export const AMMO_IMAGE = 12;
+/** Retail frame of the ammo bar in pips2.shp (asm:1341049). */
+export const AMMO_IMAGE = 13;
+
+/**
+ * The image of a retail pip frame. conqmd.mix has the purple man at frame 12; the sheets of
+ * conquer.mix lack him, so there every later frame sits one lower.
+ */
+export const pipImage = (file: { numImages: number }, frame: number, yrImages: number): number =>
+    frame > 12 && file.numImages < yrImages ? frame - 1 : frame;
+export const YR_PIPS_IMAGES = 21;
+export const YR_PIPS2_IMAGES = 19;
 
 export function selectionPips(object: PipSource, opaque: boolean): Pip[] {
     const { rules, garrisonTrait, absorbTrait, mindControllerTrait, harvesterTrait } = object;

@@ -1,6 +1,6 @@
 import { unbox, BoxedVar } from "@/util/BoxedVar";
 import type { Player } from "@/game/Player";
-import { AMMO_IMAGE, samePips, selectionPips, type Pip, type PipSource } from "@/engine/renderable/entity/occupantPips";
+import { AMMO_IMAGE, pipImage, YR_PIPS_IMAGES, YR_PIPS2_IMAGES, samePips, selectionPips, type Pip, type PipSource } from "@/engine/renderable/entity/occupantPips";
 import { PERSON_EMPTY_PIP } from "@/game/type/PipIndex";
 import { buildingSelectionBoxSegments } from '@/engine/renderable/entity/buildingSelectionBox';
 import { TextureAtlas } from '../../gfx/TextureAtlas';
@@ -31,10 +31,10 @@ const SELECTION_LEVEL_MAP: Record<number, SelectionLevel> = {
     4: SelectionLevel.Selected,
     5: SelectionLevel.Selected,
 };
-const HEALTH_LEVEL_TO_IMAGE = new Map<HealthLevel, number>()
-    .set(HealthLevel.Green, 15)
-    .set(HealthLevel.Yellow, 16)
-    .set(HealthLevel.Red, 17);
+export const HEALTH_LEVEL_TO_IMAGE = new Map<HealthLevel, number>()
+    .set(HealthLevel.Green, 16)
+    .set(HealthLevel.Yellow, 17)
+    .set(HealthLevel.Red, 18);
 interface SpriteGeometryConfig {
     texture: THREE.Texture;
     textureArea: {
@@ -136,6 +136,10 @@ export class PipOverlay {
     private static pipBrdFile: any;
     private static pipsFile: any;
     private static pips2File: any;
+    /** Retail frames: health 16..18 (0x6F64A0), veteran 14 and elite 15 (0x70A990). */
+    private static pipsImage(frame: number): any {
+        return PipOverlay.pipsFile.getImage(pipImage(PipOverlay.pipsFile, frame, YR_PIPS_IMAGES));
+    }
     private audioVisualRules: any;
     private gameObject: GameObject;
     private viewer: Player | BoxedVar<Player> | undefined;
@@ -387,7 +391,7 @@ export class PipOverlay {
         if (healthImageIndex === undefined) {
             throw new Error(`Unhandled health level "${healthLevel}"`);
         }
-        const healthPipImage = PipOverlay.pipsFile.getImage(healthImageIndex);
+        const healthPipImage = PipOverlay.pipsImage(healthImageIndex);
         const maxPips = Math.floor((borderImage.width - 2 * BORDER_WIDTH) / healthPipImage.width);
         const currentPips = Math.max(1, Math.floor((health / 100) * maxPips));
         const healthGeoCacheKey = `${isVehicle ? 1 : 0}_${currentPips}`;
@@ -446,7 +450,7 @@ export class PipOverlay {
     }
     private createUnitHealthTexture(isVehicle: boolean): THREE.Texture {
         const borderImage = PipOverlay.pipBrdFile.getImage(isVehicle ? 0 : 1);
-        const pipWidth = PipOverlay.pipsFile.getImage(HEALTH_LEVEL_TO_IMAGE.values().next().value).width;
+        const pipWidth = PipOverlay.pipsImage(HEALTH_LEVEL_TO_IMAGE.get(HealthLevel.Green)!).width;
         const maxPips = Math.floor((borderImage.width - 2 * BORDER_WIDTH) / pipWidth);
         const bitmap = new IndexedBitmap(borderImage.width, borderImage.height * maxPips);
         for (let pips = 1; pips <= maxPips; ++pips) {
@@ -465,7 +469,7 @@ export class PipOverlay {
             if (imageIndex === undefined) {
                 throw new Error(`Unhandled health level "${healthLevel}"`);
             }
-            const pipImage = PipOverlay.pipsFile.getImage(imageIndex);
+            const pipImage = PipOverlay.pipsImage(imageIndex);
             const pipBitmap = new IndexedBitmap(pipImage.width, pipImage.height, pipImage.imageData);
             const yOffset = (pips - 1) * borderImage.height;
             for (let i = 0; i < pips; i++) {
@@ -524,12 +528,13 @@ export class PipOverlay {
                 frame = PERSON_EMPTY_PIP;
             }
             frames.push(frame);
-            const geometry = PipOverlay.geometries.get(file.getImage(frame))!.clone();
+            const image = file.getImage(pipImage(file, frame, building ? YR_PIPS_IMAGES : YR_PIPS2_IMAGES));
+            const geometry = PipOverlay.geometries.get(image)!.clone();
             if (building) {
                 geometry.translate(spacing * (slot + 1.5), 0, object.art.foundation.height * Coords.getWorldTileSize());
             } else {
                 const ammo = frame === AMMO_IMAGE;
-                const width = file.getImage(ammo ? AMMO_IMAGE : 0).width;
+                const width = (ammo ? image : file.getImage(0)).width;
                 const offset = Coords.screenDistanceToWorld(left + width * (slot + 0.5),
                     Math.floor(file.getImage(0).height / 2) + (ammo ? 0 : 3));
                 geometry.translate(offset.x, 0, offset.y);
@@ -660,7 +665,7 @@ export class PipOverlay {
     }
     private createVeteranIndicator(gameObject: GameObject): THREE.Mesh | undefined {
         if (gameObject.veteranLevel) {
-            const image = PipOverlay.pipsFile.getImage(13 + gameObject.veteranLevel - 1);
+            const image = PipOverlay.pipsImage(13 + gameObject.veteranLevel);
             const geometry = PipOverlay.geometries.get(image)!;
             const mesh = this.useSpriteBatching
                 ? new BatchedMesh(geometry, PipOverlay.material!, BatchMode.Merging)
