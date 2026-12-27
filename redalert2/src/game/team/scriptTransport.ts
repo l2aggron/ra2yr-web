@@ -85,7 +85,7 @@ function clearFoundation(team: Team, member: TeamMember): void {
     // foundation offsets, checks overlays and also accepts compatible buildings.
     // queueScatter handles the port's mobile occupants on each eligible cell.
     const cells = worker.getPlacementPreview(member.rules.deploysInto, tile, {
-        ignoreObjects: [member], ignoreAdjacent: true,
+        ignoreObjects: [member], ignoreAdjacent: true, ignoreShroud: true,
     });
     for (const cell of cells) {
         const ground = game.map.tiles.getByMapCoords(cell.rx, cell.ry);
