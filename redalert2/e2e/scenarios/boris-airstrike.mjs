@@ -128,6 +128,8 @@ const BREAK_MAX_TILES = 13;
  *  in the window between BREAK_MAX_TILES and BREAK_MIN_TILES: a MiG covers
  *  ~1.9 tiles in a 200 ms poll and only ~1 in a 100 ms one. */
 const APPROACH_POLL_MS = 100;
+/** Rows inside the usable area (2 rows = 1 tile) before Boris switches target in phase 3. */
+const RETARGET_INSET = 4;
 /** [BPLN] Speed=16 -> 16 * 256 / 100 leptons a tick (ObjectRules.iniSpeedToLeptonsPerTick). */
 const PLANE_SPEED_LEPTONS = 40.96;
 /** [Maverick3] Range=4 -> 4 * 256 leptons (WeaponTypeClass::Range, 256 per cell). */
@@ -585,7 +587,10 @@ const ownerEdge = ({ local }, side) => {
             default: return inY && tile.dx >= local.x + local.width && tile.dx < local.x + local.width + 2;
         }
     };
-    return { side, acrossSide };
+    /** Rows (columns) between a tile and that side, counted inward. */
+    const insideRows = ({ dx, dy }) =>
+        [dy - local.y, local.x + local.width - dx, local.y + local.height - dy, dx - local.x][side];
+    return { side, acrossSide, insideRows };
 };
 
 /** Is `tile` inside the tile rectangle `frameCast` framed? */
@@ -1170,12 +1175,14 @@ export async function run({ page, expect, table, section, log }) {
     await ensureTarget('targetB', targetB);
     await castSelect(page, ['boris', 'targetA', 'targetB']);
     const launched3 = await launch(page, 'targetA', log);
-    // One more sample after the spawn (~12 ticks; the target is only ~9 tiles
-    // in from the spawn tile on this stage): it proves the planes were still
-    // out of drop range when the order changed, and the retarget lands inside
-    // the ~120-tick stop window in which a further re-point once threw
-    // (Task.cancel on the queued flight; closed in AirstrikeTrait.flyTo).
-    const settle3 = await sample(page, strikeProbe, { every: POLL_MS, times: 1, arg: ['targetA', MISSILE_TYPE] });
+    // The switch recalls the team first, and a recalled plane leaves the map on
+    // the edge cell it draws. One still beside the edge can be gone before the
+    // new flare re-aims it, so the switch waits until all are RETARGET_INSET rows in.
+    const { insideRows } = ownerEdge(stage.lanes.targetA, edge.side);
+    const settle3 = await sample(page, strikeProbe, {
+        every: APPROACH_POLL_MS, times: 30, arg: ['targetA', MISSILE_TYPE],
+        until: (row) => row.planes > 0 && row.planeDxDy.every((tile) => insideRows(tile) >= RETARGET_INSET),
+    });
     const before3 = settle3[settle3.length - 1];
     const outAtRetarget = before3.planeTiles.map((tile) => tilesOut(tile, targetA.centre));
     const idsBefore = before3.planeIds.slice();
@@ -1486,7 +1493,7 @@ export async function run({ page, expect, table, section, log }) {
      */
     const local5 = stage.lanes.targetA.local;
     const spawn5 = log5.spawns.map(({ dx, dy }) => ({ dx, dy }));
-    const { side: side5, acrossSide } = ownerEdge(stage.lanes.targetA, edge.side);
+    const { side: side5, acrossSide, insideRows: distanceInside } = ownerEdge(stage.lanes.targetA, edge.side);
     const firstAfter5 = afterTeardown[0];
     const destinations5 = firstAfter5 ? firstAfter5.planeIds.map((id, index) => ({ id, ...firstAfter5.destinations[index] })) : [];
     log(`  entry side ${['top', 'right', 'bottom', 'left'][side5]} (spawn dx/dy ${JSON.stringify(spawn5)}, local ${JSON.stringify(local5)}); `
@@ -1494,7 +1501,6 @@ export async function run({ page, expect, table, section, log }) {
     expect(destinations5.length > 0 && destinations5.every((destination) => destination.dx !== undefined && acrossSide(destination)),
         `AC-18 on the first sample after the teardown every plane flies to a cell just outside the usable area across the side it came in over (${['top', 'right', 'bottom', 'left'][side5]})`,
         { side: side5, local: local5, destinations: destinations5 });
-    const distanceInside = ({ dx, dy }) => [dy - local5.y, local5.x + local5.width - dx, local5.y + local5.height - dy, dx - local5.x][side5];
     const endings5 = turns.map((turn) => {
         const rows = afterTeardown.filter((row) => row.planeIds.includes(turn.id));
         const lastRow = rows[rows.length - 1];
