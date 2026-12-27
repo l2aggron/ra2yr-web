@@ -89,7 +89,10 @@ export async function run({ page, config, expect, log }) {
             const limits = pan.getPanLimits();
             const sign = probe.home.x < limits.x + limits.width / 2 ? 1 : -1;
             pan.setPan({ ...probe.home, x: probe.home.x + sign * 180 });
-            return { white: fx.phase === 2 && points.every(p => rgb.every(k => white[offset(p) + k] === 255)),
+            // The mission timer's plate is drawn over the world's bottom edge: those points are not the effect's.
+            const world = points.filter(p => p.y < height - 40 * renderer.pixelRatio);
+            return { phase: fx.phase, count: world.length,
+                dark: world.filter(p => rgb.some(k => white[offset(p) + k] !== 255)),
                 same: strip().every((v, i) => v === probe.sidebar[i]) };
         };
         probe.time = () => ({ tick: game.currentTick, ticks: game.currentTick - probe.tick,
@@ -120,7 +123,9 @@ export async function run({ page, config, expect, log }) {
 
     await caption(page, 'AC-4 | White world, unchanged right sidebar bevel');
     const flash = await page.evaluate(() => window.chronoTest.flash());
-    expect(flash.white && flash.same, 'AC-4 white view and unchanged radar border');
+    log('AC-4 ' + JSON.stringify(flash));
+    expect(flash.phase === 2 && flash.count >= 500 && flash.dark.length === 0, 'AC-4 white view');
+    expect(flash.same, 'AC-4 unchanged radar border');
     const settleCamera = () => page.evaluate(() => new Promise(resolve =>
         requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     await settleCamera();
