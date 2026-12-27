@@ -5,12 +5,10 @@ import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { OBS_COUNTRY_ID } from "@/game/gameopts/constants";
 import { GameSpeed } from "@/game/GameSpeed";
 import { RadialTileFinder } from "@/game/map/tileFinder/RadialTileFinder";
-import { atoi, strtok } from "@/data/IniSection";
 import { cratePowerups, cratePowerupType, PowerupType } from "@/game/type/PowerupType";
 import { SpeedType } from "@/game/type/SpeedType";
 import { NotifyTick } from "@/game/trait/interface/NotifyTick";
 import { SuperWeaponType } from "@/game/type/SuperWeaponType";
-import { SuperWeaponsTrait } from "@/game/trait/SuperWeaponsTrait";
 import { CloakableTrait } from "@/game/gameobject/trait/CloakableTrait";
 import { Warhead } from "@/game/Warhead";
 import { CollisionType } from "@/game/gameobject/unit/CollisionType";
@@ -21,12 +19,7 @@ import { TiberiumTrait } from "@/game/gameobject/trait/TiberiumTrait";
 import { Vector2 } from "@/game/math/Vector2";
 import { Box2 } from "@/game/math/Box2";
 import { fnv32a, pushHashDouble } from '@/util/math';
-export const UNSUPPORTED_POWERUP_TYPES = [
-    PowerupType.IonStorm,
-    PowerupType.Gas,
-    PowerupType.Pod,
-    PowerupType.Squad,
-];
+import { ADJACENT_CELLS } from "@/game/gameobject/unit/ScatterPositionHelper";
 interface CrateInfo {
     obj: any;
     powerup: any;
@@ -198,22 +191,14 @@ export class CrateGeneratorTrait implements NotifyTick {
             if (crate.name === rules.woodCrateImg) type = rules.woodCrate;
             if (crate.name === rules.waterCrateImg) type = rules.waterCrate;
         }
-        return cratePowerupType(type);
+        return type === undefined ? undefined : cratePowerupType(type);
     }
     private drawMapCrate(gameState: any): PowerupType | undefined {
         const rules = gameState.rules;
-        // PowerupsRules omits unsupported entries from the generator's pool.
-        const section = rules.getIni?.().getSection("Powerups");
         let total = 0;
         const limits = cratePowerups.map(type => {
             const entry = rules.powerups.powerups.find((p: any) => p.type === type);
-            if (entry) {
-                total += entry.probShares;
-            }
-            else if (section && UNSUPPORTED_POWERUP_TYPES.includes(type)) {
-                const [shares = ""] = strtok(section.getString(PowerupType[type]), ",");
-                total += atoi(shares.trim());
-            }
+            total += entry?.probShares ?? 0;
             return total;
         });
         if (total <= 0) return undefined;
@@ -227,7 +212,7 @@ export class CrateGeneratorTrait implements NotifyTick {
     peekInsideCrate(crateObject: any, gameState?: any): PowerupType | undefined {
         const slot = this.crates.find(crate => crate.obj === crateObject);
         return slot && !this.usesCampaignImage(crateObject, slot, gameState)
-            ? slot.powerup.type : this.mapCrateType(crateObject, gameState);
+            ? cratePowerupType(slot.powerup.type) : this.mapCrateType(crateObject, gameState);
     }
     pickupCrate(unit: any, crateObject: any, gameState: any): PowerupType | undefined {
         if (!gameState.isCampaign && unit.owner.country?.isPassive()) return undefined;
@@ -244,7 +229,10 @@ export class CrateGeneratorTrait implements NotifyTick {
         const solo = this.usesCampaignImage(crateObject, slot, gameState);
         if (slot) this.crates.splice(this.crates.indexOf(slot), 1);
         let powerup = slot?.powerup;
-        if (!slot || solo) {
+        if (powerup?.type === PowerupType.Squad && !solo) {
+            powerup = gameState.rules.powerups.powerups.find((p: any) => p.type === PowerupType.Money);
+        }
+        else if (!slot || solo) {
             const type = crateObject.value >= cratePowerups.length
                 ? this.drawMapCrate(gameState)
                 : this.mapCrateType(crateObject, gameState);
@@ -308,7 +296,13 @@ export class CrateGeneratorTrait implements NotifyTick {
                 success = this.grantICBMPowerup(player, gameState);
                 break;
             case PowerupType.Invulnerability:
-                success = this.grantInvulnerabilityPowerup(player, tile, gameState);
+            case PowerupType.IonStorm:
+            case PowerupType.Pod:
+                success = true;
+                break;
+            case PowerupType.Gas:
+                this.grantGasPowerup(powerup.data, tile, gameState);
+                success = true;
                 break;
             case PowerupType.Explosion:
             case PowerupType.Napalm:
@@ -474,13 +468,20 @@ export class CrateGeneratorTrait implements NotifyTick {
         }
         return false;
     }
-    private grantInvulnerabilityPowerup(player: any, tile: any, gameState: any): boolean {
-        const ironCurtainRule = [...gameState.rules.superWeaponRules.values()].find((rule: any) => rule.type === SuperWeaponType.IronCurtain);
-        if (ironCurtainRule) {
-            gameState.traits.get(SuperWeaponsTrait).activateEffect(ironCurtainRule, player, gameState, tile, undefined, true);
-            return true;
+    private grantGasPowerup(damage: number, tile: any, gameState: any): void {
+        const { rules, map } = gameState;
+        if (!rules.getIni().getSection("Gas")) return;
+        const warhead = new Warhead(rules.getWarhead("Gas"));
+        const detonate = (cell: any) => {
+            const center = Coords.tile3dToWorld(cell.rx + 0.5, cell.ry + 0.5, cell.z);
+            warhead.detonate(gameState, damage, cell, 0, center, map.getTileZone(cell, true),
+                CollisionType.None, gameState.createTarget(undefined, cell), undefined, false, undefined, 0);
+        };
+        detonate(tile);
+        for (const [dx, dy] of ADJACENT_CELLS) {
+            const neighbor = map.tiles.getByMapCoords(tile.rx + dx, tile.ry + dy);
+            if (neighbor && map.mapBounds.isWithinBounds(neighbor)) detonate(neighbor);
         }
-        return false;
     }
     private grantExplosionPowerup(unit: any, powerup: any, tile: any, gameState: any): boolean {
         const damage = powerup.data;

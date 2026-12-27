@@ -29,12 +29,6 @@ export const cratePowerups = [
     PowerupType.Gas, PowerupType.Tiberium, PowerupType.Pod,
 ] as const;
 
-export function cratePowerupType(type: PowerupType): PowerupType | undefined {
-    switch (type) {
-        case PowerupType.Squad: return PowerupType.Money;
-        case PowerupType.Invulnerability:
-        case PowerupType.IonStorm:
-        case PowerupType.Pod: return undefined;
-        default: return type;
-    }
+export function cratePowerupType(type: PowerupType): PowerupType {
+    return type === PowerupType.Squad ? PowerupType.Money : type;
 }

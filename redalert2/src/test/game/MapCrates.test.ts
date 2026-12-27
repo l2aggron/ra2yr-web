@@ -1,4 +1,5 @@
-import { test, expect, mock } from "bun:test";
+import { test, expect, mock, spyOn } from "bun:test";
+import "@/game/gameobject/trait/HarvesterTrait"; // settles the MoveTask import cycle
 import { IniSection } from "@/data/IniSection";
 import { CratePickupEvent } from "@/game/event/CratePickupEvent";
 import { CrateRules } from "@/game/rules/CrateRules";
@@ -31,13 +32,14 @@ function setup(value: number, name = "CRATE", replace = false) {
         SoloCrateMoney: "4321", CrateRegen: "1",
     }));
     const section = new IniSection("Powerups").fromJson({
-        Reveal: "3,R,no", Gas: "1,G,yes", Darkness: "0,D,yes", Money: "2,M,yes,2000",
+        Reveal: "3,R,no", Gas: "1,G,yes,73", Invulnerability: "0,ARMOR,yes",
+        IonStorm: "0,<none>,yes", Pod: "0,<none>,no", Darkness: "0,D,yes", Money: "2,M,yes,2000",
     });
     const game = {
         isCampaign: false,
         triggers: { raiseCratePickup: mock((_unit: unknown) => {}) },
         rules: { crateRules, powerups: new PowerupsRules().readIni(section.entries as Map<string, string>),
-            getIni: () => ({ getSection: () => section }), getOverlayId: () => 1 },
+            getIni: () => ({ getSection: (key: string) => key === "Powerups" ? section : undefined }), getOverlayId: () => 1 },
         generateRandomInt: mock((_min: number, _max: number) => 1),
         generateRandom: mock(() => 0),
         events: { dispatch: mock((_event: CratePickupEvent) => {}) },
@@ -66,25 +68,29 @@ test("AC-1 removes the map crate before granting and records pickup", () => {
 
 test("AC-2 fixed overlay numbers follow trigger order", () => {
     const expected = [P.Money, P.Unit, P.HealBase, P.Cloak, P.Explosion, P.Napalm, P.Money,
-        P.Darkness, P.Reveal, P.Armor, P.Speed, P.Firepower, P.ICBM, undefined,
-        P.Veteran, undefined, P.Gas, P.Tiberium, undefined];
+        P.Darkness, P.Reveal, P.Armor, P.Speed, P.Firepower, P.ICBM, P.Invulnerability,
+        P.Veteran, P.IonStorm, P.Gas, P.Tiberium, P.Pod];
     const { trait, crate, game } = setup(0);
     expect(expected.map((_, value) => trait.peekInsideCrate({ ...crate, value }, game))).toEqual(expected);
     expect(setup(6).pickup()).toBe(P.Money);
 });
 
-for (const value of [13, 15, 16, 18]) {
-    test(`AC-2 unsupported number ${value} consumes the crate only`, () => {
-        const { crate, pickup, game, owner } = setup(value);
-        expect(pickup()).toBeUndefined();
+for (const [value, type, animName] of [[13, P.Invulnerability, "ARMOR"], [15, P.IonStorm, undefined],
+    [18, P.Pod, undefined], [16, P.Gas, "G"]] as const) {
+    test(`Zero AC-1/3 ${P[type]} event only without a Gas warhead`, () => {
+        const { crate, pickup, game, owner, unit } = setup(value);
+        expect(pickup()).toBe(type);
         expect(crate.dispose).toHaveBeenCalledTimes(1);
-        expect(owner.cratesPickedUp).toBe(0);
-        expect(game.events.dispatch).not.toHaveBeenCalled();
+        expect(owner.cratesPickedUp).toBe(1);
+        expect(game.events.dispatch).toHaveBeenCalledTimes(1);
+        expect(game.events.dispatch).toHaveBeenCalledWith(new CratePickupEvent(
+            expect.objectContaining({ type, animName }), owner, unit, crate.tile));
+        expect(game.generateRandomInt).not.toHaveBeenCalled();
         expect(game.triggers.raiseCratePickup).toHaveBeenCalledTimes(1);
     });
 }
 
-for (const [index, type] of [P.Money, P.Money, P.Reveal, P.Reveal, P.Reveal, undefined].entries()) {
+for (const [index, type] of [P.Money, P.Money, P.Reveal, P.Reveal, P.Reveal, P.Gas].entries()) {
     test(`AC-3 inclusive draw ${index + 1} uses retail order and all shares`, () => {
         const { game, trait, crate, pickup } = setup(index ? 255 : 19, "WCRATE");
         game.generateRandomInt.mockReturnValue(index + 1);
@@ -507,3 +513,111 @@ test("Retail AC-4 overlay on the selected cell drops action 108", () => {
         .execute({ ...game, crateGeneratorTrait: trait });
     expect(game.spawnObject).not.toHaveBeenCalled();
 });
+
+test("Zero AC-2 slot Squad pays and announces Money even at zero Money weight", () => {
+    const { game, trait, unit, owner } = setup(0);
+    game.rules.powerups = new PowerupsRules().readIni(new Map([["Money", "0,M,yes,1800"]]));
+    game.generateRandomInt.mockReturnValue(1900);
+    const slot = trait.spawnCrateAt({}, { type: P.Squad, data: 0 }, game);
+    expect(trait.pickupCrate(unit, slot, game)).toBe(P.Money);
+    expect(game.generateRandomInt.mock.calls).toEqual([[1800, 2700]]);
+    expect(owner.credits).toBe(1900);
+    expect(game.events.dispatch.mock.calls[0][0].target.type).toBe(P.Money);
+});
+
+for (const edge of [false, true]) {
+    test(`Zero AC-3/4 Gas hits ground centres clockwise without attribution, edge=${edge}`, () => {
+        const { game, crate, pickup } = setup(16);
+        const gas = { name: "Gas" };
+        const getWarhead = mock(() => gas);
+        Object.assign(game.rules, { getWarhead, getIni: () => ({ getSection: (key: string) => key === "Gas" && gas }) });
+        const cell = (rx: number, ry: number) => ({ rx, ry, z: rx + ry });
+        crate.tile = cell(4, 4);
+        Object.assign(game.map, {
+            tiles: { getByMapCoords: (x: number, y: number) => edge && x < 4 ? undefined : cell(x, y) },
+            mapBounds: { isWithinBounds: ({ ry }: { ry: number }) => !edge || ry >= 4 },
+        });
+        Object.assign(game, { createTarget: (obj: unknown) => ({ obj }) });
+        const hits = spyOn(Warhead.prototype, "detonate").mockImplementation(() => {});
+        try {
+            pickup();
+            const cells = [[4,4], [4,3], [5,3], [5,4], [5,5], [4,5], [3,5], [3,4], [3,3]];
+            const expected = cells.filter(([x, y]) => !edge || (x >= 4 && y >= 4));
+            expect(hits).toHaveBeenCalledTimes(expected.length);
+            expect(getWarhead).toHaveBeenCalledWith("Gas");
+            for (const [i, [x, y]] of expected.entries()) {
+                const [, damage, tile, elevation, center, , , target, source] = hits.mock.calls[i];
+                expect([damage, tile, elevation, center, target.obj, source]).toEqual([
+                    73, cell(x, y), 0, Coords.tile3dToWorld(x + 0.5, y + 0.5, x + y), undefined, undefined,
+                ]);
+            }
+        } finally {
+            hits.mockRestore();
+        }
+    });
+}
+
+for (const type of [P.Invulnerability, P.IonStorm, P.Gas, P.Pod, P.Squad]) {
+    test(`Zero AC-5 slot draws ${P[type]} with its own shares`, () => {
+        const { game, trait, unit } = setup(0);
+        game.rules.powerups = new PowerupsRules().readIni(new Map([
+            ["Money", "1,M,yes,2000"], [P[type], "2,<none>,yes"],
+        ]));
+        Object.assign(game.rules, { superWeaponRules: new Map() });
+        game.generateRandomInt.mockReturnValue(2);
+        expect(trait.spawnRandomCrateAt({}, game)).toBe(true);
+        expect(game.generateRandomInt.mock.calls).toEqual([[0, 2]]);
+        expect(trait.debugGetState().crates[0].powerupType).toBe(type);
+        const slot = game.spawnObject.mock.calls[0][0];
+        expect(trait.pickupCrate(unit, slot, game)).toBe(type === P.Squad ? P.Money : type);
+    });
+}
+
+test("Zero AC-6 stock slot intervals and one draw per choice on land and water", () => {
+    const { game, trait } = setup(0);
+    const stock = [10, 10, 10, 20, 10, 10, 20, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    const rules = new PowerupsRules().readIni(new Map(stock.map((n, i) =>
+        [P[i], `${n},<none>,${[P.Unit, P.Tiberium, P.Pod, P.Squad].includes(i) ? "no" : "yes"}`])));
+    for (const water of [false, true]) {
+        game.generateRandomInt.mockClear();
+        const intervals = [P.Armor, P.Firepower, P.HealBase, P.Money, P.Money, P.Reveal, P.Speed,
+            P.Veteran, P.Veteran, ...(water ? [] : [P.Unit, P.Unit])];
+        const total = intervals.length * 10;
+        for (let i = 0; i < total; i++) {
+            game.generateRandomInt.mockReturnValue(i);
+            expect(trait.choosePowerup(water, rules["powerups"], game)?.type).toBe(intervals[Math.floor(i / 10)]);
+        }
+        expect(game.generateRandomInt.mock.calls).toEqual(Array(total).fill([0, total - 1]));
+        expect(game.generateRandom).not.toHaveBeenCalled();
+    }
+});
+
+test("Zero map sov02smd stock Pod pickup dispatches an event without animation", async () => {
+    const { createHeadlessGame, loadHeadlessEngine, loadMapFile, locateGameRes } = await import("@/test/support/headlessGame");
+    const { createCampaignGameOpts } = await import("@/game/gameopts/CampaignGameOpts");
+    const { EventType } = await import("@/game/event/EventType");
+    const engine = await loadHeadlessEngine(locateGameRes().dir!);
+    const name = "sov02smd.map";
+    const mapFile = loadMapFile(engine, name);
+    const game = await createHeadlessGame({
+        mapFile, gameOpts: createCampaignGameOpts(name, 6), gameId: "crate-pod",
+        timestamp: 1_765_670_400_000, localPlayerName: mapFile.basic.player,
+    });
+    try {
+        game.start();
+        const unit = game.world.getAllObjects().find((o: any) => o.isUnit() && o.owner?.isCombatant() &&
+            game.crateGeneratorTrait.canPlaceCrateOnTile(game, o.tile));
+        expect(unit).toBeDefined();
+        const pod = game.rules.powerups["powerups"].find((entry: { type: P }) => entry.type === P.Pod);
+        expect(pod).toBeDefined();
+        const crate = game.crateGeneratorTrait.spawnCrateAt(unit!.tile, pod, game);
+        const events: unknown[] = [];
+        game.events.subscribe((event: any) => {
+            if (event.type === EventType.CratePickup) events.push(event.target);
+        });
+        expect(game.crateGeneratorTrait.pickupCrate(unit, crate, game)).toBe(P.Pod);
+        expect(events).toEqual([expect.objectContaining({ type: P.Pod, animName: undefined })]);
+    } finally {
+        game.dispose();
+    }
+}, 120_000);

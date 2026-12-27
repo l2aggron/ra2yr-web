@@ -12,8 +12,9 @@ export class CreateCrateExecutor extends TriggerExecutor {
         }
         const tile = game.crateGeneratorTrait.findCrateTile(game, origin);
         if (!tile) return;
-        if (cratePowerups[typeId] !== undefined) {
-            const type = cratePowerupType(cratePowerups[typeId]);
+        const requested = cratePowerups[typeId];
+        if (requested !== undefined) {
+            const type = cratePowerupType(requested);
             const powerup = game.rules.powerups.powerups.find((p: any) => p.type === type);
             if (powerup) {
                 game.crateGeneratorTrait.spawnCrateAt(tile, typeId === 0 ? { ...powerup, solo: true } : powerup, game);

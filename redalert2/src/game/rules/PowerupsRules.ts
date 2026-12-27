@@ -1,6 +1,5 @@
 import { atof, atoi, READ_DOUBLE_PERCENT, strtok } from '@/data/IniSection';
 import { X87Chop } from '@/game/math/X87Chop';
-import { UNSUPPORTED_POWERUP_TYPES } from '../trait/CrateGeneratorTrait';
 import { PowerupType } from '../type/PowerupType';
 interface PowerupEntry {
     type: PowerupType;
@@ -23,18 +22,16 @@ export class PowerupsRules {
             const [probShares = '', animName = '', waterAllowed = '', data] = strtok(value, ',');
             const type = PowerupType[key as keyof typeof PowerupType];
             if (type !== undefined) {
-                if (!UNSUPPORTED_POWERUP_TYPES.includes(type)) {
-                    const anim = animName.trim();
-                    this.powerups.push({
-                        type,
-                        probShares: atoi(probShares.trim()),
-                        animName: anim && anim.toLowerCase() !== '<none>' ? anim : undefined,
-                        waterAllowed: waterAllowed.trim().toLowerCase() === 'yes',
-                        data: data === undefined
-                            ? 0
-                            : data.includes('%') ? X87Chop.mul(atof(data), READ_DOUBLE_PERCENT) : atof(data.trim()),
-                    });
-                }
+                const anim = animName.trim();
+                this.powerups.push({
+                    type,
+                    probShares: atoi(probShares.trim()),
+                    animName: anim && anim.toLowerCase() !== '<none>' ? anim : undefined,
+                    waterAllowed: waterAllowed.trim().toLowerCase() === 'yes',
+                    data: data === undefined
+                        ? 0
+                        : data.includes('%') ? X87Chop.mul(atof(data), READ_DOUBLE_PERCENT) : atof(data.trim()),
+                });
             }
             else {
                 console.warn(`Unknown powerup "${key}". Skipping.`);
