@@ -83,6 +83,21 @@ test('AC-3 a sale rerolls a second engineer at the 25 percent boundary', async (
     expect(s.calls).toEqual([[0, 99], [0, 99], [0, 99], [0, 4], [0, 3]]);
 });
 
+test('AC-3 a sale ends when [General] names one type without the Engineer flag for the engineer and the crew', async () => {
+    const s = await scene('YACNST');
+    s.game.rules.general.engineer = s.game.rules.general.crew.thirdCrew = 'INIT';
+    s.game.sellTrait.computeRefundValue = () => 2250;
+    // The old name test looped here for ever; a fourth roll fails the test instead.
+    let yardRolls = 0;
+    const roll = s.game.generateRandomInt;
+    s.game.generateRandomInt = (min: number, max: number) => {
+        if (max === 99 && ++yardRolls > 3) throw new Error('the crew was rolled again');
+        return roll(min, max);
+    };
+    s.sell();
+    expect(s.names()).toEqual(['INIT', 'INIT', 'INIT']);
+});
+
 test('AC-4 armed crew roll Technician independently below 15', async () => {
     const s = await scene('GAPILL');
     s.rolls.push(14, 15, 0, 0);

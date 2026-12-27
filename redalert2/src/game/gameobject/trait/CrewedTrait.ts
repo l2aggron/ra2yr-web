@@ -61,11 +61,17 @@ export class CrewedTrait {
         if (!cells.length) return;
         if (sold) {
             const types: string[] = [];
-            // ceiling: never ends when the side's own crew type is the engineer, as in retail
-            // (c:63965). Upgrade path: accept the second engineer when no other type can come.
+            // Retail tests the type's own Engineer= flag (+0xEC3, c:63965), not the [General] name:
+            // sov06lmd names LUNR, which has no such flag, as the engineer and as every crew type.
+            // ceiling: never ends when the side's own crew type has Engineer=yes, as in retail.
+            // Upgrade path: accept the second engineer when no other type can come.
+            let hasEngineer = false;
             while (types.length < count) {
                 const type = rollType();
-                if (type !== engineer || !types.includes(engineer)) types.push(type);
+                const isEngineer = game.rules.getObject(type, ObjectType.Infantry).engineer;
+                if (isEngineer && hasEngineer) continue;
+                hasEngineer ||= isEngineer;
+                types.push(type);
             }
             const available = [...cells];
             for (const type of types) {
