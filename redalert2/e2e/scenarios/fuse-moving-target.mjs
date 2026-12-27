@@ -75,9 +75,11 @@ const AIR_TARGET = process.env.E2E_AIR_TARGET ?? 'ZEP';
 // A target already at speed when the missile launches gets outrun and the fuse
 // says Missed instead, which never moves the bullet (SPEC-PROJ-20). Starting the
 // target late in the flight is the case the move onto the live target decides.
+// Air, measured over the 8-cell shot: up to 18 ticks both missiles say Missed,
+// from 20 both say Hit, and past 24 the target no longer covers MOVED leptons.
 const LATE = {
     ground: Number(process.env.E2E_LATE_GROUND ?? 8),
-    air: Number(process.env.E2E_LATE_AIR ?? 14),
+    air: Number(process.env.E2E_LATE_AIR ?? 21),
 };
 const LANES = [
     { key: 'ground', ac: 'AC-14 / AC-8', firer: ['FV', 'fvFirer'], target: ['HTNK', 'htnkTarget'], minShots: 2, maxTicks: 1500 },
