@@ -633,6 +633,8 @@ export class GameScreen extends RootScreen {
             this.gameTurnMgr.setErrorState();
         }
         this.radar?.dispose();
+        // The script's lock goes first, or the end of a running chrono screen would apply it again under the dialog.
+        this.inputLock?.setInputLocked(false);
         this.playerUi?.worldInteraction?.setInputLocked(false);
         this.pointer.unlock();
         const cleanup = () => {
@@ -1383,8 +1385,9 @@ export class GameScreen extends RootScreen {
             };
             menu.saveOptions = this.saveMenuOptions(game, actionQueue);
         }
+        // ceiling: a menu that is already open stays open; close it at the start if a network map ever uses action 127.
         menu.blocked = () => this.gameEndHandled || !!this.chronoEffect?.isActive() ||
-             !!this.moviePlayer?.active || !!this.gameTurnMgr?.moviePlaying;
+            !!this.moviePlayer?.active || !!this.gameTurnMgr?.moviePlaying;
         menu.init(hud);
         this.initGameMenuEvents(menu, eva, game, localPlayer, actionQueue, actionFactory);
         const turns = this.gameTurnMgr;
@@ -1477,7 +1480,7 @@ export class GameScreen extends RootScreen {
     }
     private evaPaused = false;
     private chronoEffect?: ChronoScreenEffect;
-    private inputLock!: ChronoInputLock;
+    private inputLock?: ChronoInputLock;
     /** Trigger action 127 (SPEC-TRIG-100..104). */
     private initChronoScreenEffect(game: any, eva: any, scene: object): void {
         // The kick mirrors the menu cancel path: without a forced turn the restored speed is never applied.

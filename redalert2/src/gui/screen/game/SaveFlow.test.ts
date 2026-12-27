@@ -185,6 +185,7 @@ test('save flow campaign menu AC-41 AC-42 and skirmish AC-73', async () => {
     });
     const game: any = { gameOpts: { campaign: {} } };
     const open = () => {
+        buttons = [];
         expect(() => screen.initUi({}, game, null, {}, {}, {}, {}, { worldViewInitResult: {} })).toThrow(stop);
         screen.menu.open();
         return buttons.find(b => b.label === 'GUI:SaveGame');
@@ -195,10 +196,9 @@ test('save flow campaign menu AC-41 AC-42 and skirmish AC-73', async () => {
     expect(open().disabled).toBeTrue();
     game.localResult = undefined;
     screen.chronoEffect = { isActive: () => true };
-    expect(open().disabled).toBeTrue();
+    open();
+    expect(buttons).toEqual([]);
     game.gameOpts = {};
-    expect(buttons.some(b => b.label === 'GUI:SaveGame')).toBeTrue();
-    expect(open().disabled).toBeTrue();
     screen.chronoEffect = undefined;
     expect(open().disabled).toBeFalse();
     expect(buttons.some(b => b.label === 'GUI:LoadGame')).toBeTrue();

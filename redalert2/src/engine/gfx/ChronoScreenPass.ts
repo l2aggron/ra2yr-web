@@ -82,6 +82,7 @@ export class ChronoScreenPass implements ScenePass {
         const flash = this.source.phase === 2;
         if (!flash && (this.snapshot !== this.source.snapshot || width !== size.value.x || height !== size.value.y)) {
             this.reset();
+            // ceiling: retail copies the last drawn frame (0x53B460); this one also has the changes of the action's own tick.
             drawWorld();
             size.value.set(width, height);
             // FramebufferTexture defaults to nearest, clamp-to-edge, no mipmaps and no colour conversion.

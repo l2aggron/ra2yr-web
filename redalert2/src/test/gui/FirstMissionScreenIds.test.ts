@@ -264,6 +264,23 @@ test("1.9b AC-25 error dialog can receive OK while the mission had input locked"
     expect(confirmed).toBe(true);
 });
 
+test("1.8l-2 a chrono screen that ends under the error dialog does not lock input again", async () => {
+    const { ChronoInputLock } = await import("@/gui/screen/game/ChronoScreenEffect");
+    const GameScreen = await loadGameScreen();
+    let locked = false;
+    const screen = Object.create(GameScreen.prototype);
+    screen.playerUi = { worldInteraction: { setInputLocked: (value: boolean) => locked = value } };
+    screen.inputLock = new ChronoInputLock(value => locked = value);
+    screen.pointer = { unlock() {} };
+    screen.errorHandler = { handle() {} };
+    screen.inputLock.setInputLocked(true);
+    screen.inputLock.setActive(true);
+    screen.handleError(new Error("test"), "test");
+    expect(locked).toBe(false);
+    screen.inputLock.setActive(false);
+    expect(locked).toBe(false);
+});
+
 test("1.9b AC-26 bindScriptedView retargets from the current bridge pan and unsubscribes", async () => {
     const { bindScriptedView } = await import("@/gui/screen/game/ScriptedCameraPan");
     const { world, sidebar } = fixture();
