@@ -905,7 +905,7 @@ function realWorld(rocks: string[] = [], ground: Ground = {}) {
             tiles.push({
                 rx, ry, dx: rx - ry + size, dy: rx + ry, z: ground.levels?.[key] ?? 0, rampType: 0, id: rx + '_' + ry,
                 landType: rocks.includes(key) ? LandType.Rock : water ? LandType.Water : LandType.Clear, onBridgeLandType: undefined,
-                terrainType: water ? TerrainType.Water : TerrainType.Clear,
+                terrainType: rocks.includes(key) ? TerrainType.Rock1 : water ? TerrainType.Water : TerrainType.Clear,
             });
         }
     }
