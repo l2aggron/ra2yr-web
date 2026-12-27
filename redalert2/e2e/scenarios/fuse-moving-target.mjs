@@ -40,7 +40,7 @@
 // ground missile lane.
 import {
     ObjectType, OrderType, EventType, orderUnits, spawnCast, castFreeze, castSelect,
-    markAction, caption, frameCast, revealCast,
+    markAction, caption, frameCast, revealCast, muteBots,
 } from '../lib/game.mjs';
 
 export const description =
@@ -204,23 +204,22 @@ const lateMove = (page, id, rx, ry, age) => page.evaluate(([targetId, order, x, 
 const tickNow = (page) => page.evaluate(() => window.__ra2debug.game.currentTick);
 
 // A target gets its legs back and keeps its weapon off (a prop that drives, never
-// shoots); a firer gets both.
+// shoots); a firer gets both in `attackWith`.
 const unfreezeTarget = (page, key) => page.evaluate((target) => {
     window.__e2eCast[target].moveTrait?.setDisabled(false);
     return true;
 }, key);
-const unfreezeFirer = (page, key) => page.evaluate((firer) => {
-    const unit = window.__e2eCast[firer];
-    unit.moveTrait?.setDisabled(false);
-    unit.attackTrait?.setDisabled(false);
-    return true;
-}, key);
 
-/** Force-fire `weapon` (by rules name) of hostile cast member `who` at local cast member `at`. */
+/**
+ * Free hostile cast member `who` and force-fire `weapon` (by rules name) at local cast member `at`, in ONE page task:
+ * a tick between the two lets the firer open fire by itself, and the order then cuts that volley after one missile.
+ */
 const attackWith = (page, who, at, weaponName) => page.evaluate(([source, victimKey, wanted]) => {
     const cast = window.__e2eCast;
     const attacker = cast[source];
     const victim = cast[victimKey];
+    attacker.moveTrait?.setDisabled(false);
+    attacker.attackTrait?.setDisabled(false);
     const weapon = [attacker.primaryWeapon, attacker.secondaryWeapon]
         .find((candidate) => candidate?.rules?.name === wanted);
     if (!weapon) return { error: `${attacker.name} has no ${wanted}` };
@@ -275,6 +274,7 @@ export async function run({ page, expect: strictExpect, table, section, log }) {
     const expect = EXPLORE
         ? (ok, label, detail) => log(`  ${ok ? 'ok     ' : 'NOT ok '} ${label}  ${JSON.stringify(detail)?.slice(0, 260) ?? ''}`)
         : strictExpect;
+    expect(await muteBots(page) > 0, 'the bots are silent, so nobody takes the firers off their targets');
     const spot = await stage(page);
     log(`  stage: lanes from ${spot.x0},${spot.y0} (${LANE_LENGTH} tiles), ${spot.score} tiles from the start`);
     const { x0, y0 } = spot;
@@ -336,7 +336,6 @@ export async function run({ page, expect: strictExpect, table, section, log }) {
             settled = await readCast(page, targetKey);
             log(`  air: hover point ${hover.rx},${hover.ry}; the aircraft is at ${settled.rx},${settled.ry}, height ${settled.y} leptons`);
         }
-        await unfreezeFirer(page, firerKey);
         const start = await tickNow(page);
         const before = await readCast(page, targetKey);
         const weapon = await attackWith(page, firerKey, targetKey, weaponName);
@@ -399,7 +398,6 @@ export async function run({ page, expect: strictExpect, table, section, log }) {
     // The Grizzly is at speed before the drone jumps.
     await orderUnits(page, [tank.id], OrderType.Move, x0 + LANE_LENGTH, y0 + 6);
     await page.waitForTimeout(300);
-    await unfreezeFirer(page, 'dronFirer');
     const droneWeapon = await attackWith(page, 'dronFirer', 'mtnkTarget', 'DroneJump');
     expect(!droneWeapon.error, 'the Terror Drone fires DroneJump', droneWeapon);
     let drone = null;
