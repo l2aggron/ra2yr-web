@@ -102,6 +102,13 @@ const stage = (page) => page.evaluate(([length, gap, airName]) => {
         for (const row of [y0, y0 + 6]) {
             for (let k = -1; k <= length + 1; k++) if (!free(x0 + k, row, rules)) return false;
         }
+        // The aircraft climbs before it passes a building, so it neither settles on its hover point nor drives off in time.
+        for (let k = 0; k <= length + 1; k++) {
+            for (let side = 2; side <= 4; side++) {
+                const tile = tileAt(x0 + k, y0 + side);
+                if (!tile || game.map.tileOccupation.getObjectsOnTile(tile).some((object) => object.isBuilding())) return false;
+            }
+        }
         return free(x0, y0 + 3, rulesOf('APOC', Vehicle));
     };
     let best = null;
