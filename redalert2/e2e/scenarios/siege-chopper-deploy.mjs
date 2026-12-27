@@ -90,11 +90,12 @@ export async function run({ page, expect, config, log }) {
                 const visible = new Set();
                 v.get3DObject().traverseVisible(o => visible.add(o));
                 const voxel = name => v.voxels.get(name) ?? v.voxels.get(name.toUpperCase().replace('.VXL', '.vxl'));
+                // The flying hull carries its gun: retail has no schptur.vxl.
                 const names = ['schp.vxl', 'schptur.vxl', 'schd.vxl', 'schdtur.vxl'];
                 return names.filter(name => voxel(name)
                     && v.vxlBuilders.some(b => b.vxlFile === voxel(name) && visible.has(b.object)));
             });
-            expect(drawn.join() === (reverse ? 'schp.vxl,schptur.vxl' : 'schd.vxl,schdtur.vxl'),
+            expect(drawn.join() === (reverse ? 'schp.vxl' : 'schd.vxl,schdtur.vxl'),
                 `yr-simple-deployer-retail AC-20 the ${reverse ? 'folded' : 'deployed'} hull and turret come from ${reverse ? 'SCHP' : 'SCHD'}`, drawn);
             // The first sample can come a few ticks after the start, the last one after the end.
             expect(Math.abs(result.ticks - (reverse ? 81 : 90)) <= 8,
