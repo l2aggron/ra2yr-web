@@ -196,7 +196,7 @@ export async function run({ page, config, expect, log }) {
         const d = window.__ra2debug, game = d.game, cast = window.__e2eCast;
         d.localPlayer.superWeaponsTrait.add(game.createSuperWeapon('PsychicDominatorSpecial', d.localPlayer, true));
         const update = game.update;
-        cast.stopAt = 4;
+        cast.stopAt = 11;
         game.update = function (...args) {
             if (d.ionBlasts()[0]?.n === cast.stopAt) return;
             return update.apply(this, args);
@@ -206,7 +206,9 @@ export async function run({ page, config, expect, log }) {
     }, [SuperWeaponType.PsychicDominator, anchor]);
     const rows = [];
     try {
-        for (const n of [4, 8, 12]) {
+        // Before n = 11 DominatorFirstAnim, the head, covers the whole ring and both tanks. After
+        // n = 17 the ring leaves the level patch.
+        for (const n of [11, 13, 16]) {
             await page.evaluate(k => { window.__e2eCast.stopAt = k; }, n);
             await page.waitForFunction(k => {
                 const wave = window.__ra2debug.ionBlasts()[0];
