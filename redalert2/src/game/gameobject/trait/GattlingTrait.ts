@@ -38,6 +38,7 @@ export class GattlingTrait {
     // Retail TechnoClass+0x148: the HVA frame counter of the barrels. Render-only
     // state (read by Vehicle.ts), not part of any sim hash and not serialised.
     private barrelCounter: number = 0;
+    private cueStarted = false; // TechnoClass+0x4B8, audio only.
     // Retail TechnoClass+0xC4: frames since the last mission AI call that took
     // the rate down. TechnoClass::Update adds 1 per frame (asm:1315925-1315928);
     // Mission_Guard and Mission_Attack hand it to the rate update and zero it.
@@ -89,8 +90,10 @@ export class GattlingTrait {
             }
             if (this.stage < lastStage && previous >= thresholds[this.stage]) {
                 this.setStage(this.stage + 1, armedTrait, isElite);
-                // Retail starts the stage's Report= cue only on a step up;
-                // a step down starts none (RateDown 0x70E000).
+                this.cueStarted = false;
+            }
+            if (!this.cueStarted && armedTrait.primaryWeapon?.rules.report?.length) {
+                this.cueStarted = true;
                 game.events.dispatch(new GattlingStageUpEvent(gameObject, this.stage));
             }
         }
@@ -115,6 +118,7 @@ export class GattlingTrait {
         // (Mission_Guard from asm:114797, this decay at asm:114830-114853).
         if (isGuarding &&
             game.currentTick - gameObject.lastFireTick > game.rules.general.guardAreaTargetingDelay + 5) {
+            this.cueStarted = false;
             this.value = rules.rateDown > 0 ? Math.max(0, this.value - rules.rateDown) : 0;
             if (this.stage > 0 && this.value < thresholds[this.stage - 1]) {
                 this.setStage(this.stage - 1, armedTrait, isElite);
@@ -136,6 +140,7 @@ export class GattlingTrait {
      * a temporal link takes one frame of it off its target (Fire 0x71AF20).
      */
     rateDown(gameObject: any, frames: number): void {
+        this.cueStarted = false;
         const armedTrait = gameObject.armedTrait;
         const rules = gameObject.rules;
         const isElite = gameObject.veteranLevel === VeteranLevel.Elite;

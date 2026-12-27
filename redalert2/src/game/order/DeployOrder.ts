@@ -1,3 +1,4 @@
+import { BunkerWallsEvent } from '@/game/event/BunkerWallsEvent';
 import { Order } from "./Order";
 import { OrderType } from "./OrderType";
 import { PointerType } from "@/engine/type/PointerType";
@@ -208,7 +209,10 @@ export class ReleaseBunker {
     constructor(private readonly game: any, private readonly sourceObject: any) {}
     run(): void {
         const { game, sourceObject } = this;
-        sourceObject.tankBunkerTrait.release(game);
+        if (sourceObject.tankBunkerTrait.isOccupied()) {
+            sourceObject.tankBunkerTrait.release(game);
+            game.events.dispatch(new BunkerWallsEvent(sourceObject, false));
+        }
     }
 }
 

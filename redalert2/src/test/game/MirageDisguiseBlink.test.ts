@@ -36,6 +36,9 @@ function mirageWorld() {
     const tree = { name: 'TREE01', type: ObjectType.Terrain };
     const context: any = {
         currentTick: 0,
+        map: { tiles: { getByMapCoords: (x: number, y: number) => ({ x, y }) },
+            tileOccupation: { getGroundObjectsOnTile: () => [] } },
+        alliances: { areAllied: (_: any, other: any) => other.allied },
         rules: {
             general: { infantryBlinkDisguiseTime: INFANTRY_BLINK, defaultMirageDisguises: ['TREE01'] },
             getObject: (name: string) => (name === 'TREE01' ? tree : { name, type: ObjectType.Terrain }),
@@ -45,7 +48,7 @@ function mirageWorld() {
     };
     const disguiseTrait = new DisguiseTrait();
     const mirage: any = {
-        id: 1, name: 'MGTK',
+        id: 1, name: 'MGTK', tile: { rx: 4, ry: 4 }, onBridge: false,
         owner: { firepowerMultiplier: 1, removeOwnedObject() { } },
         isDestroyed: false,
         lastFireTick: -100,
@@ -332,4 +335,40 @@ describe('5.5n AC-8: the rules parse the two keys', () => {
         expect(new WeaponRules(ini.getSection('MirageGunE') as any).disguiseFakeBlinkTime).toBe(5);
         expect(new WeaponRules(ini.getSection('105mm') as any).disguiseFakeBlinkTime).toBe(0);
     });
+});
+
+test('9.13 AC-10 a hit leaves the Spy disguised', () => {
+    const { mirage, context, disguiseTrait } = mirageWorld();
+    mirage.rules.permaDisguise = true;
+    disguiseTrait.disguiseAs({ rules: { name: 'E2' }, owner: {} }, mirage, context);
+    disguiseTrait[NotifyDamage.onDamage](mirage, context, 5);
+    expect(disguiseTrait.isDisguised()).toBe(true);
+});
+
+test('9.13 AC-11, 9.13 AC-12 and 9.13 AC-13 only the first infantry on the same layer holds off disguise', () => {
+    const { mirage, context, disguiseTrait, tick } = mirageWorld();
+    const enemy = { isInfantry: () => true, owner: {}, onBridge: false };
+    const cell: any[] = [{ isInfantry: () => false }, { ...enemy, onBridge: true },
+        { ...enemy, owner: { allied: true } }, enemy];
+    context.map.tileOccupation.getGroundObjectsOnTile = (tile: any) => tile.x === 3 && tile.y === 3 ? cell : [];
+    tick();
+    context.currentTick = 7;
+    tick();
+    expect(disguiseTrait.isDisguised()).toBe(true);
+    cell.splice(2, 1);
+    context.currentTick = 8;
+    tick();
+    expect(disguiseTrait.isDisguised()).toBe(true);
+    context.currentTick = 9;
+    tick();
+    expect(disguiseTrait.isDisguised()).toBe(false);
+    context.currentTick = 10;
+    tick();
+    cell.pop();
+    context.currentTick += INFANTRY_BLINK - 1;
+    tick();
+    expect(disguiseTrait.isDisguised()).toBe(false);
+    context.currentTick++;
+    tick();
+    expect(disguiseTrait.isDisguised()).toBe(true);
 });

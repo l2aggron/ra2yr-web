@@ -231,11 +231,12 @@ export class ReturnOreTask extends Task {
             // 25 becomes 30 to the release plus 10 to the search (up to 19 more
             // per trip). The slave rests where it unloaded (no limbo pool).
             const reloadRate = isEnslaved(unit) ? unit.slaveOwnerMiner.rules.slaveReloadRate : 0;
+            const gather = new GatherOreTask(this.game, undefined, false, true);
             if (reloadRate > 0) {
-                unit.unitOrderTrait.addTasks(new WaitTicksTask(reloadRate), new GatherOreTask(this.game));
+                unit.unitOrderTrait.addTasks(new WaitTicksTask(reloadRate), gather);
             }
             else {
-                unit.unitOrderTrait.addTask(new GatherOreTask(this.game));
+                unit.unitOrderTrait.addTask(gather);
             }
         }
         return true;

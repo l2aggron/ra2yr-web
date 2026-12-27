@@ -127,3 +127,19 @@ describe('gattling stage sound', () => {
         expect(t.handles[0].stopped).toBe(1);
     });
 });
+
+import { GattlingTrait } from '@/game/gameobject/trait/GattlingTrait';
+import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
+
+test('9.13 AC-5 and 9.13 AC-6 stage zero plays once before the first shot', () => {
+    const t = setup([['Spin']]);
+    Object.assign(t.shooter.rules, { weaponStages: 1, weaponStage: [100], rateUp: 1 });
+    t.shooter.isBuilding = () => false;
+    const trait = new GattlingTrait();
+    const game = { events: { dispatch: (e: any) => t.handler.handleGameEvent(e) } };
+    trait[NotifyTick.onTick](t.shooter, game);
+    expect(t.played).toEqual(['Spin']);
+    trait[NotifyTick.onTick](t.shooter, game);
+    t.fire();
+    expect(t.played).toEqual(['Spin']);
+});

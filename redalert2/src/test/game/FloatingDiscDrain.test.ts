@@ -1204,3 +1204,19 @@ describe('yr-drain-house-power-output: PowerTrait reports 0 while drained', () =
         expect(low.powerTrait.getHash()).not.toBe(high.powerTrait.getHash());
     });
 });
+
+import { DrainLinkPlugin } from '@/engine/renderable/entity/plugin/DrainLinkPlugin';
+
+test('9.13 AC-9 the same drain animation follows the disc each frame', () => {
+    const position = { worldPosition: new Vector3() };
+    const target = {};
+    const plugin = new DrainLinkPlugin({ position, drainTrait: { getTarget: () => target } }, 'DISKRAY');
+    let placed: Vector3;
+    const anim = { setPosition: (p: Vector3) => placed = p, create3DObject() {}, getAnimProps: () => ({}) };
+    plugin.onCreate({ createTransientAnim(_: string, init: Function) { init(anim); return anim; } });
+    for (const y of [1, 4, 2]) {
+        position.worldPosition.y = y;
+        plugin.update();
+        expect(placed!.y).toBe(y);
+    }
+});

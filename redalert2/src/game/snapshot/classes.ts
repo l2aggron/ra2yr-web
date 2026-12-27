@@ -1,3 +1,4 @@
+import { BunkerWallsEvent } from '@/game/event/BunkerWallsEvent';
 import { Circle, Quadtree } from '@timohausmann/quadtree-ts';
 import { PriorityQueue } from '@datastructures-js/priority-queue';
 import { ActivateSuperWeaponAction } from '@/game/action/ActivateSuperWeaponAction';
@@ -790,6 +791,7 @@ export const classes = new Map<string, Function>([
     ['GateTrait', GateTrait],
     ['GatherOrder', GatherOrder],
     ['GatherOreTask', GatherOreTask],
+    ['BunkerWallsEvent', BunkerWallsEvent],
     ['GattlingStageUpEvent', GattlingStageUpEvent],
     ['GattlingTrait', GattlingTrait],
     ['GeneticConverterEffect', GeneticConverterEffect],

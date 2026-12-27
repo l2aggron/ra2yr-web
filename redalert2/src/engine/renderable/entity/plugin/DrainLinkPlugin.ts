@@ -4,9 +4,7 @@
  * (TechnoClass drain-link start @0x70FD70, TechnoClass::DrainAnim +0x1D4) and
  * kills it when the link ends @0x70FE50. The sim has no anim-spawning API -
  * links are renderer plugins over trait state - so the plugin mirrors the trait:
- * an endlessly looping transient anim while the link holds, ended with it. The
- * drainer cannot leave the building's cell while draining, so the anim is placed
- * once, like ChronoSparkleFxPlugin does.
+ * an endlessly looping transient anim while the link holds, ended with it. The anim follows the disc's hover.
  */
 export class DrainLinkPlugin {
     private source: any;
@@ -37,6 +35,9 @@ export class DrainLinkPlugin {
                 anim.create3DObject();
                 anim.getAnimProps().loopCount = -1;
             });
+        }
+        else {
+            this.anim?.setPosition(this.source.position.worldPosition.clone());
         }
     }
     onRemove(): void {

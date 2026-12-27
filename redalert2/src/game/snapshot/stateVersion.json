@@ -1,5 +1,5 @@
 {
-  "version": 32,
+  "version": 33,
   "fingerprint": {
     "AbsorbIntoBuildingTask": "11d7c68279431989549d4698",
     "AbsorbTrait": "81b0ba0b104b6f88720faa64",
@@ -78,6 +78,7 @@
     "BuiltInBot": "89e1a73d85e3b8a1e1894f13",
     "BuiltInBotAdapter": "10bd874bddfd6cfaee5f6e39",
     "BulletFuse": "7419d560b0807d0897d3ee66",
+    "BunkerWallsEvent": "1d08abec2a5cfd1b1f752bab",
     "C4ChargeTrait": "8bb0f29c96efed8005ec4dab",
     "CabHutTrait": "5e03fa50a83ddd74db3ddae2",
     "CallbackTask": "ecd7196844ceb3adcdf43177",
@@ -211,9 +212,9 @@
     "GateDoorEvent": "9c889ea71d7826b20af661d6",
     "GateTrait": "da753565b4e6ae9562c7493d",
     "GatherOrder": "3b3f8b061c97e6337362d793",
-    "GatherOreTask": "b6687dfb6a265c9955094338",
+    "GatherOreTask": "b66a96497425eb60d86ed334",
     "GattlingStageUpEvent": "8404f2977f55ab83010d98dc",
-    "GattlingTrait": "f740b25fc5a2e404251019e9",
+    "GattlingTrait": "a759d3fdcb23649d224319a3",
     "GeneticConverterEffect": "ea8414952e05ef673104229a",
     "GlobalThreat": "c79ddac101fcef93f8efbadf",
     "GlobalVariableCondition": "63f21e4ea69e9d9d1ddfcf5e",

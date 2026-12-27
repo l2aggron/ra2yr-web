@@ -1,3 +1,4 @@
+import { HealthTrait } from '@/game/gameobject/trait/HealthTrait';
 import { describe, expect, test } from 'bun:test';
 // HarvesterTrait sits at the head of the task-module import cycle; importing it
 // first reproduces the app's load order (see RetailFidelityRound2.test.ts).
@@ -204,6 +205,8 @@ const gaps = (ticks: number[]) => ticks.slice(1).map((t, i) => t - ticks[i]);
  * payment lands and then `after` more ticks.
  */
 function runPayment(world: World, unit: any, after: number) {
+    unit.healthTrait = new HealthTrait(125, unit, 0.5, 0.25);
+    unit.healthTrait.health = 40;
     const log = { payTick: -1, undockTick: -1, gatherStartTick: -1, queueAtPay: [] as any[] };
     const refinery = {
         isSpawned: true,
@@ -281,6 +284,7 @@ describe('SlaveReloadRate: the rest after payment', () => {
         const world = makeWorld({});
         const freed = makeHarvester(world, { rx: 12, minerRx: 11, freed: true });
         const log = runPayment(world, freed, 2);
+        expect(freed.healthTrait.health).toBe(40);
         expect(log.payTick).toBe(-1);
         expect(log.gatherStartTick).toBe(-1);
         // A vehicle dumps one ore type per cycle (task 5.5g, SPEC-HARV-17):
@@ -289,6 +293,7 @@ describe('SlaveReloadRate: the rest after payment', () => {
         const other = makeWorld({});
         const vehicle = makeHarvester(other, { rx: 12, infantry: false });
         const run = runPayment(other, vehicle, 17);
+        expect(vehicle.healthTrait.health).toBe(40);
         expect(run.payTick).toBeGreaterThan(0);
         expect(run.undockTick - run.payTick).toBe(16);
         expect(run.gatherStartTick).toBe(run.undockTick);
@@ -441,4 +446,20 @@ describe('SlaveMinerSlaveScan: the slave scan radius', () => {
         expect(gatherDestination(world, harvester, HarvesterStatus.Harvesting)).toBeUndefined();
         expect(harvester.harvesterTrait.status).toBe(HarvesterStatus.LookingForRefinery);
     });
+});
+
+test('9.13 AC-7 and 9.13 AC-8 full health when the rest expires without delaying gathering', () => {
+    for (const reloadRate of [0, 7, 25]) {
+        const world = makeWorld({});
+        const slave = makeHarvester(world, { rx: 12, minerRx: 11, reloadRate });
+        const log = runPayment(world, slave, reloadRate + 1);
+        expect(log.gatherStartTick - log.payTick).toBe(reloadRate);
+        expect(slave.healthTrait.getHitPoints()).toBe(125);
+        if (reloadRate > 0) {
+            const early = makeWorld({});
+            const resting = makeHarvester(early, { rx: 12, minerRx: 11, reloadRate });
+            runPayment(early, resting, reloadRate - 1);
+            expect(resting.healthTrait.health).toBe(40);
+        }
+    }
 });

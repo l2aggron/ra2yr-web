@@ -446,3 +446,38 @@ describe('AC-5: the tank drives into and out of the bunker instead of teleportin
         expect(unit.moveTrait.lastTargetOffset).toBeUndefined();
     });
 });
+
+import { ReleaseBunker } from '@/game/order/DeployOrder';
+import { NotifyDestroy } from '@/game/gameobject/trait/interface/NotifyDestroy';
+import { NotifyUnspawn } from '@/game/gameobject/trait/interface/NotifyUnspawn';
+import { EventType } from '@/game/event/EventType';
+
+function wallEvents() {
+    const { game, building, unit } = scenario();
+    const walls: boolean[] = [];
+    game.events.subscribe((event: any) => {
+        if (event.type === EventType.BunkerWalls && event.building === building) walls.push(event.up);
+    });
+    (new EnterBunkerTask(game, building) as any).onEnter(unit);
+    return { game, building, unit, walls };
+}
+
+test('9.13 AC-1 and 9.13 AC-2 entry and release raise and lower the walls once', () => {
+    const { game, building, walls } = wallEvents();
+    new ReleaseBunker(game, building).run();
+    expect(walls).toEqual([true, false]);
+});
+
+test('9.13 AC-3 death inside lowers the walls once', () => {
+    const { game, unit, walls } = wallEvents();
+    game.destroyObject(unit, undefined, true);
+    expect(walls).toEqual([true, false]);
+});
+
+test('9.13 AC-4 destruction and sale release silently', () => {
+    for (const notify of [NotifyDestroy.onDestroy, NotifyUnspawn.onUnspawn]) {
+        const { game, building, walls } = wallEvents();
+        building.tankBunkerTrait[notify](building, game);
+        expect(walls).toEqual([true]);
+    }
+});

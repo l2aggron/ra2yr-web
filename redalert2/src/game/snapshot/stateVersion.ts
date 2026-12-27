@@ -14,4 +14,5 @@
 // 30: derive submersion from cloak state and store the parasite paralysis deadline.
 // 31: replace airstrike burst counters with the absolute spend and turn-home ticks.
 // 32: a move can end outside the usable area, and a recalled plane waits out its volley.
-export const STATE_VERSION = 32;
+// 33: post-delivery gathering, gattling cue state and bunker wall events.
+export const STATE_VERSION = 33;

@@ -67,6 +67,7 @@ function makeGattling(rules: any, elite: boolean = false, building: boolean = fa
         buildStatus: BuildStatus.Ready,
         veteranLevel: elite ? VeteranLevel.Elite : VeteranLevel.None,
         armedTrait: {
+            primaryWeapon: { rules: { report: ['Spin'] } },
             selectGattlingStage: (stage: number, isElite: boolean) => {
                 selected.push(stage);
                 gameObject.armedTrait.lastElite = isElite;
@@ -239,9 +240,9 @@ describe('GattlingStageUp event (task yr-gattling-stage-sounds)', () => {
     test('AC-1: one event per step up, carrying the new stage', () => {
         const g = makeGattling(makeRules(YTNK, 'YTNK'));
         g.tick(1000);
-        expect(g.events.length).toBe(2);
+        expect(g.events.length).toBe(3);
         expect(g.events.every((e: any) => e instanceof GattlingStageUpEvent && e.type === EventType.GattlingStageUp)).toBe(true);
-        expect(g.events.map((e: any) => e.stage)).toEqual([1, 2]);
+        expect(g.events.map((e: any) => e.stage)).toEqual([0, 1, 2]);
         expect(g.events.every((e: any) => e.gameObject === g.gameObject)).toBe(true);
     });
     test('AC-2: a step down dispatches nothing', () => {
@@ -336,7 +337,7 @@ describe('a gattling building decays twice once the grace runs out', () => {
         expect(g.trait.getValue()).toBe(360);
         expect(g.trait.getStage()).toBe(1);
         // A step down dispatches nothing, from either path.
-        expect(g.events.map((e: any) => e.stage)).toEqual([1, 2]);
+        expect(g.events.map((e: any) => e.stage)).toEqual([0, 1, 2]);
     });
 });
 
@@ -495,4 +496,15 @@ describe('GattlingTrait barrel counter (AC-1..3)', () => {
         expect(trait.getValue()).toBe(0);
         expect(trait.getBarrelCounter()).toBe(before + 11);
     });
+});
+
+test('9.13 AC-5 and 9.13 AC-6 one cue per engagement before firing', () => {
+    const g = makeGattling(makeRules(YTNK, 'YTNK'));
+    g.tick(1);
+    expect(g.events.map(e => e.stage)).toEqual([0]);
+    g.tick(2);
+    expect(g.events.length).toBe(1);
+    g.trait.rateDown(g.gameObject, 1);
+    g.tick(1);
+    expect(g.events.map(e => e.stage)).toEqual([0, 0]);
 });

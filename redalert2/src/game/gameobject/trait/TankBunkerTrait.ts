@@ -1,3 +1,4 @@
+import { BunkerWallsEvent } from '@/game/event/BunkerWallsEvent';
 import { BuildStatus } from '@/game/gameobject/BuildStatus';
 import type { EnterBunkerTask } from '@/game/gameobject/task/EnterBunkerTask';
 import { NotifyWarpChange } from './interface/NotifyWarpChange';
@@ -61,6 +62,7 @@ export class TankBunkerTrait {
         this.entry = undefined;
         this.unit = unit;
         unit.limboData.bunker = this.building;
+        game.events.dispatch(new BunkerWallsEvent(this.building, true));
         const building = this.building;
         // The occupant stays rendered (limboData.keepRendered); park it on the
         // footprint centre so it is drawn inside the bunker, not on the tile it

@@ -242,6 +242,12 @@ export class SoundHandler {
             case EventType.WeaponFire:
                 this.handleWeaponFireSound(event);
                 break;
+            case EventType.BunkerWalls: {
+                const rules = this.game.rules.audioVisual;
+                const sound = event.up ? rules.bunkerWallsUpSound : rules.bunkerWallsDownSound;
+                if (sound) this.worldSound.playEffect(sound, event.building.position.worldPosition);
+                break;
+            }
             case EventType.GattlingStageUp:
                 this.handleGattlingStageUp(event);
                 break;
@@ -387,8 +393,7 @@ export class SoundHandler {
             // shot; its cue belongs to the stage (handleGattlingStageUp).
             // GattlingRateUp 0x70DE70 starts Report[Random % n] of the ground
             // weapon GetWeapon(2*stage) whenever flag +0x4B8 is clear, whatever
-            // the sound's control, and sets the flag. The weaponLoopHandles
-            // entry is that flag: a step up and the disengage poll clear it.
+            // the sound's control, and sets the flag in GattlingTrait.
             if (this.weaponLoopHandles.has(gameObject)) {
                 return;
             }

@@ -15,10 +15,13 @@ import { fnv32a, pushHashString } from '@/util/math';
  * Spec: kflow/specs/disguise-and-infiltration.md SPEC-DIS-3..7, -26.
  */
 export class DisguiseTrait {
+    private static readonly neighbors = [
+        [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1],
+    ];
     private isActive: boolean;
     /** InfantryBlinkTimer start frame (+0x1E0); -1 = never started, as the CDTimer constructor. */
     private holdOffStartTick: number = -1;
-    /** InfantryBlinkTimer length (+0x1E8): 2 x damage, or InfantryBlinkDisguiseTime (Spy). */
+    /** InfantryBlinkTimer length (+0x1E8): 2 x damage, or InfantryBlinkDisguiseTime (nearby infantry). */
     private holdOffTime: number = 0;
     private disguisedAs?: {
         rules: any;
@@ -75,12 +78,6 @@ export class DisguiseTrait {
         this.disguisedAtTick = context.currentTick;
         context.events.dispatch(new ObjectDisguiseChangeEvent(gameObject));
     }
-    /** The PermaDisguise (Spy) damage path, unchanged by 5.5n: see Known gaps of the spec. */
-    revealDisguise(gameObject: any, context: any): void {
-        this.startHoldOff(context.rules.general.infantryBlinkDisguiseTime, context.currentTick);
-        this.isActive = false;
-        context.events.dispatch(new ObjectDisguiseChangeEvent(gameObject));
-    }
     private clearDisguise(gameObject: any, context: any): void {
         if (this.isActive) {
             this.isActive = false;
@@ -120,15 +117,28 @@ export class DisguiseTrait {
      * InfantryBlinkTimer alone (asm:1441028-1441038). The hold-off is a frame timer: it ends on
      * the first tick with `tick - start >= time` (asm:1441340-1441351), so the unit re-disguises
      * at hit + 2 x damage whichever side of its own tick the hit landed on. SPEC-DIS-5.
-     * ceiling: Disguise_AI 0x7468C0 also clears the disguise and starts InfantryBlinkTimer for
-     * InfantryBlinkDisguiseTime when an enemy stands in one of the 8 cells around
-     * (asm:1441408-1441416); not ported (Known gaps of the spec).
+     * ceiling: retail selects the layer by BridgeSet on the unit's cell instead of onBridge
+     * and blocks re-disguise during radio contact.
      */
     [NotifyTick.onTick](gameObject: any, context: any): void {
         if (!gameObject.rules.permaDisguise) {
             const moving = gameObject.moveTrait.moveState !== MoveState.Idle;
             if (moving) {
                 this.clearDisguise(gameObject, context);
+            }
+            else if (gameObject.isVehicle() && (context.currentTick & 7) !== 0) {
+                const { tile, owner, onBridge } = gameObject;
+                for (const [dx, dy] of DisguiseTrait.neighbors) {
+                    const cell = context.map.tiles.getByMapCoords(tile.rx + dx, tile.ry + dy);
+                    if (!cell) continue;
+                    const infantry = context.map.tileOccupation.getGroundObjectsOnTile(cell)
+                        .find((obj: any) => obj.isInfantry() && obj.onBridge === onBridge);
+                    if (infantry && infantry.owner !== owner && !context.alliances.areAllied(owner, infantry.owner)) {
+                        this.startHoldOff(context.rules.general.infantryBlinkDisguiseTime, context.currentTick);
+                        this.clearDisguise(gameObject, context);
+                        break;
+                    }
+                }
             }
             if (!moving &&
                 !this.isActive &&
@@ -151,7 +161,6 @@ export class DisguiseTrait {
      */
     [NotifyDamage.onDamage](gameObject: any, context: any, amount: number): void {
         if (gameObject.rules.permaDisguise) {
-            this.revealDisguise(gameObject, context);
             return;
         }
         if (gameObject.isDestroyed || gameObject.healthTrait.getHitPoints() <= 0) {

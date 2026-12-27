@@ -393,3 +393,14 @@ VoiceDeploy=SlaveMinerUnDeployVoice
         }
     });
 });
+
+import { AudioVisualRules } from '@/game/rules/AudioVisualRules';
+
+test('9.13 AC-1 and 9.13 AC-2 wall sounds play at the bunker', () => {
+    const { handler, world } = setup();
+    const ini = new IniFile('[AudioVisual]\nBunkerWallsUpSound=Raise\nBunkerWallsDownSound=Lower');
+    handler.game.rules.audioVisual = new AudioVisualRules().readIni(ini.getSection('AudioVisual'));
+    const building = { position: { worldPosition: cellCentre } };
+    for (const up of [true, false]) handler.handleGameEvent({ type: EventType.BunkerWalls, building, up });
+    expect(world).toEqual([{ key: 'Raise', position: cellCentre }, { key: 'Lower', position: cellCentre }]);
+});

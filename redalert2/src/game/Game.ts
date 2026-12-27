@@ -1,3 +1,4 @@
+import { BunkerWallsEvent } from '@/game/event/BunkerWallsEvent';
 import { CloakSensorMap } from './player/CloakSensorMap';
 import { ConstructionWorker } from "./ConstructionWorker";
 import { preplacedHitPoints, sessionHouseFor } from "./PreplacedObjects";
@@ -920,7 +921,11 @@ export class Game {
             obj.healthTrait.health = 0;
         }
         // ClearBunker (0x459470) precedes the occupant's death weapon.
-        obj.limboData?.bunker?.tankBunkerTrait.clearOccupant();
+        const bunker = obj.limboData?.bunker;
+        if (bunker) {
+            bunker.tankBunkerTrait.clearOccupant();
+            this.events.dispatch(new BunkerWallsEvent(bunker, false));
+        }
         obj.onDestroy(this, killer, silent);
         this.traits.filter(NotifyDestroy).forEach((trait: NotifyDestroy) => {
             trait[NotifyDestroy.onDestroy](obj, this, killer);

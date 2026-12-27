@@ -1,6 +1,6 @@
 import { EventType } from "./EventType";
 /**
- * A gattling's firing timer stepped up to `stage` (0-based, the new stage).
+ * A gattling engaged or stepped up to `stage` (0-based).
  * Retail TechnoClass::GattlingRateUp 0x70DE70 starts the stage's Report= cue
  * at that moment; the simulation only announces it. The event holds no state
  * and is not read back by the simulation, so it stays out of the game hash.
