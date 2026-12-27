@@ -25,11 +25,6 @@ export class AttackOrder extends Order {
     protected rangeHelper: RangeHelper;
     protected losHelper: LosHelper;
     public terminal: boolean = false;
-    /**
-     * Set by the cursor only: whether the player sees the bomb mark of the target. The simulation leaves it unset,
-     * so an order that was given is carried out whatever the view of a machine shows.
-     */
-    public seesBombMark?: (target: any) => boolean;
     constructor(game: any, options: AttackOrderOptions = {}) {
         const { forceAttack = false, noIvanBomb = false } = options;
         super(forceAttack ? OrderType.ForceAttack : OrderType.Attack);
@@ -126,9 +121,6 @@ export class AttackOrder extends Order {
         if (!weapon)
             return false;
         this.feedbackWeapon = weapon;
-        // Retail offers the disarm action 57 only on a bomb whose mark is drawn (gamemd.exe.c:240548-240554).
-        if (weapon.warhead.rules.bombDisarm && this.seesBombMark && !this.seesBombMark(targetObj))
-            return false;
         if (!this.ivanBombAllowed && weapon.warhead.rules.ivanBomb)
             return false;
         if (targetObj?.isBuilding() &&

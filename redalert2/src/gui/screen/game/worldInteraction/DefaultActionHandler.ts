@@ -127,10 +127,6 @@ export class DefaultActionHandler {
                 handler.attackMoveAction,
                 handler.guardAreaAction,
             ];
-            for (const action of [...handler.defaultActions, handler.forceAttackAction]) {
-                if (action instanceof AttackOrder)
-                    action.seesBombMark = isBombMarkShown;
-            }
         }
         else {
             handler.defaultActions = [selectAction];
@@ -139,6 +135,12 @@ export class DefaultActionHandler {
         return handler;
     }
     constructor(private readonly renderableManager: any, private readonly currentPlayer: any, private readonly audioVisualRules: any, private readonly map: any, private readonly controlsOwner: (house: any) => boolean = (house) => house === currentPlayer) { }
+    // Retail offers the disarm action 57 only on a bomb whose mark is drawn (gamemd.exe.c:240548-240554).
+    // The test belongs to the cursor: an order that was given does not depend on what a machine draws.
+    private isOffered(action: any): boolean {
+        return action.isValid() && !(action instanceof AttackOrder &&
+            action.feedbackWeapon?.warhead.rules.bombDisarm && !isBombMarkShown(action.target.obj));
+    }
     private createOrderTarget(hover: any): Target {
         return new Target(hover?.gameObject, hover?.tile, this.map.tileOccupation);
     }
@@ -203,7 +205,7 @@ export class DefaultActionHandler {
             }
             else if (this.forceAttackAction) {
                 const target = this.createTargetForAction(hover, sourceObject, this.forceAttackAction);
-                if (this.forceAttackAction.set(sourceObject, target).isValid()) {
+                if (this.isOffered(this.forceAttackAction.set(sourceObject, target))) {
                     return this.forceAttackAction;
                 }
             }
@@ -223,7 +225,7 @@ export class DefaultActionHandler {
             else if (!allWarpedOut &&
                 (!minimap || action.minimapAllowed) &&
                 !(action.singleSelectionRequired && selected.length > 1) &&
-                action.set(sourceObject, this.createTargetForAction(hover, sourceObject, action)).isValid()) {
+                this.isOffered(action.set(sourceObject, this.createTargetForAction(hover, sourceObject, action)))) {
                 return action;
             }
         }

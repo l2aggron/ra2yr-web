@@ -58,12 +58,11 @@ function drawMark(object: any, viewer: any, tick: () => number, engineerAt?: Vec
 test.skipIf(!gameRes.dir)('SPEC-ALLY-13 the disarm action needs a visible bomb mark', async () => {
     const { game, owner, tower, engineer, target } = await minedTower();
     const handler: any = DefaultActionHandler.factory({}, {}, { getSelectedUnits: () => [engineer] }, owner, game.map, game, {});
-    const attacks = handler.defaultActions.filter((action: any) => action instanceof AttackOrder);
-    expect(attacks.length).toBeGreaterThan(0);
-    const offersDisarm = () => attacks.some((order: any) => {
-        order.set(engineer, target);
-        return order.isValid() && order.getPointerType(false, [engineer]) === PointerType.DefuseBomb;
-    });
+    const offersDisarm = (ctrlKey = false) => {
+        const action = handler.getDefaultAction(engineer, [engineer], { gameObject: tower, tile: tower.tile },
+            2 /* ActionFilter.NoSelect */, false, false, { ctrlKey }, false);
+        return action instanceof AttackOrder && action.getPointerType(false, [engineer] as any) === PointerType.DefuseBomb;
+    };
 
     let tick = 0;
     const hidden = drawMark(tower, owner, () => tick);
