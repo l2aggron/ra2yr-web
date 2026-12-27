@@ -115,8 +115,10 @@ export async function run({ page, config, expect, table, section, log }) {
         }
         await caption(page, `target-line-fidelity\nAC-10 ${phase}: lineWidth must equal 2 x zoom; AC-11: colour = palette 8`);
         const orderTick = await page.evaluate(() => window.__ra2debug.game.currentTick);
+        // The recorder starts first, so its first visible frame is the tick the line was shown.
+        const sampling = sampleLine(page);
         await castAttack(page, 'attacker', 'victim');
-        const rows = await sampleLine(page);
+        const rows = await sampling;
         const up = rows.filter((row) => row.visible);
         const zoom = rows[0].zoom;
         phases.push({ phase, rows, up, zoom });
@@ -137,27 +139,28 @@ export async function run({ page, config, expect, table, section, log }) {
             'AC-11 the caps reach the screen as the same palette index 8',
             { palette8: '#' + palette8.toString(16), capColours: [...new Set(up.map((row) => row.capColour.toString(16)))] });
         expect(up.every((row) => row.useDash === 0), 'the line is undashed', { useDash: up[0].useDash });
-        // The hold is measured from the tick the order was issued, not from the first
-        // sample that saw the line (the sampler starts a few ticks after the order).
-        const hiddenAt = rows.find((row) => !row.visible && row.tick > up[0].tick);
-        const hold = hiddenAt ? hiddenAt.tick - orderTick : null;
-        log(`  ${phase}: order at tick ${orderTick}, line first seen ${up[0].tick}, last seen ${up.at(-1).tick},`
-            + ` hidden at ${hiddenAt?.tick} = ${hold} ticks after the order (~${((hold ?? 0) / 60).toFixed(2)} s at 60 ticks/s, speed 6)`);
+        // SPEC-TLINE-7 counts from the tick the line is shown. The order reaches the
+        // game several ticks after `orderTick` was read when the page is slow.
+        const shownTick = up[0].tick;
+        const hiddenAt = rows.find((row) => !row.visible && row.tick > shownTick);
+        const hold = hiddenAt ? hiddenAt.tick - shownTick : null;
+        log(`  ${phase}: order after tick ${orderTick}, line first seen ${shownTick}, last seen ${up.at(-1).tick},`
+            + ` hidden at ${hiddenAt?.tick} = ${hold} ticks after it was shown (~${((hold ?? 0) / 60).toFixed(2)} s at 60 ticks/s, speed 6)`);
         // Judged per sample, not by the first hidden sample: a page stall can leave
         // a gap of ten ticks between samples (757 -> 758 -> 761 … 772 -> 782 seen
         // 2026-11-25), so "first hidden" and "last seen" measure the sampler.
-        // Every sample up to order + 24 must show the line; every sample from
-        // order + 27 on must not (+25/+26 are the margin
-        // for the tick the order itself takes). AC-8/AC-9 pin the
+        // Every sample from the first up to shown + 24 must show the line; every
+        // sample from shown + 27 on must not (+25/+26 are the margin
+        // for a line shown again as the task starts). AC-8/AC-9 pin the
         // exact 24/25 boundary in TargetLines.test.ts.
-        const early = rows.filter((row) => row.tick - orderTick <= 24);
-        const late = rows.filter((row) => row.tick - orderTick >= 27);
+        const early = rows.filter((row) => row.tick >= shownTick && row.tick - shownTick <= 24);
+        const late = rows.filter((row) => row.tick - shownTick >= 27);
         expect(early.length > 0 && early.every((row) => row.visible),
-            'every sample within 24 ticks of the order shows the line (SPEC-TLINE-7)',
-            { orderTick, early: early.map((row) => [row.tick - orderTick, row.visible]) });
+            'every sample within 24 ticks of the first shows the line (SPEC-TLINE-7)',
+            { shownTick, early: early.map((row) => [row.tick - shownTick, row.visible]) });
         expect(late.length > 0 && late.every((row) => !row.visible),
-            'every sample from 27 ticks after the order on has it hidden (SPEC-TLINE-7)',
-            { orderTick, late: late.slice(0, 12).map((row) => [row.tick - orderTick, row.visible]) });
+            'every sample from 27 ticks after the first on has it hidden (SPEC-TLINE-7)',
+            { shownTick, late: late.slice(0, 12).map((row) => [row.tick - shownTick, row.visible]) });
     }
 
     expect(phases[1].zoom > phases[0].zoom,
