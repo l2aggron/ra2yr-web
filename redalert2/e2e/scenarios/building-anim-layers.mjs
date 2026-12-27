@@ -373,7 +373,7 @@ const logClipTime = (ctx, line) =>
  * `shore` is for a water building: true wants land in the ring, false wants
  * water all around. `ore` wants ore inside the Slave Miner's short scan.
  */
-const findSite = (page, name, { minRing = 3, maxRing = 40, shore = null, infantry = 'E1', ore = false } = {}) =>
+const findSite = (page, name, { minRing = 3, maxRing = 100, shore = null, infantry = 'E1', ore = false } = {}) =>
     page.evaluate(([typeName, from, to, wantShore, ringUnit, water, buildingType, clearance, wantOre, oreLand]) => {
         const debug = window.__ra2debug;
         const game = debug.game;
