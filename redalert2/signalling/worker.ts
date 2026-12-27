@@ -5,10 +5,7 @@
 //
 // ceiling: no per-IP rate limit. A client can open many rooms. Upgrade path: the Cloudflare
 //   rate-limiting binding in front of /v1/host.
-// ceiling: this adapter was never run inside workerd, only against a fake DurableObjectState.
-//   Upgrade path: `bunx wrangler dev` once before the first deploy. Check there: the 101
-//   carries the client socket, the alarm fires and is deleted on host close, and
-//   webSocketClose's close reply completes the client's close handshake.
+// test/dev-server.test.ts runs against this adapter in workerd too: see SIGNALLING_URL there.
 import type { Role } from './protocol';
 import { SignallingRoom, type Attachment, type RoomPort, type RoomSocket } from './room';
 import { generateRoomCode } from './roomCode';

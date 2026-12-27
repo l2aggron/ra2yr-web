@@ -1,9 +1,14 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { startSignallingServer } from '../dev-server';
+import { ROOM_TTL_MS } from '../protocol';
 
 const ORIGIN = 'http://localhost:5173';
-const server = startSignallingServer({ port: 0, allowedOrigins: [ORIGIN] });
-afterAll(() => server.stop());
+// SIGNALLING_URL=ws://127.0.0.1:8799 runs the same checks against the Durable Object in workerd
+// (`bunx wrangler dev --port 8799 --var ALLOWED_ORIGINS:http://localhost:5173` in signalling/).
+const remote = process.env.SIGNALLING_URL;
+const local = remote ? undefined : startSignallingServer({ port: 0, allowedOrigins: [ORIGIN] });
+const server = { url: remote ?? local!.url };
+afterAll(() => local?.stop());
 
 const invite = 'ra2lan:json:' + JSON.stringify({ version: 1, kind: 'invite' });
 const response = 'ra2lan:json:' + JSON.stringify({ version: 1, kind: 'join-response' });
@@ -48,12 +53,12 @@ describe('dev server', () => {
         expect(await open('/v1/host', 'http://evil.example').closed).toBe(-1);
     });
 
-    test('a host request that cannot upgrade leaves no empty room behind', async () => {
-        const before = server.roomCount();
+    test.skipIf(!local)('a host request that cannot upgrade leaves no empty room behind', async () => {
+        const before = local!.roomCount();
         // The Upgrade header passes the router, but a plain fetch carries no Sec-WebSocket-Key, so Bun refuses the upgrade.
         const answer = await fetch(`${server.url.replace('ws:', 'http:')}/v1/host`, { headers: { Upgrade: 'websocket', Origin: ORIGIN } });
         expect(answer.status).toBe(400);
-        expect(server.roomCount()).toBe(before);
+        expect(local!.roomCount()).toBe(before);
     });
 
     test('AC-7: an oversize frame closes the sender with 1009', async () => {
@@ -62,4 +67,22 @@ describe('dev server', () => {
         host.ws.send('x'.repeat(20000));
         expect(await host.closed).toBe(1009);
     });
+
+    test('a client close completes with its own code, and the room is gone', async () => {
+        const host = open('/v1/host');
+        const { code } = await host.next('room');
+        host.ws.close(4000, 'bye');
+        expect(await host.closed).toBe(4000);
+        expect(await open(`/v1/join/${code}`).closed).toBe(4404);
+    });
+
+    // The real room life: ten minutes. It decides that the alarm of the runtime fires, so only workerd needs it.
+    test.skipIf(!remote || !process.env.SIGNALLING_ALARM)('the alarm closes both sockets with 4408, and the room is gone', async () => {
+        const host = open('/v1/host');
+        const { code } = await host.next('room');
+        const guest = open(`/v1/join/${code}`);
+        await guest.next('room');
+        expect(await Promise.all([host.closed, guest.closed])).toEqual([4408, 4408]);
+        expect(await open(`/v1/join/${code}`).closed).toBe(4404);
+    }, ROOM_TTL_MS + 60_000);
 });

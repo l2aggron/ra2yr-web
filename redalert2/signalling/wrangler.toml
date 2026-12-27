@@ -1,5 +1,5 @@
 # Not deployed yet: a deploy and a Cloudflare account are the owner's call (task signalling-room).
-# Before the first deploy run `bunx wrangler dev` once, see the ceiling in worker.ts.
+# To check it in workerd, see SIGNALLING_URL in test/dev-server.test.ts.
 name = "ra2yr-signalling"
 main = "worker.ts"
 compatibility_date = "2026-12-01"
