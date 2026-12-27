@@ -438,10 +438,23 @@ describe('input delay: the quit path (review round 1, finding 2)', () => {
     });
 });
 
-describe('a match of three peers keeps one-tick turns (review round 1, finding 1)', () => {
-    test('a peer that drops out of a 3-peer match on (1, 0) is dropped on the same tick by both others, in sync', () => {
+describe('a match of three peers (delay-3plus)', () => {
+    test('AC-2: three peers on (5, 15) hold equal hashes and run every order on the same tick', () => {
+        const { hub, peers } = makeLoopbackPeers({ pa: 'alice', pb: 'bob', pc: 'carol' }, SHIPPED, true);
+        runLoopback(peers, hub, 200, scriptedInput({ pa: [[3, 1], [70, 2]], pb: [[20, 3], [91, 4]], pc: [[15, 5], [122, 6]] }));
+        for (const { game, desyncs } of peers) {
+            expect(desyncs).toEqual([]);
+            expect(game.hashByTick).toHaveLength(200);
+            expect(game.hashByTick).toEqual(peers[0].game.hashByTick);
+            expect(game.log).toEqual(peers[0].game.log);
+        }
+        expect(peers[0].game.log.filter((entry) => entry.startsWith('order '))).toEqual([
+            'order alice:1@20', 'order carol:5@30', 'order bob:3@35', 'order alice:2@85', 'order bob:4@110', 'order carol:6@140',
+        ]);
+    });
+
+    test.each([{ turnTicks: 1, inputDelayTicks: 0 }, SHIPPED])('AC-3: a peer that drops out on %j is dropped on the same tick by both others, in sync', (schedule) => {
         const names = { pa: 'alice', pb: 'bob', pc: 'carol' };
-        const schedule: LanTurnSchedule = { turnTicks: 1, inputDelayTicks: 0 };
         const { hub, peers } = makeLoopbackPeers(names, schedule, true);
         const script = scriptedInput({ pa: [[10, 1], [70, 2]], pb: [[20, 3], [90, 4]], pc: [[15, 5]] });
         runLoopback(peers, hub, 50, script);

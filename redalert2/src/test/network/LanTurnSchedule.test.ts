@@ -216,7 +216,7 @@ describe('the host decides the schedule (input-delay AC-1)', () => {
         expect(Object.keys(links)).toEqual(['b', 'c']);
         expect(setup.mesh.getWorstRoundTripMillis()).toBe(1000);
         // Worst link c: 60 ticks/s x 1000 ms / 2000 = 30 ticks (link b alone would give 18 -> 20).
-        expect(decideLanTurnSchedule(6, setup.mesh.getWorstRoundTripMillis(), { combatantSeats: 2, peerCount: 2 })).toEqual({ turnTicks: 5, inputDelayTicks: 30 });
+        expect(decideLanTurnSchedule(6, setup.mesh.getWorstRoundTripMillis())).toEqual({ turnTicks: 5, inputDelayTicks: 30 });
         setup.mesh.reset();
     });
 
@@ -247,18 +247,11 @@ describe('the host decides the schedule (input-delay AC-1)', () => {
         ['three human players', { b: 40, c: 40 }, {}],
         ['two human players and an AI', { b: 40 }, { ai: 1 }],
         ['two human players and an observer peer', { b: 40, c: 40 }, { observers: ['c'] }],
-    ])('review round 1, finding 1: %s keep one-tick turns and no delay', (_label, roundTrips, seats) => {
+    ])('delay-3plus AC-1: %s get turns of 5 ticks and the delay', (_label, roundTrips, seats) => {
         const { setup, room } = hostRoom(6, roundTrips, seats);
         const descriptor = room.startGame({ screenType: 0 });
-        expect([descriptor.turnTicks, descriptor.inputDelayTicks]).toEqual([1, 0]);
+        expect([descriptor.turnTicks, descriptor.inputDelayTicks]).toEqual([5, 15]);
         setup.mesh.reset();
-    });
-
-    test('review round 1, finding 1: decideLanTurnSchedule gives (5, k) to two seats and (1, 0) to three', () => {
-        expect(decideLanTurnSchedule(6, 1000, { combatantSeats: 2, peerCount: 2 })).toEqual({ turnTicks: 5, inputDelayTicks: 30 });
-        expect(decideLanTurnSchedule(6, 1000, { combatantSeats: 3, peerCount: 3 })).toEqual({ turnTicks: 1, inputDelayTicks: 0 });
-        expect(decideLanTurnSchedule(6, 1000, { combatantSeats: 3, peerCount: 2 })).toEqual({ turnTicks: 1, inputDelayTicks: 0 });
-        expect(decideLanTurnSchedule(6, 1000, { combatantSeats: 2, peerCount: 3 })).toEqual({ turnTicks: 1, inputDelayTicks: 0 });
     });
 
     test('a joiner refuses a start-game whose schedule is not whole turns', () => {

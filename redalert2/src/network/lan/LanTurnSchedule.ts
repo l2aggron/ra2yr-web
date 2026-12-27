@@ -59,25 +59,14 @@ export function computeInputDelayTicks(ticksPerSecond: number, roundTripMillis: 
 /** The schedule before task input-delay: a turn every tick, executed on the tick it is sent for. */
 export const LAN_SINGLE_TICK_SCHEDULE: Readonly<LanTurnSchedule> = { turnTicks: 1, inputDelayTicks: 0 };
 
-/** What the host launches: the seats that play (humans and AI, observers excluded) and the peers that send turns. */
-export interface LanMatchSeats {
-    combatantSeats: number;
-    peerCount: number;
-}
-
 /**
  * The schedule of a LAN match, from the host's speed and its worst average round trip.
- * The host decides alone, like retail's master (R-9, c:485238).
- * ceiling: only a match of two seats and at most two peers gets the delayed schedule; any other
- * match keeps one-tick turns and no delay (owner P14 Q4: two first). The drop of a peer is now
- * applied on a tick the survivors agree on (8.3f, LanMatchSession), so no rewritten turn can
- * split a match of three or more; what is left is to run such a match with k > 0 and check it.
- * Upgrade path: queue row 8.3h delay-3plus, which lifts this guard.
+ * The host decides alone, like retail's master (R-9, c:485238), and a match has two or
+ * more peers (LanRoomSession.canStart).
+ * ceiling: the round trip between two guests is not measured here. If it is slower than
+ * the host's links, the match waits for that link, but it does not split.
  */
-export function decideLanTurnSchedule(gameSpeed: number, worstRoundTripMillis: number, seats: LanMatchSeats): LanTurnSchedule {
-    if (seats.combatantSeats !== 2 || seats.peerCount > 2) {
-        return { ...LAN_SINGLE_TICK_SCHEDULE };
-    }
+export function decideLanTurnSchedule(gameSpeed: number, worstRoundTripMillis: number): LanTurnSchedule {
     return {
         turnTicks: LAN_TURN_TICKS,
         inputDelayTicks: computeInputDelayTicks(ticksPerSecondOfGameSpeed(gameSpeed), worstRoundTripMillis, LAN_TURN_TICKS),
