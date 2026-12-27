@@ -1,3 +1,5 @@
+import { SpeedType } from '@/game/type/SpeedType';
+import { ZoneType } from '@/game/gameobject/unit/ZoneType';
 import { isInAir } from '@/game/WeaponTargeting';
 import { hiddenByCloak } from '@/game/cloakVisibility';
 import { AutoRepairTrait } from '@/game/gameobject/trait/AutoRepairTrait';
@@ -12,8 +14,9 @@ import type { ActionQueue } from '@/game/action/ActionQueue';
 import { sites, orderAttack } from './missionPlayer';
 
 type Cell = [number, number];
-type Objective = { house: string; type: string; attacker?: string };
+type Objective = { house: string; type: string; attacker?: string; cell?: Cell };
 interface Phase {
+    deploy?: string;
     next?: { own: string[]; count: number; phase: Phase };
     miners?: number;
     reserve?: number;
@@ -22,7 +25,10 @@ interface Phase {
     vehicles: string[];
     infantry?: string[];
     ships?: string[];
-    patrol?: { types: string[]; station: Cell };
+    response?: { types: string[]; station: Cell; radius: number; count: number };
+    patrol?: { types: string[]; station: Cell; priority?: { types: string[]; radius: number };
+        intercept?: { types: string[]; station: Cell; radius: number; duration: number } };
+    reinforcements?: string[];
     army: string[];
     rally: Cell;
     minimum: number;
@@ -49,8 +55,10 @@ export function honestPlayer(game: any, factory: ActionFactory, queue: ActionQue
     let locked = schedule.waitForUnlock;
     game.events.subscribe(EventType.TriggerInputLock, (e: any) => { locked = e.locked; });
     const indices = new Map<QueueType, number>();
+    let phaseStart = 0;
     let step = 0;
     const group = new Set<number>();
+    let focus: number | undefined;
     let lastOrder = '';
 
     function produce(kind: QueueType, type: ObjectType, names?: string[]) {
@@ -130,9 +138,60 @@ export function honestPlayer(game: any, factory: ActionFactory, queue: ActionQue
         return new Set(guards.filter(o => ground || (air && aa.includes(o))).map(o => o.id));
     }
 
-    function visible({ house, type }: Objective) {
+    function priorityTarget({ station: [x, y], priority }: NonNullable<Phase['patrol']>) {
+        if (!priority) return;
+        let closest = priority.radius ** 2;
+        let target;
+        for (const house of game.playerList.getAll()) {
+            if (house === player || house.isNeutral || game.alliances.isAlliedWith(player, house)) continue;
+            for (const o of house.getOwnedObjects()) {
+                if (shroud.isShrouded(o.tile, o.tileElevation) || hiddenByCloak(player, o, game.alliances) ||
+                    !priority.types.includes(o.name)) continue;
+                const distance = (o.tile.rx - x) ** 2 + (o.tile.ry - y) ** 2;
+                if (distance <= closest && (!target || distance < closest)) {
+                    closest = distance;
+                    target = o;
+                }
+            }
+        }
+        return target;
+    }
+
+    let responding: number | undefined;
+    function respond(free: any[], rule: NonNullable<Phase['response']>) {
+        const bases = free.filter(o => o.isBuilding());
+        const tanks = free.filter(o => rule.types.includes(o.name) && !group.has(o.id)).slice(0, rule.count);
+        if (!bases.length || !tanks.length) {
+            responding = undefined;
+            return [];
+        }
+        let closest = rule.radius ** 2;
+        let target;
+        for (const house of game.playerList.getAll()) {
+            if (house === player || house.isNeutral || game.alliances.isAlliedWith(player, house)) continue;
+            for (const o of house.getOwnedObjects()) {
+                if (shroud.isShrouded(o.tile, o.tileElevation) || hiddenByCloak(player, o, game.alliances) ||
+                    !o.isUnit() || isInAir(o) || (o.zone === ZoneType.Water && o.rules.speedType !== SpeedType.Hover)) continue;
+                for (const base of bases) {
+                    const d = (base.tile.rx - o.tile.rx) ** 2 + (base.tile.ry - o.tile.ry) ** 2;
+                    if (d <= closest && (!target || d < closest)) {
+                        closest = d;
+                        target = o;
+                    }
+                }
+            }
+        }
+        const ids = tanks.map(o => o.id);
+        if (target && responding !== target.id) orderAttack(actions, ids, target.id);
+        if (!target && responding !== undefined) actions.orderUnits(ids, OrderType.AttackMove, ...rule.station);
+        responding = target?.id;
+        return target ? tanks : [];
+    }
+
+    function visible({ house, type, cell }: Objective) {
         return game.getPlayerByName(house).getOwnedObjects().find((o: any) =>
-            !shroud.isShrouded(o.tile, o.tileElevation) && o.name === type);
+            !shroud.isShrouded(o.tile, o.tileElevation) && o.name === type &&
+            (!cell || (o.tile.rx === cell[0] && o.tile.ry === cell[1])));
     }
 
     return () => {
@@ -141,11 +200,15 @@ export function honestPlayer(game: any, factory: ActionFactory, queue: ActionQue
         const next = plan.next;
         if (next && owned.filter(o => next.own.includes(o.name)).length >= next.count) {
             plan = next.phase;
+            phaseStart = game.currentTick;
+            focus = undefined;
             group.clear();
             indices.clear();
             step = 0;
             lastOrder = '';
         }
+        const mcv = plan.deploy && owned.find(o => o.name === plan.deploy);
+        if (mcv) actions.orderUnits([mcv.id], OrderType.DeploySelected);
         maintain(owned);
         const mining = owned.filter(o => o.name === 'CMIN').length < (plan.miners ?? 0);
         const canGrow = [
@@ -160,7 +223,17 @@ export function honestPlayer(game: any, factory: ActionFactory, queue: ActionQue
                 actions.orderUnits([engineers[i].id], OrderType.Capture, buildings[i].id);
             }
         }
-        const busy = plan.defend && defend(owned, plan.defend);
+        const patrol = plan.patrol;
+        const intercept = patrol?.intercept && game.currentTick - phaseStart < patrol.intercept.duration
+            ? patrol.intercept : undefined;
+        const threat = intercept ? priorityTarget({ ...intercept, priority: intercept }) : patrol && priorityTarget(patrol);
+        const fighters = threat && patrol ? owned.filter(o => patrol.types.includes(o.name)) : [];
+        if (fighters.length && focus !== threat.id) orderAttack(actions, fighters.map(o => o.id), threat.id);
+        focus = fighters.length ? threat.id : undefined;
+        const available = fighters.length ? owned.filter(o => !fighters.includes(o)) : owned;
+        const detail = plan.response && respond(available, plan.response);
+        const free = detail?.length ? available.filter(o => !detail.includes(o)) : available;
+        const busy = plan.defend && defend(free, plan.defend);
         const target = plan.targets.filter(t => !t.attacker || owned.some(o => o.name === t.attacker)).map(visible).find(Boolean);
         if (target && plan.strike) {
             const { weapon, offset } = plan.strike;
@@ -171,15 +244,21 @@ export function honestPlayer(game: any, factory: ActionFactory, queue: ActionQue
             }
         }
         if (plan.patrol && (!lastOrder || game.currentTick % 300 === 0)) {
-            const { types, station } = plan.patrol;
-            const patrol = owned.filter(o => types.includes(o.name) && !busy?.has(o.id) && !near(o, station));
+            const { types } = plan.patrol;
+            const station = intercept?.station ?? plan.patrol.station;
+            const patrol = free.filter(o => types.includes(o.name) && !busy?.has(o.id) && !near(o, station));
             if (patrol.length) actions.orderUnits(patrol.map(o => o.id), OrderType.AttackMove, ...station);
         }
-        const army = owned.filter(o => plan.army.includes(o.name) && !busy?.has(o.id));
+        const army = free.filter(o => (plan.army.includes(o.name) || group.has(o.id)) && !busy?.has(o.id));
 
         let force = army.filter(o => group.has(o.id));
         const regroup = force.length < Math.ceil(plan.minimum / 3);
-        if (target?.healthTrait?.health <= 10 || (regroup && !canGrow && game.currentTick >= plan.departure)) {
+        if (plan.reinforcements && group.size && regroup) {
+            // Once the main column needs support, send the reserve and new production.
+            force = free.filter(o => !busy?.has(o.id) && (army.includes(o) || plan.reinforcements!.includes(o.name)));
+            for (const o of force) group.add(o.id);
+        } else if (!plan.reinforcements && (target?.healthTrait?.health <= 10 ||
+            (regroup && !canGrow && game.currentTick >= plan.departure))) {
             force = army;
             for (const o of force) group.add(o.id);
         } else if (regroup) {

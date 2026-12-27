@@ -238,3 +238,99 @@ test('defend groups tanks against visible threats and reserves IFVs for aircraft
     expect(queue.dequeueAll()).toMatchObject([{ unitIds: [4] }, { orderType: OrderType.Attack, target: air },
         { unitIds: [2, 3] }, { orderType: OrderType.Attack, target: ground }]);
 });
+
+test('AC-2 select a specific revealed building among identical towers', () => {
+    const tile = { rx: 90, ry: 42 };
+    const tank = { id: 1, name: 'SREF', tile, isBuilding: () => false };
+    const towers = [tile, { rx: 81, ry: 49 }].map((tile, i) => ({ id: 2 + i, name: 'YAPSYT', tile }));
+    const localPlayer = { name: 'Americans', getOwnedObjects: () => [tank] };
+    const game = { currentTick: 30, localPlayer, events: { subscribe() {} },
+        getPlayerByName: (name: string) => name === localPlayer.name ? localPlayer : { getOwnedObjects: () => towers },
+        getWorld: () => ({ hasObjectId: () => true }), getObjectById: (id: number) => towers[id - 2],
+        createTarget: (o: any) => o, mapShroudTrait: { getPlayerShroud: () => ({ isShrouded: () => false }) } };
+    const queue = new ActionQueue();
+    honestPlayer(game, { create: () => ({}) } as any, queue, {
+        waitForUnlock: false, limit: 1000, army: ['SREF'], buildings: [], vehicles: [],
+        minimum: 1, departure: 0, rally: [90, 42], route: [[81, 49]],
+        targets: [{ house: 'YuriCountry', type: 'YAPSYT', cell: [81, 49] }],
+    })();
+    expect(queue.dequeueAll()).toMatchObject([{ unitIds: [1] }, { target: towers[1] }]);
+});
+
+test('AC-1 deploy the construction vehicle after input unlock', () => {
+    let lock: any;
+    const mcv = { name: 'AMCV', id: 17, tile: { rx: 90, ry: 126 }, isBuilding: () => false };
+    const localPlayer = { name: 'Americans', getOwnedObjects: () => [mcv] };
+    const game = { currentTick: 30, localPlayer, getPlayerByName: () => localPlayer, events: { subscribe: (_: any, f: any) => lock = f },
+        mapShroudTrait: { getPlayerShroud: () => ({}) } };
+    const queue = new ActionQueue();
+    const play = honestPlayer(game, { create: () => ({}) } as any, queue, {
+        ...schedules.all03umd, deploy: 'AMCV', buildings: [], infantry: [], vehicles: [], targets: [],
+    });
+    play();
+    expect(queue.dequeueAll()).toHaveLength(0);
+    lock({ locked: false });
+    play();
+    expect(queue.dequeueAll()).toMatchObject([{ unitIds: [17] }, { orderType: OrderType.DeploySelected }]);
+});
+
+test('patrol focuses once on the nearest visible priority threat in range', () => {
+    const tile = { rx: 90, ry: 110 };
+    const tank = { id: 1, name: 'SREF', tile, isBuilding: () => false };
+    const localPlayer = { name: 'Allies', getOwnedObjects: () => [tank, { ...tank, id: 2 }] };
+    const threats = [1, 11, 10, 6].map((d, i) => ({ name: 'MIND', id: 3 + i, tile: { rx: 90 + d, ry: 110 } }));
+    const enemy = { getOwnedObjects: () => threats };
+    const game = { currentTick: 30, localPlayer, events: { subscribe() {} },
+        playerList: { getAll: () => [localPlayer, enemy] }, alliances: { isAlliedWith: () => false },
+        getPlayerByName: () => localPlayer, createTarget: (o: any) => o,
+        getWorld: () => ({ hasObjectId: () => true }), getObjectById: (id: number) => threats.find(o => o.id === id),
+        mapShroudTrait: { getPlayerShroud: () => ({ isShrouded: (cell: any) => cell === threats[0].tile }) } };
+    const queue = new ActionQueue();
+    const play = honestPlayer(game, { create: () => ({}) } as any, queue, {
+        ...schedules.all06umd, waitForUnlock: false, buildings: [], vehicles: [], miners: 0, defend: undefined,
+        patrol: { types: ['SREF'], station: [90, 110], priority: { types: ['MIND'], radius: 10 } },
+    });
+    for (const target of [threats[3], threats[2]]) {
+        play();
+        expect(queue.dequeueAll()).toMatchObject([{ unitIds: [1, 2] }, { orderType: OrderType.Attack, target }]);
+        game.currentTick += 30;
+        play();
+        expect(queue.dequeueAll()).toHaveLength(0);
+        threats.pop();
+        game.currentTick += 30;
+    }
+    play();
+    expect(queue.dequeueAll()).toHaveLength(0);
+});
+
+test('tank detail yields to priority, attacks the closest visible straggler and returns', () => {
+    const tile = { rx: 90, ry: 110 };
+    const tank = { id: 1, name: 'SREF', tile, isBuilding: () => false };
+    const base = { id: 3, name: 'GAPOWR', tile: { rx: 70, ry: 110 }, rules: {}, isBuilding: () => true };
+    const localPlayer = { name: 'Allies', getOwnedObjects: () => [tank, { ...tank, id: 2 }, base] };
+    const threats = [1, 8, 6, 20].map((d, i) => ({ id: 4 + i, name: i === 3 ? 'MIND' : 'YHVR',
+        tile: { rx: 70 + d, ry: 110 }, isUnit: () => true, isInfantry: () => false, rules: {} }));
+    const enemy = { getOwnedObjects: () => threats };
+    const game = { currentTick: 30, localPlayer, events: { subscribe() {} },
+        playerList: { getAll: () => [localPlayer, enemy] }, alliances: { isAlliedWith: () => false },
+        getPlayerByName: () => localPlayer, createTarget: (o: any) => o, getWorld: () => ({ hasObjectId: () => true }),
+        getObjectById: (id: number) => threats.find(o => o.id === id),
+        map: { tiles: { getByMapCoords: (rx: number, ry: number) => ({ rx, ry }) } },
+        mapShroudTrait: { getPlayerShroud: () => ({ isShrouded: (cell: any) => cell === threats[0].tile }) } };
+    const queue = new ActionQueue();
+    const play = honestPlayer(game, { create: () => ({}) } as any, queue, {
+        ...schedules.all06umd, waitForUnlock: false, buildings: [], vehicles: [], miners: 0, defend: undefined,
+        response: { types: ['SREF'], count: 1, radius: 8, station: [90, 110] },
+    });
+    play();
+    expect(queue.dequeueAll()).toMatchObject([{ unitIds: [1, 2] }, { target: threats[3] }]);
+    threats.pop();
+    game.currentTick += 30;
+    play();
+    expect(queue.dequeueAll()).toMatchObject([{ unitIds: [1] }, { orderType: OrderType.Attack, target: threats[2] }]);
+    threats.splice(1);
+    tank.tile = base.tile;
+    game.currentTick += 30;
+    play();
+    expect(queue.dequeueAll()).toMatchObject([{ unitIds: [1] }, { orderType: OrderType.AttackMove }]);
+});

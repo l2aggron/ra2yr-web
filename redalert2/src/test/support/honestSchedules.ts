@@ -16,7 +16,72 @@ const escort = {
     capture: plants.map(type => ({ house: 'PowerHouse', type })),
 };
 
+const london = {
+    buildings: ['GAPOWR', 'GAPILE', 'GAREFN', 'GAWEAP', 'GAPOWR', 'AMRADR', 'GAPOWR', 'GATECH', 'GAPOWR'],
+    miners: 6,
+    vehicles: ['FV', 'SREF', 'SREF', 'SREF'],
+};
+const response = { types: ['MTNK', 'SREF'], station: [90, 110] as [number, number], radius: 8, count: 3 };
+const parliamentGuard = ['MTNK', 'SREF', 'FV', 'E1', 'GGI'];
+
 export const schedules: Record<string, Schedule> = {
+    // Guard Parliament through all five waves. Keep the IFVs in reserve for the discs.
+    all06umd: {
+        ...london,
+        limit: 60000,
+        waitForUnlock: true,
+        deploy: 'AMCV',
+        response,
+        defend: { radius: 0, units: ['FV'], antiAir: ['FV'] },
+        patrol: { types: parliamentGuard, station: [90, 110], priority: { types: ['MIND'], radius: 12 } },
+        army: [],
+        rally: [90, 110],
+        minimum: 1,
+        departure: 0,
+        route: [[90, 110]],
+        targets: [],
+        next: {
+            // The treaty transfers the fleet when input resumes. Intercept the Boomers on the river.
+            own: ['DRED', 'HYD', 'SUB', 'SAPC'], count: 1,
+            phase: {
+                ...london,
+                response,
+                patrol: { types: ['SUB', 'HYD', 'DRED'], station: [50, 34],
+                    intercept: { types: ['BSUB'], station: [100, 106], radius: 18, duration: 2850 },
+                    priority: { types: ['YAYARD'], radius: 12 } },
+                army: ['SREF'],
+                rally: [85, 111],
+                minimum: 12,
+                reinforcements: ['MTNK', 'FV'],
+                departure: 0,
+                route: [[74, 32], [68, 47]],
+                targets: [
+                    { house: 'YuriCountry', type: 'YAREFN' },
+                    { house: 'YuriCountry', type: 'SMIN' },
+                    // Clear the central approach from Prism range before entering the base.
+                    { house: 'YuriCountry', type: 'YAGGUN', cell: [85, 48] },
+                    { house: 'YuriCountry', type: 'YAPSYT', cell: [81, 49] },
+                    { house: 'YuriCountry', type: 'YAGGUN', cell: [90, 45] },
+                    { house: 'YuriCountry', type: 'YAPSYT', cell: [90, 42] },
+                    { house: 'YuriCountry', type: 'INIT', cell: [81, 46] },
+                    { house: 'YuriCountry', type: 'INIT', cell: [80, 45] },
+                    { house: 'YuriCountry', type: 'YAGGUN', cell: [79, 53] },
+                    { house: 'YuriCountry', type: 'YAGGUN', cell: [83, 37] },
+                    { house: 'YuriCountry', type: 'YAGGUN', cell: [78, 39] },
+                    { house: 'YuriCountry', type: 'YABRCK' },
+                    { house: 'YuriCountry', type: 'YAWEAP' },
+                    { house: 'YuriCountry', type: 'YACNST' },
+                    { house: 'YuriCountry', type: 'MIND' },
+                    { house: 'YuriCountry', type: 'YTNK' },
+                    { house: 'YuriCountry', type: 'INIT' },
+                    { house: 'YuriCountry', type: 'YAPSYT', cell: [68, 47] },
+                    { house: 'YuriCountry', type: 'SREF' },
+                    { house: 'YuriCountry', type: 'FV' },
+                    { house: 'YuriCountry', type: 'MTNK' },
+                ],
+            },
+        },
+    },
     all01umd: {
         ...escort,
         limit: 18000,
