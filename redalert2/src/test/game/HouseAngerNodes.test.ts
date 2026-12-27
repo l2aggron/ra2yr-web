@@ -48,6 +48,7 @@ function makeGame(seats: Seat[], roll = 4) {
     game.traits = { filter: (iface: any) => (iface === NotifyAllianceChange || iface === NotifyTick ? [trait] : []) };
     game.events = { dispatch: () => undefined };
     game.currentTick = 0;
+    game.map = { tiles: {} };
     game.generateRandomInt = (min: number, max: number) => {
         rolls.push([min, max]);
         return roll;
