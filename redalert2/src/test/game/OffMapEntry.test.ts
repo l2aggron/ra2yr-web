@@ -5,8 +5,10 @@ import { Coords } from '@/game/Coords';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { MoveState } from '@/game/gameobject/trait/MoveTrait';
 import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
+import { HuntTask } from '@/game/gameobject/task/HuntTask';
 import { createCampaignGameOpts } from '@/game/gameopts/CampaignGameOpts';
 import { createHeadlessGame, loadHeadlessEngine, loadMapFile, locateGameRes } from '@/test/support/headlessGame';
+import { openMission } from '@/test/support/missionRun';
 
 const { dir } = locateGameRes();
 const mission = test.skipIf(!dir);
@@ -181,3 +183,29 @@ mission('sov04dmd conscripts that the map places outside walk in', async () => {
     expect(outside.filter((o: any) => !game.map.isWithinBounds(o.tile)).map((o: any) => o.tile.rx + ',' + o.tile.ry)).toEqual([]);
     game.dispose();
 }, timeout);
+
+// Retail oracle, scene hunt-outside (2026-12-27): both men stand outside with +0x3D5 set and walk in. FindPath skips its
+// zone check when an end of the path lies outside (c:39189-39195).
+for (const [order, start] of [
+    ['a move order', (game: any, man: any, inside: any) => man.unitOrderTrait.addTask(new MoveTask(game, inside, false))],
+    ['a hunt', (game: any, man: any) => man.unitOrderTrait.addTask(new HuntTask(game))],
+] as [string, (game: any, man: any, inside: any) => void][]) {
+    mission(`9.40 a man who left the playfield comes back on ${order}`, async () => {
+        const game: any = await openMission('all06umd');
+        const yuri = game.getPlayerByName('YuriCountry');
+        const man = game.createUnitForPlayer(game.rules.getObject('INIT', ObjectType.Infantry), yuri);
+        // Three passable cells outside, then six inside, on one row.
+        const row = Array.from({ length: 9 }, (_, i) => i - 3);
+        const open = (tile: any) => tile && game.map.terrain.getPassableSpeed(tile, man.rules.speedType, true, false, [], false, false, true) > 0;
+        const at = (x: number, y: number) => game.map.tiles.getByMapCoords(x, y);
+        const edge = game.map.tiles.getAll().find((t: any) => row.every(i => open(at(t.rx + i, t.ry)) &&
+            game.map.isWithinBounds(at(t.rx + i, t.ry)) === (i >= 0)));
+        game.spawnObject(man, at(edge.rx - 2, edge.ry));
+        expect(game.map.isWithinBounds(man.tile)).toBe(false);
+        man.inPlayfield = true; // His script team walked him out.
+        start(game, man, at(edge.rx + 5, edge.ry));
+        for (let i = 0; i < 600 && !game.map.isWithinBounds(man.tile); i++) game.update();
+        expect(game.map.isWithinBounds(man.tile)).toBe(true);
+        game.dispose();
+    }, timeout);
+}

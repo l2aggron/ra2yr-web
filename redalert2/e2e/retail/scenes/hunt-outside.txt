@@ -1,0 +1,21 @@
+# A man of a script team walks out of the playfield, and then his team lets him go. Does he come back?
+# The playfield of XMP29U2 ends at x - y = 55. No order puts a man outside with the playfield flag
+# (+0x3D5) set, so the scene writes the flag. hunter and walker have it, newcomer keeps the flag of his cell (0).
+seed 12345
+only
+field playfield 0x3D5 1
+field target 0x2B4 4
+field navcom 0x5A4 4
+at 5 create hunter INIT 1 81 24
+at 5 create newcomer INIT 1 84 27
+at 5 create inside INIT 1 74 20
+at 5 create walker INIT 2 78 21
+at 5 create prey ENGINEER 0 70 24
+at 6 byte hunter 0x3D5 1
+at 6 byte walker 0x3D5 1
+at 10 mission hunter 15
+at 10 mission newcomer 15
+at 10 mission inside 15
+at 10 move walker 71 21
+dump 6 900 10
+end 900

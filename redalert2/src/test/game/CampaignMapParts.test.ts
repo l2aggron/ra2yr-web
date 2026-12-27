@@ -520,15 +520,16 @@ test('map parts AC-21 a forced start can return through each of eight neighbours
 
 function edgePath(team?: object, outsideTarget = false, movementZone?: MovementZone, inPlayfield = true) {
     const tile = { z: 0 };
+    const start = {}; // The unit stands inside, only its target lies outside.
     const map = {
         mapBounds: { isWithinBounds: () => false },
         getTileAtWaypoint: (id: number) => id === 7 ? tile : undefined,
-        isWithinBounds: () => false,
+        isWithinBounds: (t: object) => t === start,
         getObjectsOnTile: () => [],
         getGroundObjectsOnTile: () => [],
         terrain: { computePath: (...args: any[]) => args[6].allowOffMap ? [{ tile }] : [] },
     };
-    const unit = { team, tile: {}, moveTrait: {}, inPlayfield, rules: { movementZone, speedType: SpeedType.Track },
+    const unit = { team, tile: start, moveTrait: {}, inPlayfield, rules: { movementZone, speedType: SpeedType.Track },
         isInfantry: () => false, isVehicle: () => true };
     const task = new MoveTask({ map } as any, tile as any, false);
     if (!outsideTarget) return task['computeGroundPath'](unit as any).path.length;

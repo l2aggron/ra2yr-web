@@ -14,6 +14,8 @@
  *   at F attack NAME NAME
  *   at F move NAME CX CY
  *   at F health NAME N
+ *   at F mission NAME N                 queue mission N (5 Guard, 15 Hunt)
+ *   at F byte NAME OFFSET VALUE         write one byte of the object, for a state that no order gives
  *   dump FROM TO STEP                   which frames are written
  *   field NAME OFFSET SIZE [CLASS]      one more field of every object, SIZE 1, 2, 4 or 8 (double).
  *                                       CLASS limits it to one WhatAmI number: 1 unit, 2 aircraft,
@@ -100,7 +102,8 @@ static void load(void) {
                 ok = count == 4 || count == 6;
             } else if (!strcmp(a.verb, "attack")) ok = sscanf(line + n, "%31s %n", a.b, &used) == 1;
             else if (!strcmp(a.verb, "move")) ok = sscanf(line + n, "%d %d %n", a.n, a.n+1, &used) == 2;
-            else if (!strcmp(a.verb, "health")) ok = sscanf(line + n, "%d %n", a.n, &used) == 1;
+            else if (!strcmp(a.verb, "health") || !strcmp(a.verb, "mission")) ok = sscanf(line + n, "%d %n", a.n, &used) == 1;
+            else if (!strcmp(a.verb, "byte")) ok = sscanf(line + n, "%i %i %n", a.n, a.n+1, &used) == 2 && a.n[0] > 0 && a.n[0] < 0x6C0;
             n += used;
             if (ok) g_action[g_actions++] = a;
         }
@@ -196,6 +199,10 @@ static void act(const action_t *a) {
     } else if (!strcmp(a->verb, "move")) {
         method(o, VT_SET_DESTINATION, 2, (uint32_t[]){cell_at(a->n[0], a->n[1], a->a), 1});
         queue(o, MISSION_MOVE, a->a);
+    } else if (!strcmp(a->verb, "mission")) {
+        queue(o, a->n[0], a->a);
+    } else if (!strcmp(a->verb, "byte")) {
+        M8(o + a->n[0]) = a->n[1];
     } else {
         M32(o + 0x6C) = a->n[0];
     }
