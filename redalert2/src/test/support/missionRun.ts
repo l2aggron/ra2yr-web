@@ -10,13 +10,13 @@ import { createCampaignGameOpts } from '@/game/gameopts/CampaignGameOpts';
 import { createHeadlessGame, loadHeadlessEngine, loadMapFile, locateGameRes } from './headlessGame';
 export * from './missionWalk';
 
-export async function openMission(map: string) {
+export async function openMission(map: string, gameId = 'seed1') {
     const { dir, searched } = locateGameRes();
     if (!dir) throw Error('Missing gameres-export in ' + searched.join(', '));
     const name = map + '.map';
     const mapFile = loadMapFile(await loadHeadlessEngine(dir), name);
     const game = await createHeadlessGame({ mapFile, gameOpts: createCampaignGameOpts(name, 6, 1),
-        gameId: 'seed1', timestamp: 1765670400000, localPlayerName: mapFile.basic.player });
+        gameId, timestamp: 1765670400000, localPlayerName: mapFile.basic.player });
     game.start();
     return game;
 }
