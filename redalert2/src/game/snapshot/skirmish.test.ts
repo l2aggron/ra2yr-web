@@ -382,7 +382,7 @@ test.skipIf(!res.dir)('house edge AC-6 every passenger lands within ParadropRadi
             game.update();
             for (const man of men as any[]) {
                 if (landed.has(man) || !man.isSpawned || man.stance === StanceType.Paradrop) continue;
-                expect(Math.hypot(man.tile.rx - target!.rx, man.tile.ry - target!.ry)).toBeLessThanOrEqual(radius);
+                expect((man.tile.rx - target!.rx) ** 2 + (man.tile.ry - target!.ry) ** 2).toBeLessThanOrEqual(radius ** 2);
                 landed.add(man);
             }
         }
