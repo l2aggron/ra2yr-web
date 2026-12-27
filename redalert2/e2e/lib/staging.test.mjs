@@ -1,6 +1,8 @@
 import '@/game/gameobject/trait/HarvesterTrait';
 import { expect, test } from 'bun:test';
 import { createCampaignGameOpts } from '@/game/gameopts/CampaignGameOpts';
+import { MovementZone } from '@/game/type/MovementZone';
+import { SpeedType } from '@/game/type/SpeedType';
 import { startCellAt } from '@/game/startPlacement';
 import { createHeadlessGame, loadHeadlessEngine, loadMapFile, locateGameRes } from '@/test/support/headlessGame';
 import { spawnOnTile } from './game.mjs';
@@ -90,6 +92,27 @@ test.skipIf(!dir)('AC-1/2 foundations block buildings and vehicles, infantry fil
     expect(() => spawn()).toThrow('blocked');
 }, 120000);
 
+for (const [name, speedType, movementZone] of [
+    ['MTNK', SpeedType.Track, MovementZone.Crusher],
+    ['ROBO', SpeedType.Hover, MovementZone.Amphibious],
+]) {
+    test(`AC-2 a disc can spawn over a building while ${name} cannot`, () => {
+        const game = fakeGame();
+        game.map = {
+            tileOccupation: { getBridgeOnTile: () => undefined },
+            tiles: { getByMapCoords: () => tile }, mapBounds: { isWithinBounds: () => true },
+            getGroundObjectsOnTile: () => [{ ...building, isSmudge: () => false, isOverlay: () => false }],
+        };
+        guardSpawns(game, startCellAt, { name: 'flight' });
+        const vehicle = { name, rules: { speedType, movementZone }, isBuilding: () => false, isVehicle: () => true };
+        const disc = { ...vehicle, name: 'DISK', rules: { speedType: SpeedType.Hover, movementZone: MovementZone.Fly } };
+        expect(() => game.e2ePlacement(vehicle, tile)).toThrow('blocked');
+        expect(() => game.spawnObject(vehicle, tile)).toThrow('blocked');
+        expect(game.e2ePlacement(disc, tile)).toBe(tile);
+        expect(game.spawnObject(disc, tile)).toBe(disc);
+    });
+}
+
 test('AC-2 naval ground and deck use separate occupants and movement speeds', () => {
     const bridge = {};
     const support = { isSmudge: () => false, isOverlay: () => true,
@@ -116,7 +139,7 @@ test('AC-2 naval ground and deck use separate occupants and movement speeds', ()
     ground[1] = ship;
     expect(game.spawnObject(tank, tile)).toBe(tank);
     expect(() => game.spawnObject(ship, tile)).toThrow('blocked');
-    expect(game.spawnObject(unit(7, false), tile)).toBeDefined();
+    expect(game.spawnObject({ ...unit(7, false), rules: { speedType: SpeedType.Winged, movementZone: MovementZone.Fly } }, tile)).toBeDefined();
     ground.splice(1, 1);
     game.map.tileOccupation.getBridgeOnTile = () => undefined;
     game.map.tileOccupation.getBridgeOverlayOnTile = () => bridge;

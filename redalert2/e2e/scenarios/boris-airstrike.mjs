@@ -64,6 +64,7 @@ import {
     spawnCast, spawnOnTile, castSelect, orderUnits,
     sample, markAction, caption, revealCast, frameCast, revealMap, shroudOnScreen,
 } from '../lib/game.mjs';
+import { layoutAnchor } from '../lib/castLayout.mjs';
 import { hoverOnObject, pointerType } from '../lib/cursor.mjs';
 import { PointerType } from '../../src/engine/type/PointerType.ts';
 
@@ -478,19 +479,12 @@ const castAnchor = (page) => page.evaluate(() => {
     };
 });
 
-/** Spawn an enemy target building on the first of `tiles` that takes it. */
-async function placeTarget(page, key, tiles, log) {
-    let last = null;
-    for (const tile of tiles) {
-        last = await spawnOnTile(page, TARGET_TYPE, ObjectType.Building, tile, { house: 'enemy' });
-        if (!last.error) {
-            const member = await addToCast(page, key, last.id);
-            log(`  ${key}: ${last.name}#${last.id} of ${last.house} at ${tile.rx},${tile.ry}, centre ${member.centre.rx},${member.centre.ry}`);
-            return { ...last, tile, centre: member.centre };
-        }
-        log(`  ${key} refused at ${tile.rx},${tile.ry}: ${last.error}`);
-    }
-    throw new Error(`could not place ${key}: ${last?.error}`);
+async function placeTarget(page, key, tile, log) {
+    const placed = await spawnOnTile(page, TARGET_TYPE, ObjectType.Building, tile, { house: 'enemy' });
+    if (placed.error) throw new Error(`could not place ${key} at ${tile.rx},${tile.ry}: ${placed.error}`);
+    const member = await addToCast(page, key, placed.id);
+    log(`  ${key}: ${placed.name}#${placed.id} of ${placed.house} at ${tile.rx},${tile.ry}, centre ${member.centre.rx},${member.centre.ry}`);
+    return { ...placed, tile, centre: member.centre };
 }
 
 const castIds = (page) => page.evaluate(() => {
@@ -793,17 +787,24 @@ export async function run({ page, expect, table, section, log }) {
     // Larger rx + ry projects lower. Put Boris below target A for the
     // phase 1 flare check regardless of which edge the planes enter on.
     const alongSign = laneIsColumn ? anchor.sx : anchor.sy;
-    const borisTile = at(18 + 2 * inward, 9 + 7 * alongSign);
-    log(`  cast anchor tile ${anchor.rx},${anchor.ry}; stage toward the ${edge.edge} edge (pannable from ${laneEdge.entry.rx},${laneEdge.entry.ry} on the lane), along it toward the centre (${anchor.sx},${anchor.sy})`);
-    // Boris first: `spawnCast` creates the page-side cast the targets join.
-    const cast = await spawnCast(page, {
-        boris: ['BORIS', ObjectType.Infantry, borisTile.rx - anchor.rx, borisTile.ry - anchor.ry],
+    const start = at(15, 9);
+    const offset = tile => [tile.rx - start.rx, tile.ry - start.ry];
+    const second = offset(at(21, 9));
+    const boris = ['BORIS', ObjectType.Infantry, ...offset(at(18 + 2 * inward, 9 + 7 * alongSign))];
+    const move = offset(at(18 + 2 * inward, 9 + 6 * alongSign));
+    // Move the two foundations and both infantry cells together, nearest first.
+    const origin = await layoutAnchor(page, {
+        name: 'Boris airstrike', start, radius: 12, local: laneEdge.local,
+        buildings: [[TARGET_TYPE, 0, 0], [TARGET_TYPE, ...second]],
+        cast: { boris, destination: ['BORIS', ObjectType.Infantry, ...move] },
     });
+    const shifted = ([dx, dy]) => ({ rx: origin.rx + dx, ry: origin.ry + dy });
+    log(`  ${edge.edge} lane shifted by ${origin.rx - start.rx},${origin.ry - start.ry} from ${start.rx},${start.ry}`);
+    // Boris first: spawnCast creates the page-side cast the targets join.
+    const cast = await spawnCast(page, { boris }, { anchor: origin });
     log(`  cast ${JSON.stringify(cast)}`);
-    const tilesA = [at(15, 9), at(16, 9), at(15, 10), at(17, 9), at(16, 8), at(17, 10)];
-    const tilesB = [at(21, 9), at(22, 9), at(21, 10), at(23, 9), at(22, 8), at(23, 10)];
-    const targetA = await placeTarget(page, 'targetA', tilesA, log);
-    const targetB = await placeTarget(page, 'targetB', tilesB, log);
+    const targetA = await placeTarget(page, 'targetA', origin, log);
+    const targetB = await placeTarget(page, 'targetB', shifted(second), log);
 
     /**
      * Include both target lanes as far as the camera can pan. Reveal the
@@ -893,20 +894,10 @@ export async function run({ page, expect, table, section, log }) {
     expectNoShroudOnScreen('before the action starts');
     await castSelect(page, 'boris');
 
-    /**
-     * Put `key` back if a strike destroyed it: on its own tile first (free
-     * again by now), else a fallback -- which moves the stage, so the camera
-     * is re-staged and must still hold everyone.
-     */
-    const ensureTarget = async (key, original, tiles) => {
+    // The camera and strike measurements refer to the original foundation.
+    const ensureTarget = async (key, original) => {
         if (await alive(page, key)) return;
-        log(`  ${key} was destroyed; a fresh one takes its tile`);
-        const placed = await placeTarget(page, key, [original.tile, ...tiles], log);
-        if (placed.tile.rx === original.tile.rx && placed.tile.ry === original.tile.ry) return;
-        stage = await stageCamera();
-        expect(stage.revealed.clear && stage.framed.visible, `the re-staged ${key} and everyone else are on screen`,
-            { revealed: stage.revealed.shrouded, framed: stage.framed });
-        expectNoShroudOnScreen(`after re-staging ${key}`);
+        await placeTarget(page, key, original.tile, log);
     };
 
     /**
@@ -1090,7 +1081,7 @@ export async function run({ page, expect, table, section, log }) {
     expect(promoted.elite, 'Boris is elite after the promotion', promoted);
     const ready2 = await untilReady(page, 'targetA', ELITE_RECHARGE);
     log(`  recharge: dissolve ${ready2[ready2.length - 1].dissolve}, ready at tick ${ready2[ready2.length - 1].tick}`);
-    await ensureTarget('targetA', targetA, tilesA);
+    await ensureTarget('targetA', targetA);
     await castSelect(page, ['boris', 'targetA']);
     // Keep this disposable target alive through all eight Maverick3 hits.
     await page.evaluate(() => {
@@ -1159,8 +1150,8 @@ export async function run({ page, expect, table, section, log }) {
     section('phase 3: retarget in flight (AC-10; SPEC-AIR-13/19)');
     await caption(page, 'Boris airstrike -- AC-10 retarget in flight\nBoris switches to the second building; the same MiGs turn onto it');
     await untilReady(page, 'targetA', ELITE_RECHARGE);
-    await ensureTarget('targetA', targetA, tilesA);
-    await ensureTarget('targetB', targetB, tilesB);
+    await ensureTarget('targetA', targetA);
+    await ensureTarget('targetB', targetB);
     await castSelect(page, ['boris', 'targetA', 'targetB']);
     const launched3 = await launch(page, 'targetA', log);
     // One more sample after the spawn (~12 ticks; the target is only ~9 tiles
@@ -1218,7 +1209,7 @@ export async function run({ page, expect, table, section, log }) {
     section('phase 4: designator dies in flight (AC-12; SPEC-AIR-22/23)');
     await caption(page, 'Boris airstrike -- AC-12 Boris lost in flight\nthe MiGs are sent home; MIGMissionAborted');
     await untilReady(page, 'targetA', ELITE_RECHARGE);
-    await ensureTarget('targetA', targetA, tilesA);
+    await ensureTarget('targetA', targetA);
     await castSelect(page, ['boris', 'targetA']);
     // A random approach can cross either flank. Include the inbound flight
     // outside missile range so the team is visible before the first release.
@@ -1312,9 +1303,7 @@ export async function run({ page, expect, table, section, log }) {
     const ensureBoris = async () => {
         if (await alive(page, 'boris')) return false;
         log('  the designator is gone (phase 4); a fresh elite Boris takes his tile');
-        const respawned = await spawnCast(page, {
-            boris: ['BORIS', ObjectType.Infantry, borisTile.rx - anchor.rx, borisTile.ry - anchor.ry],
-        }, { merge: true });
+        const respawned = await spawnCast(page, { boris }, { anchor: origin, merge: true });
         const elite = await page.evaluate(() => {
             const cast = window.__e2eCast;
             cast.boris.veteranTrait.promote(2, cast.game);
@@ -1333,14 +1322,14 @@ export async function run({ page, expect, table, section, log }) {
     // Both targets, even though this phase only strikes targetA: a target the
     // earlier phases destroyed would otherwise drop out of the frame, and the
     // camera would jump to a tighter box in the middle of the recording.
-    await ensureTarget('targetA', targetA, tilesA);
-    await ensureTarget('targetB', targetB, tilesB);
+    await ensureTarget('targetA', targetA);
+    await ensureTarget('targetB', targetB);
     // One tile along the edge toward the target lane: the Move order is
     // what drops Boris' target and breaks the laser channel. The tile is inside
     // the box that was framed at the start, so re-staging with it in the extra
     // tiles recomputes the SAME zoom and pan -- the camera does not move, and
     // `clear`/`visible` are re-asserted for the tile Boris will stand on.
-    const moveTile = at(18 + 2 * inward, 9 + 6 * alongSign);
+    const moveTile = shifted(move);
     stage = await stageCamera([moveTile]);
     expect(stage.revealed.clear, "Boris' destination tile is out of the shroud with everyone else", stage.revealed);
     expect(stage.framed.visible, "and the frame still holds the whole cast plus that tile", stage.framed);
@@ -1540,8 +1529,8 @@ export async function run({ page, expect, table, section, log }) {
     await caption(page, 'Boris airstrike -- AC-16, AC-22 the MiGs fire a real missile\nAirToGroundMissile from PrimaryFireFLH=25,100,0, Maverick3 WeaponFire, 375 hp per hit');
     const fresh6 = await ensureBoris();
     if (!fresh6) await untilReady(page, 'targetA', ELITE_RECHARGE);
-    await ensureTarget('targetA', targetA, tilesA);
-    await ensureTarget('targetB', targetB, tilesB);
+    await ensureTarget('targetA', targetA);
+    await ensureTarget('targetB', targetB);
     await castSelect(page, ['boris', 'targetA']);
     // The target cell the release distance is measured to, read while the
     // building still stands (the run destroys it).

@@ -1,4 +1,4 @@
-import { SpeedType } from '../../src/game/type/SpeedType.ts';
+import { MovementZone } from '../../src/game/type/MovementZone.ts';
 import { SUB_CELLS } from '../../src/game/gameobject/infantry/subCells.ts';
 
 const installed = new WeakSet();
@@ -86,6 +86,11 @@ function placementError(game, object, tile, startCellAt) {
     if (taken || !SUB_CELLS.includes(wanted)) object.position.subCell = hit.subCell;
 }
 
+function needsPlacementCheck(object) {
+    return object.isBuilding() || ((object.isVehicle() || object.isInfantry())
+        && object.rules.movementZone !== MovementZone.Fly);
+}
+
 export function guardSpawns(game, startCellAt, { name, mode, free }, report = console.log) {
     if (installed.has(game)) return;
     const exempt = typeof free === 'string' && free.trim();
@@ -94,8 +99,7 @@ export function guardSpawns(game, startCellAt, { name, mode, free }, report = co
     game.e2ePlacement = (object, origin, radius = 0) => {
         // An exempt scene can request an exact overlap and still search for legal neighbours.
         if (exempt && radius === 0) return origin;
-        if (!object.isBuilding() && (!(object.isVehicle() || object.isInfantry())
-            || object.rules.speedType === SpeedType.Winged)) return origin;
+        if (!needsPlacementCheck(object)) return origin;
         const reason = placementError(game, object, origin, startCellAt);
         if (!reason) return origin;
         for (let r = 1; r <= radius; r++) {
@@ -112,9 +116,7 @@ export function guardSpawns(game, startCellAt, { name, mode, free }, report = co
     if (exempt) return;
     const spawn = game.spawnObject;
     game.spawnObject = function (object, tile) {
-        const checked = object.isBuilding() || ((object.isVehicle() || object.isInfantry())
-            && object.rules.speedType !== SpeedType.Winged);
-        if (checked && !engineCaller(new Error().stack)) {
+        if (needsPlacementCheck(object) && !engineCaller(new Error().stack)) {
             const reason = placementError(game, object, tile, startCellAt);
             if (reason) {
                 const line = `[staging] ${name} ${object.name} at ${tile?.rx},${tile?.ry}: ${reason}`;

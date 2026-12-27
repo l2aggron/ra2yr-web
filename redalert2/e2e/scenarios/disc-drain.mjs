@@ -271,48 +271,50 @@ const castAnchor = (page) => page.evaluate(() => {
     };
 });
 
-/**
- * Watch the disc and its link on EVERY rendered frame, so the two ticks that
- * decide the cell-break rule are read at tick resolution rather than at the
- * poll's. `until` in `sample` cannot do it: the release happens on the first
- * `currentTick % 16 == 2` after the disc leaves the foundation, i.e. inside
- * 16 ticks = 0.27 s at speed 6, and a 150 ms poll would round it to nothing.
- */
+// Record the initial state and every simulation tick through the first unlink.
+// A single render can span several ticks of the 16-tick release window.
 const watchLink = (page, discKey, buildingKey) => page.evaluate(([disc, building]) => {
     const debug = window.__ra2debug;
     const game = debug.game;
     const drainer = window.__e2eCast[disc];
     const victim = window.__e2eCast[building];
     const seen = {
-        frames: 0,
+        samples: 0,
         startTick: game.currentTick,
-        // The last frame on which each fact was still true, and the first on
+        // The last tick on which each fact was still true, and the first on
         // which it stopped being true.
         lastOverTick: null, firstOffTick: null,
         lastLinkedTick: null, firstUnlinkedTick: null,
-        framesLinkedOffFoundation: 0,
+        ticksLinkedOffFoundation: 0,
     };
-    window.__e2eLinkWatch = seen;
+    let previousTick;
     const step = () => {
-        if (window.__e2eLinkWatch !== seen) return;
-        seen.frames++;
         const tick = game.currentTick;
+        if (seen.firstUnlinkedTick !== null || tick === previousTick) return;
+        previousTick = tick;
+        seen.samples++;
         const over = game.map.tileOccupation.isTileOccupiedBy(drainer.tile, victim);
         const linked = drainer.drainTrait?.getTarget() === victim;
         if (over) seen.lastOverTick = tick;
         else if (seen.firstOffTick === null) seen.firstOffTick = tick;
         if (linked) seen.lastLinkedTick = tick;
         else if (seen.firstUnlinkedTick === null) seen.firstUnlinkedTick = tick;
-        if (linked && !over) seen.framesLinkedOffFoundation++;
-        requestAnimationFrame(step);
+        if (linked && !over) seen.ticksLinkedOffFoundation++;
     };
-    requestAnimationFrame(step);
-    return true;
+    step();
+    const update = game.update;
+    window.__e2eLinkWatch = { seen, update };
+    game.update = function (...args) {
+        const result = update.apply(this, args);
+        step();
+        return result;
+    };
 }, [discKey, buildingKey]);
 
 const stopWatchingLink = (page) => page.evaluate(() => {
-    const seen = window.__e2eLinkWatch;
-    window.__e2eLinkWatch = undefined;
+    const { seen, update } = window.__e2eLinkWatch;
+    window.__ra2debug.game.update = update;
+    delete window.__e2eLinkWatch;
     return seen;
 });
 
@@ -616,7 +618,7 @@ export async function run({ page, config, expect, table, section, log }) {
         + `stage laid out toward ${anchor.sx > 0 ? '+x' : '-x'} ${anchor.sy > 0 ? '+y' : '-y'}`);
 
     const cast = await spawnCast(page, {
-        discA: ['DISK', ObjectType.Vehicle, anchor.sx * 2, anchor.sy * -2, 'local', 2],
+        discA: ['DISK', ObjectType.Vehicle, anchor.sx * 2, anchor.sy * -2],
     }, { anchor });
     log(`  cast ${JSON.stringify(cast)}`);
 
@@ -734,7 +736,7 @@ export async function run({ page, config, expect, table, section, log }) {
         { hasTurret: spin.hasTurret });
     expect(spin.rotations.length >= 16, 'and the renderer applied at least that many distinct rotations',
         { distinct: spin.rotations.length, sample: spin.rotations.slice(0, 6) });
-    expect(idleB.every((row) => row.over === false),
+    expect(idleBTile === `${idleTile.rx},${idleTile.ry}` && idleB.every((row) => row.over === false),
         'discB really idles OFF the plant, inside the drain weapon\'s 1.5 cells',
         { tiles: [...new Set(idleB.map((row) => row.tile))], plant: built.plant.tile });
     expect(idleB.every((row) => row.drainTarget === null) && idle.every((row) => row.drainTarget === null),
@@ -962,17 +964,21 @@ export async function run({ page, config, expect, table, section, log }) {
     // than inferred.
     const away = { rx: built.plant.tile.rx - anchor.sx * 3, ry: built.plant.tile.ry + anchor.sy * 3 };
     log(`  moving ${holder} to ${away.rx},${away.ry}`);
-    await watchLink(page, holder, 'plant');
     const beforeMove = await page.evaluate(discProbe, [holder, 'plant']);
-    await orderMove(page, holder, away.rx, away.ry);
     const breaking = [];
-    for (let poll = 0; poll < BREAK_POLLS; poll++) {
-        await page.waitForTimeout(POLL_MS);
-        const row = { t: Number((((poll + 1) * POLL_MS) / 1000).toFixed(2)), ...(await page.evaluate(discProbe, [holder, 'plant'])) };
-        breaking.push(row);
-        if (row.drainTarget === null && row.over === false) break;
+    let link;
+    await watchLink(page, holder, 'plant');
+    try {
+        await orderMove(page, holder, away.rx, away.ry);
+        for (let poll = 0; poll < BREAK_POLLS; poll++) {
+            await page.waitForTimeout(POLL_MS);
+            const row = { t: Number((((poll + 1) * POLL_MS) / 1000).toFixed(2)), ...(await page.evaluate(discProbe, [holder, 'plant'])) };
+            breaking.push(row);
+            if (row.drainTarget === null && row.over === false) break;
+        }
+    } finally {
+        link = await stopWatchingLink(page);
     }
-    const link = await stopWatchingLink(page);
     const afterMove = breaking[breaking.length - 1];
     const moved = Math.hypot(afterMove.x - beforeMove.x, afterMove.y - beforeMove.y);
     table(`  ${holder} leaving the plant`, breaking.slice(0, 12), DISC_COLUMNS);
@@ -984,27 +990,13 @@ export async function run({ page, config, expect, table, section, log }) {
         { from: { x: beforeMove.x, y: beforeMove.y }, to: { x: afterMove.x, y: afterMove.y }, leptons: moved,
             ticks: afterMove.tick - beforeMove.tick });
     expect(link.firstOffTick !== null, 'the disc really left the foundation (AC-4)',
-        { lastOver: link.lastOverTick, firstOff: link.firstOffTick, frames: link.frames });
+        { lastOver: link.lastOverTick, firstOff: link.firstOffTick, samples: link.samples });
     expect(link.firstUnlinkedTick !== null, 'and the link really ended (AC-4)',
         { lastLinked: link.lastLinkedTick, firstUnlinked: link.firstUnlinkedTick });
-    // The grace below is derived from `requestAnimationFrame` samples, so a run
-    // that rendered a handful of coarse frames could straddle the departure and
-    // the release in one of them and collapse a 40-tick violation to `grace = 0`.
-    // What forbids that is sampling DENSITY, not a frame count: unlike phase 1's
-    // fixed window, this one is self-terminating -- it exits at the first poll
-    // where the disc is off and unlinked -- so an absolute floor both passes a
-    // long, sparsely sampled watch (the collapse case itself) and reddens a
-    // short, perfectly resolved one. One rendered frame per two ticks watched is
-    // the quantity that actually makes a single frame too short to span the
-    // departure and the release, and it holds at any game speed and any window
-    // length; the small absolute floor below it only catches a watch that
-    // rendered essentially nothing.
-    expect(link.frames * 2 >= link.firstUnlinkedTick - link.startTick,
-        'the break was sampled densely enough to resolve it -- at least one rendered frame per two ticks watched',
-        { frames: link.frames, ticksWatched: link.firstUnlinkedTick - link.startTick,
-            startTick: link.startTick, firstUnlinkedTick: link.firstUnlinkedTick });
-    expect(link.frames >= 8, 'and the break was watched over rendered frames at all',
-        { frames: link.frames, startTick: link.startTick });
+    // Both endpoints count. A missing simulation tick could hide the departure
+    // and make the measured grace shorter than the actual delay.
+    expect(link.samples === link.firstUnlinkedTick - link.startTick + 1,
+        'one sample per game tick from the start through the first unlink', link);
     const grace = link.firstUnlinkedTick - link.firstOffTick;
     log(`  the link outlived the disc's departure by ${grace} ticks = `
         + `${((grace / ticksPerSecond) * 1000).toFixed(0)} ms at speed ${config.gameSpeed}; `
@@ -1039,14 +1031,13 @@ export async function run({ page, config, expect, table, section, log }) {
     // ticks'), which drives `currentTick` by hand; a live bound cannot. One
     // break samples a recurrence exactly once, so a live assertion on the period
     // is only right for the departure phases where a period-8 engine agrees with
-    // a period-16 one -- about half of them -- and tick-aligning the watcher
-    // would not change that, so do not "improve" this into a tick-aligned probe.
+    // a period-16 one -- about half of them.
     expect(grace <= CELL_CHECK_PERIOD,
         'and it died on the next cell test, inside the retail '
         + `${CELL_CHECK_PERIOD}-tick window -- the link is held by the cell, not by range (AC-1, AC-4)`,
         { graceTicks: grace, graceMs: Math.round((grace / ticksPerSecond) * 1000),
             windowTicks: CELL_CHECK_PERIOD, gameSpeed: config.gameSpeed, ticksPerSecond,
-            framesLinkedOffFoundation: link.framesLinkedOffFoundation });
+            ticksLinkedOffFoundation: link.ticksLinkedOffFoundation });
 
     const released = await buildingPhase(page, 'plant');
     const reactorReleased = await buildingPhase(page, 'reactor');

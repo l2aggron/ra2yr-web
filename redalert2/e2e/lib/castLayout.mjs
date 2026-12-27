@@ -1,6 +1,6 @@
 import { ObjectType } from '../../src/engine/type/ObjectType.ts';
 
-export function findAnchor(game, player, startCellAt, { name, start, radius, buildings, units }) {
+export function findAnchor(game, player, startCellAt, { name, start, radius, buildings, units, local }) {
     const worker = game.constructionWorkers.get(player);
     const cells = units.map(([id, type, x, y]) => [game.rules.getObject(id, type), x, y]);
     const offsets = [];
@@ -15,7 +15,18 @@ export function findAnchor(game, player, startCellAt, { name, start, radius, bui
             : startCellAt(game, rules, rx + i, ry + j))) continue;
         if (buildings.every(([id, i, j]) => {
             const tile = game.map.tiles.getByMapCoords(rx + i, ry + j);
-            return tile && worker.canPlaceAt(id, tile, {
+            if (!tile) return false;
+            if (local) {
+                const { width, height } = game.art.getObject(id, ObjectType.Building).foundation;
+                for (let u = 0; u < width; u++) {
+                    for (let v = 0; v < height; v++) {
+                        const cell = game.map.tiles.getByMapCoords(tile.rx + u, tile.ry + v);
+                        if (!cell || cell.dx < local.x || cell.dx >= local.x + local.width
+                            || cell.dy - cell.z < local.y || cell.dy - cell.z >= local.y + local.height) return false;
+                    }
+                }
+            }
+            return worker.canPlaceAt(id, tile, {
                 normalizedTile: true, ignoreAdjacent: true, ignoreShroud: true,
             });
         })) return { rx, ry };
