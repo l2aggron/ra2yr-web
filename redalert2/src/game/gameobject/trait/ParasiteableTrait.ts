@@ -509,12 +509,11 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
         }
         return !objects.some((obj: any) => obj.isBuilding());
     }
-    destroyParasite(destroyer: any, gameState: any): void {
-        if (this.parasite) {
-            this.parasite.deathType = DeathType.None;
-            gameState.destroyObject(this.parasite, destroyer);
-            this.uninfest();
-        }
+    // Retail's FootClass::IronCurtain 0x4DEAE0 arms the SuppressionTimer to 50 and calls
+    // ParasiteClass::ExitUnit (asm 0x4DEB38-0x4DEB6E) before it curtains the host.
+    onIronCurtain(host: any, gameState: any): void {
+        if (this.parasite && !this.parasite.isDestroyed)
+            this.exitSuppressed(host, gameState);
     }
     dispose(): void {
         this.gameObject = undefined;

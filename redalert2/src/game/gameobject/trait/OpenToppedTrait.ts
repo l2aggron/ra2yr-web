@@ -28,6 +28,13 @@ export interface Gunner {
  * prefers the transport's ordered target when it can engage it, otherwise
  * scans for its own. The transport keeps its own weapons.
  */
+/** The AlternateFLH index of a passenger's gun port (see gunnerFlh), undefined for a passenger with no port. */
+export function gunPortIndex(transport: any, passenger: any): number | undefined {
+    const units: any[] = transport.transportTrait.units;
+    const index = units.indexOf(passenger);
+    const port = units.length - index - 1;
+    return index >= 0 && port < ALTERNATE_FLH_SLOTS ? port : undefined;
+}
 export class OpenToppedTrait implements NotifyTick {
     private gunners: Gunner[] = [];
     private rangeHelper?: RangeHelper;
@@ -186,17 +193,8 @@ export class OpenToppedTrait implements NotifyTick {
      * up have no key: the FLH is (0,0,0).
      */
     protected gunnerFlh(transport: any, passenger: any): FlhCoords {
-        const units: any[] = transport.transportTrait.units;
-        const index = units.indexOf(passenger);
-        if (index < 0) {
-            // Not aboard: no list place, so no gun port.
-            return new FlhCoords();
-        }
-        const slot = units.length - index;
-        if (slot < 1 || slot > ALTERNATE_FLH_SLOTS) {
-            return new FlhCoords();
-        }
-        return transport.art.getAlternateFlh(slot - 1);
+        const port = gunPortIndex(transport, passenger);
+        return port === undefined ? new FlhCoords() : transport.art.getAlternateFlh(port);
     }
     protected createGunnerWeapon(passenger: any, transport: any, game: any): any {
         const weapon = Weapon.factory(this.gunnerWeaponOf(passenger).rules.name, WeaponType.Primary, transport, game.rules, this.gunnerFlh(transport, passenger));

@@ -2,13 +2,14 @@ import { MindControlLinkFx } from "@/engine/renderable/fx/MindControlLinkFx";
 import { Vector2 } from "@/game/math/Vector2";
 import * as geometry from "@/game/math/geometry";
 import * as THREE from "three";
+import { gunPortIndex } from "@/game/gameobject/trait/OpenToppedTrait";
 /**
  * One drawn link: the victim, plus the AlternateFLH slot the line leaves this
- * entity from.
+ * entity from. No slot: the line leaves the entity's own position.
  */
 interface MindControlLink {
     target: any;
-    flhIndex: number;
+    flhIndex: number | undefined;
 }
 /**
  * Everything this entity is mind-controlling, including through its passengers:
@@ -20,15 +21,15 @@ interface MindControlLink {
  * `Owner->GetFLH(-1 - idx % 5)`. For a passenger's node the node index is thrown
  * away: the Owner is the limboed passenger, and InfantryClass::GetFLH @0x523250
  * redirects a limboed infantry to `Transporter->GetFLH(-gunner slot)` instead,
- * which is what artmd.ini calls [BFRT]'s "five gun ports".
+ * the gun port the passenger also shoots from.
  */
 export function collectMindControlTargets(source: any): MindControlLink[] {
     const links: MindControlLink[] = (source.mindControllerTrait?.getTargets() ?? [])
         .map((target: any, index: number) => ({ target, flhIndex: index % 5 }));
     if (source.openToppedTrait) {
-        (source.transportTrait?.units ?? []).forEach((passenger: any, slot: number) => {
+        (source.transportTrait?.units ?? []).forEach((passenger: any) => {
             for (const target of passenger.mindControllerTrait?.getTargets() ?? []) {
-                links.push({ target, flhIndex: slot % 5 });
+                links.push({ target, flhIndex: gunPortIndex(source, passenger) });
             }
         });
     }
@@ -110,9 +111,9 @@ export class MindControlLinkPlugin {
      * points instead of stacking on its centre. A type without the keys reads
      * {0,0,0} and the link leaves the unit's own position.
      */
-    private getEmissionPoint(flhIndex: number): THREE.Vector3 {
+    private getEmissionPoint(flhIndex: number | undefined): THREE.Vector3 {
         const position = this.source.position.worldPosition.clone();
-        const flh = this.source.art?.getAlternateFlh(flhIndex);
+        const flh = flhIndex === undefined ? undefined : this.source.art?.getAlternateFlh(flhIndex);
         if (!flh || (!flh.forward && !flh.lateral && !flh.vertical)) {
             return position;
         }

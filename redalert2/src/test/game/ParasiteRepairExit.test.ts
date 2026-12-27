@@ -4,6 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import { ParasiteableTrait } from '@/game/gameobject/trait/ParasiteableTrait';
 import { NotifyHeal } from '@/game/gameobject/trait/interface/NotifyHeal';
 import { HealthTrait } from '@/game/gameobject/trait/HealthTrait';
+import { IronCurtainEffect } from '@/game/superweapon/IronCurtainEffect';
 
 // Task yr-drone-repair-eviction (5.5bj): retail's repair arms the parasite's
 // SuppressionTimer and calls ParasiteClass::ExitUnit (0x62A4A0). A non-Naval
@@ -69,6 +70,39 @@ function setup(rules: { organic?: boolean; naval?: boolean; deathWeapon?: boolea
     const heal = (healer: any) => trait[NotifyHeal.onHeal](host, gameState, 10, healer);
     return { trait, host, parasite, tasks, destroyed, placed, heal, healthTrait, gameState };
 }
+
+describe('SPEC-DRON-12 an Iron Curtain exits the parasite through retail ExitUnit', () => {
+    function curtain(rules: { naval?: boolean }) {
+        const scene = setup(rules);
+        const { host, gameState, trait } = scene;
+        const order: string[] = [];
+        Object.assign(host, {
+            parasiteableTrait: trait, rules: {}, isTechno: () => true, isUnit: () => true, isVehicle: () => true,
+            invulnerableTrait: { setActiveFor: () => order.push(trait.getParasite() ? 'ridden' : 'free') },
+        });
+        const game = {
+            ...gameState, currentTick: 0, rules: { combatDamage: { ironCurtainDuration: 750 } },
+            traits: { get: () => ({ addSuperweaponActivatedEvent() {} }), filter: () => [] },
+            map: { ...gameState.map, getGroundObjectsOnTile: () => (order.length ? [] : [host]) },
+        };
+        host.tile = game.map.tiles.getByMapCoords(5, 5);
+        game.map.tiles = { getByMapCoords: () => host.tile };
+        new IronCurtainEffect({} as any, { name: 'launcher' } as any, host.tile).onStart(game as any);
+        return { ...scene, order };
+    }
+    test('a Terror Drone dies and nobody gets the credit', () => {
+        const { destroyed, placed, parasite, order } = curtain({});
+        expect(destroyed.map(args => [args[0], args[1]])).toEqual([[parasite, undefined]]);
+        expect(placed.length).toBe(0);
+        expect(order).toEqual(['free']);
+    });
+    test('a Giant Squid is put on the map alive and stunned', () => {
+        const { destroyed, placed, parasite, tasks } = curtain({ naval: true });
+        expect(destroyed.length).toBe(0);
+        expect(placed.map(p => p.obj)).toEqual([parasite]);
+        expect(tasks.length).toBe(1);
+    });
+});
 
 const depot: any = { rules: {}, owner: { name: 'healer-owner' } };
 

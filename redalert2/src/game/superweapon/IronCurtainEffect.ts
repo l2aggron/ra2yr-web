@@ -24,11 +24,10 @@ export class IronCurtainEffect extends SuperWeaponEffect {
                     }
                 }
                 else {
-                    object.invulnerableTrait.setActiveFor(duration, game.currentTick);
-                    if ((object.isVehicle() || object.isAircraft()) &&
-                        object.parasiteableTrait?.isInfested()) {
-                        object.parasiteableTrait.destroyParasite(source, game);
+                    if (object.isVehicle() || object.isAircraft()) {
+                        object.parasiteableTrait?.onIronCurtain(object, game);
                     }
+                    object.invulnerableTrait.setActiveFor(duration, game.currentTick);
                 }
             }
         }
