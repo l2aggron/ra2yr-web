@@ -1,6 +1,14 @@
 import { NotifyWarpChange } from "@/game/gameobject/trait/interface/NotifyWarpChange";
 import { NotifyTick } from "@/game/gameobject/trait/interface/NotifyTick";
 import { fnv32a, pushHashDouble } from '@/util/math';
+
+// Retail rejects frozen units for objects (0x6FFEC0, c:634244) and both warp
+// states for cells (0x700600, c:634543-634547). Event execution (0x4C6CB0)
+// has no additional warp check for targetless orders.
+export function refusesOrder(warp: WarpedOutTrait | undefined, targetObj: unknown, hasTarget: boolean): boolean {
+    return !!warp?.isActive() && (warp.isInvulnerable() || (hasTarget && !targetObj));
+}
+
 export class WarpedOutTrait implements NotifyTick {
     private gameObject: any;
     private ticksWhenWarpedOut: boolean = true;

@@ -4,6 +4,7 @@ import { isNotNullOrUndefined } from '@/util/typeGuard';
 import { EventDispatcher } from '@/util/event';
 import { MoveOrder } from '@/game/order/MoveOrder';
 import { orderPriorities } from '@/game/order/orderPriorities';
+import { refusesOrder } from "@/game/gameobject/trait/WarpedOutTrait";
 import { canTakeOrders } from '@/game/gameobject/unit/isEnslaved';
 import { OrderFactory } from '@/game/order/OrderFactory';
 import { AttackOrder } from '@/game/order/AttackOrder';
@@ -189,30 +190,33 @@ export class DefaultActionHandler {
                 ? selectAction
                 : undefined;
         }
-        const allWarpedOut = selected.every((unit) => unit.warpedOutTrait?.isActive?.());
+        const allRefuse = (obj: any) => selected.every(unit => refusesOrder(unit.warpedOutTrait, obj, true));
+        const allWarpedOut = allRefuse(hoveredObject);
+        const offer = (action: any) => {
+            const target = this.createTargetForAction(hover, sourceObject, action);
+            // Bridge movement and ore can turn an object hover into a cell order.
+            return (target.obj === hoveredObject || !allRefuse(target.obj)) &&
+                this.isOffered(action.set(sourceObject, target));
+        };
         if (keyboardEvent?.ctrlKey && !allWarpedOut) {
             if (keyboardEvent.shiftKey) {
-                const target = this.attackMoveAction && this.createTargetForAction(hover, sourceObject, this.attackMoveAction);
-                if (target && this.attackMoveAction.set(sourceObject, target).isValid()) {
+                if (this.attackMoveAction && offer(this.attackMoveAction)) {
                     return this.attackMoveAction;
                 }
             }
             else if (keyboardEvent.altKey) {
-                const target = this.guardAreaAction && this.createTargetForAction(hover, sourceObject, this.guardAreaAction);
-                if (target && this.guardAreaAction.set(sourceObject, target).isValid()) {
+                if (this.guardAreaAction && offer(this.guardAreaAction)) {
                     return this.guardAreaAction;
                 }
             }
             else if (this.forceAttackAction) {
-                const target = this.createTargetForAction(hover, sourceObject, this.forceAttackAction);
-                if (this.isOffered(this.forceAttackAction.set(sourceObject, target))) {
+                if (offer(this.forceAttackAction)) {
                     return this.forceAttackAction;
                 }
             }
         }
         if (keyboardEvent?.altKey && !allWarpedOut && this.forceMoveAction) {
-            const target = this.createTargetForAction(hover, sourceObject, this.forceMoveAction);
-            if (this.forceMoveAction.set(sourceObject, target).isValid()) {
+            if (offer(this.forceMoveAction)) {
                 return this.forceMoveAction;
             }
         }
@@ -225,13 +229,12 @@ export class DefaultActionHandler {
             else if (!allWarpedOut &&
                 (!minimap || action.minimapAllowed) &&
                 !(action.singleSelectionRequired && selected.length > 1) &&
-                this.isOffered(action.set(sourceObject, this.createTargetForAction(hover, sourceObject, action)))) {
+                offer(action)) {
                 return action;
             }
         }
         if (minimap && !allWarpedOut && this.forceMoveAction) {
-            const target = this.createTargetForAction(hover, sourceObject, this.forceMoveAction);
-            if (this.forceMoveAction.set(sourceObject, target).isValid()) {
+            if (offer(this.forceMoveAction)) {
                 return this.forceMoveAction;
             }
         }

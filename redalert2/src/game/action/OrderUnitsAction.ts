@@ -11,6 +11,7 @@ import { isNotNullOrUndefined } from "@/util/typeGuard";
 import { ScatterPositionHelper } from "@/game/gameobject/unit/ScatterPositionHelper";
 import { ActionType } from "@/game/action/ActionType";
 import { TargetBridgeMode } from "@/game/Target";
+import { refusesOrder } from "@/game/gameobject/trait/WarpedOutTrait";
 import { canTakeOrders } from "@/game/gameobject/unit/isEnslaved";
 import { controlsHouse } from "@/game/playerControl";
 export const ORDER_UNIT_LIMIT = 128;
@@ -266,7 +267,7 @@ export class OrderUnitsAction extends Action {
                 unit.isDestroyed ||
                 unit.isCrashing ||
                 unit.isDisposed ||
-                unit.warpedOutTrait.isActive()) {
+                refusesOrder(unit.warpedOutTrait, this.target?.obj, !!this.target)) {
                 continue;
             }
             baseOrder.sourceObject = unit;
