@@ -1,7 +1,7 @@
+import { drawEntryTile, houseEdge } from "@/game/house/houseEdge";
 import { Coords } from "@/game/Coords";
 import { ObjectTeleportEvent } from "@/game/event/ObjectTeleportEvent";
 import { ParadropMissionTask } from "@/game/gameobject/task/ParadropMissionTask";
-import { edgeCells } from "@/game/gameobject/trait/AirstrikeTrait";
 import { TransportTrait } from "@/game/gameobject/trait/TransportTrait";
 import { UnlandableTrait } from "@/game/gameobject/trait/UnlandableTrait";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
@@ -84,21 +84,7 @@ export function reinforce(game: Game, type: TeamType, waypoint?: number, chrono 
             return false;
         }
         const { cargo } = make();
-        const plane = game.createUnitForPlayer(rules, owner);
-        // PDPLANE has no Passengers key. Use normal transport death and hash handling.
-        plane.transportTrait = new TransportTrait(plane);
-        plane.addTrait(plane.transportTrait);
-        for (const man of cargo) {
-            man.limboData = { selected: false, inTransport: true };
-            plane.transportTrait.units.push(man);
-        }
-        game.spawnObject(plane, start);
-        plane.direction = 0;
-        plane.position.tileElevation = Coords.worldToTileHeight(plane.rules.flightLevel ?? game.rules.general.flightLevel);
-        plane.zone = ZoneType.Air;
-        plane.onBridge = false;
-        plane.traits.get(UnlandableTrait).setEnabled(false);
-        plane.unitOrderTrait.addTask(new ParadropMissionTask(game, origin));
+        launchParadrop(game, owner, rules, cargo, start, origin);
         return announce(game, owner, origin);
     }
 
@@ -127,7 +113,7 @@ export function reinforce(game: Game, type: TeamType, waypoint?: number, chrono 
     // 0x65E010 uses one cell, newest first. The empty order queue gives Guard.
     // ceiling: spawnObject has no failed-Unlimbo result for the outside-map retry.
     const units = loadCargo(transports, cargo);
-    const facing = near ? 0 : reinforcementFacing(owner.edge);
+    const facing = near ? 0 : reinforcementFacing(houseEdge(owner));
     const deck = near && head.rules.speedType !== SpeedType.Float && tile.onBridgeLandType !== undefined
         ? game.map.tileOccupation.getBridgeOnTile(tile) : undefined;
     for (const unit of units.reverse()) {
@@ -192,12 +178,25 @@ function loadCargo(transports: any[], cargo: any[]): any[] {
 
 function transportStart(game: Game, type: TeamType, owner: Player): Tile | undefined {
     if (type.useTransportOrigin) return game.map.getTileAtWaypoint(type.transportWaypoint);
-    // ceiling: north for an unset edge. One draw even on the south edge (0x4AA440).
-    const cells = edgeCells(owner.edge >= 0 && owner.edge < 4 ? owner.edge : 0, game);
-    if (!cells.length) return;
-    const cell = cells[game.generateRandomInt(0, cells.length - 1)];
-    return game.map.tiles.getByMapCoords(cell.x, cell.y) ?? game.map.tiles.getPlaceholderTile(cell.x, cell.y);
+    return drawEntryTile(game, owner);
 }
+
+export function launchParadrop(game: Game, owner: Player, rules: ReturnType<Game["rules"]["getObject"]>,
+    cargo: any[], start: Tile, origin: Tile): void {
+    const plane = game.createUnitForPlayer(rules, owner);
+    // PDPLANE has no Passengers key. Use normal transport death and hash handling.
+    plane.transportTrait = new TransportTrait(plane);
+    plane.addTrait(plane.transportTrait);
+    loadCargo([plane], cargo);
+    game.spawnObject(plane, start);
+    plane.direction = 0;
+    plane.position.tileElevation = Coords.worldToTileHeight(plane.rules.flightLevel ?? game.rules.general.flightLevel);
+    plane.zone = ZoneType.Air;
+    plane.onBridge = false;
+    plane.traits.get(UnlandableTrait).setEnabled(false);
+    plane.unitOrderTrait.addTask(new ParadropMissionTask(game, origin));
+}
+
 
 /** 0x65EC30 installs Teleport over the unit's locomotor with a zero-length move. */
 function chronoArrival(game: Game, unit: any, origin: Tile): boolean {

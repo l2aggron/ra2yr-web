@@ -142,7 +142,7 @@ export class DeployOrder extends Order {
     onAdd(tasks: Task[], isQueued: boolean): boolean {
         const sourceObject = this.sourceObject;
         if (sourceObject.isBuilding() && sourceObject.rules.factory) {
-            sourceObject.owner.production.setPrimaryFactory(sourceObject);
+            sourceObject.owner.production.setPrimaryFactory(sourceObject, this.game.map);
             this.game.events.dispatch(new PrimaryFactoryChangeEvent(sourceObject));
             return false;
         }

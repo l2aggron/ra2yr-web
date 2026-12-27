@@ -1,5 +1,5 @@
 {
-  "version": 35,
+  "version": 36,
   "fingerprint": {
     "AbsorbIntoBuildingTask": "11d7c68279431989549d4698",
     "AbsorbTrait": "81b0ba0b104b6f88720faa64",
@@ -333,7 +333,7 @@
     "PackBuildingTask": "90e96b3a4df3818cc4e42259",
     "PackConyardMission": "5502588a9cbcf9793178b080",
     "PanicTrait": "997bfa72d2c5c45bbf6cbd09",
-    "ParadropEffect": "afb635ce0a5178f9cd022137",
+    "ParadropEffect": "588218da9f3b3fb6e9dcd4c0",
     "ParadropMissionTask": "31f2876761dfa762eff2adb5",
     "ParadropTask": "83e03bfc6f671f95380d4543",
     "ParasiteableTrait": "727a265eb94cc6ab878359d6",
@@ -345,7 +345,7 @@
     "PlaceBuildingActionFactory": "2ae823f47d38d0cfae50e01d",
     "PlainKindCondition": "0e8c7747140ceba40347c859",
     "PlantC4Task": "0940adb732a92d7a3ac7278c",
-    "Player": "eec07829888a64f98e0e12bc",
+    "Player": "974edddb48ca6894e8901708",
     "PlayerDefeatedEvent": "72499c3c1425b19e7f0d67d4",
     "PlayerDroppedEvent": "945de73bf27a758b9518af89",
     "PlayerList": "a4759eb5b882dacb7e52d615",

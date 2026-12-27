@@ -57,6 +57,7 @@ export class Player {
      * anger) come with their rows.
      */
     public edge: number = -1;
+    public baseEdge = 0;
     /**
      * Retail HouseClass+0x1ED IsInPlayerControl, a map house's `PlayerControl=`
      * (0x500B40 c:217007-217008). Stored only; what it grants is row 1.2b.
@@ -371,7 +372,7 @@ export class Player {
     }
     /**
      * SPEC-NET-HASHCOV-7, in debugGetFields key order: defeated, resigned, dropped, score,
-     * cheerCooldownTicks, then limitedUnitsBuiltByName as its size and per entry the name and
+     * baseEdge, cheerCooldownTicks, then limitedUnitsBuiltByName as its size and per entry the name and
      * the count (BuildLimit reads it).
      * Skipped: the score-screen counters (unitsBuiltByType, scoredBuilt, missionKills, unitsKilledByType,
      * unitsLostByType, buildingsCaptured, cratesPickedUp, finalScore), which only the score
@@ -382,7 +383,7 @@ export class Player {
      * multipliers, isAi, allyNames, hasThreatNode).
      */
     private getHashFields(out: number[]): void {
-        out.push(this.defeated ? 1 : 0, this.resigned ? 1 : 0, this.dropped ? 1 : 0, this.score, this.cheerCooldownTicks);
+        out.push(this.defeated ? 1 : 0, this.resigned ? 1 : 0, this.dropped ? 1 : 0, this.score, this.baseEdge, this.cheerCooldownTicks);
         out.push(this.limitedUnitsBuiltByName.size);
         for (const [name, count] of this.limitedUnitsBuiltByName) {
             pushHashString(out, name);
@@ -405,6 +406,7 @@ export class Player {
             resigned: this.resigned,
             dropped: this.dropped,
             score: this.score,
+            baseEdge: this.baseEdge,
             cheerCooldownTicks: this.cheerCooldownTicks,
             limitedUnitsBuiltByName: [...this.limitedUnitsBuiltByName],
             ...(this.previousSelection.length ? { previousSelection: [...this.previousSelection] } : {}),

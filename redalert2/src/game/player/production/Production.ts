@@ -1,3 +1,4 @@
+import { updateBaseEdge } from "@/game/house/houseEdge";
 import { QueueType, ProductionQueue } from './ProductionQueue';
 import { BuildCat, FactoryType } from '../../rules/TechnoRules';
 import { ObjectType } from '@/engine/type/ObjectType';
@@ -257,9 +258,10 @@ export class Production {
     getPrimaryFactory(type: FactoryType): any {
         return this.primaryFactories.get(type);
     }
-    setPrimaryFactory(building: any) {
+    setPrimaryFactory(building: any, map: any) {
         if (building.rules.factory) {
             this.primaryFactories.set(building.rules.factory, building);
+            updateBaseEdge(building, map);
         }
     }
     isPrimaryFactory(building: any): boolean {

@@ -6,7 +6,7 @@ import { exitSubCell } from "@/game/gameobject/unit/buildingExit";
 import { FacingUtil } from "@/game/gameobject/unit/FacingUtil";
 import type { Tile } from "@/game/map/Tile";
 import { Vector2 } from "@/game/math/Vector2";
-import { paradropFlightPath } from "@/game/superweapon/ParadropEffect";
+import { bresenham } from "@/util/bresenham";
 import { Mission } from "@/game/type/Mission";
 import { MoveTask } from "./move/MoveTask";
 import { ParadropTask } from "./ParadropTask";
@@ -69,7 +69,7 @@ export class ParadropMissionTask extends Task {
                 this.passes--;
             }
         } else if (!plane.transportTrait.units.length || (!inside && !this.passes)) {
-            // ceiling: UnlandableTrait chooses the exit cell with its own draw.
+            // UnlandableTrait draws the exit cell on the house edge once idle.
             (this.children[0] as MoveTask).forceCancel(plane);
             plane.traits.get(UnlandableTrait).setEnabled(true);
             return true;
@@ -109,4 +109,31 @@ export class ParadropMissionTask extends Task {
         man.unitOrderTrait.addTask(new ParadropTask(this.game).setCancellable(false));
         return true;
     }
+}
+
+export function paradropFlightPath(e: Vector2, t: Vector2, i: any): {
+    fromTile: any;
+    toTile: any;
+} {
+    if (t.equals(e))
+        throw new Error("Source and destination must be different");
+    let r = e.clone().sub(t);
+    const radiusInTiles = i.rules.general.paradrop.paradropRadius / Coords.LEPTONS_PER_TILE;
+    const endPoint = t
+        .clone()
+        .add(r.clone().setLength(r.length() + 2 * radiusInTiles))
+        .floor();
+    let pathTiles = bresenham(t.x, t.y, endPoint.x, endPoint.y)
+        .map((e: any) => i.map.tiles.getByMapCoords(e.x, e.y) ??
+        i.map.tiles.getPlaceholderTile(e.x, e.y));
+    while (pathTiles.length) {
+        const firstTile = pathTiles[0];
+        const worldCoords = Coords.tileToWorld(firstTile.rx + 0.5, firstTile.ry + 0.5);
+        if (i.map.isWithinHardBounds(new Vector2(worldCoords.x, worldCoords.y)))
+            break;
+        pathTiles.shift();
+    }
+    if (!pathTiles.length)
+        throw new Error("No valid paradrop path found");
+    return { fromTile: pathTiles[0], toTile: pathTiles[pathTiles.length - 1] };
 }

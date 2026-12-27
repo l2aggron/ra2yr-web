@@ -1,3 +1,4 @@
+import { drawEntryTile, edgeCells } from "@/game/house/houseEdge";
 import { ObjectType } from "@/engine/type/ObjectType";
 import { Coords } from "@/game/Coords";
 import { TriggerSoundFxEvent } from "@/game/event/TriggerSoundFxEvent";
@@ -52,9 +53,9 @@ export class SpyPlaneEffect extends SuperWeaponEffect {
         }
         const planeRules = gameAny.rules.getObject(SPYP_TYPE, ObjectType.Aircraft);
         const squads = gameAny.rules.general.paradrop.getParadropSquads(SideType.GDI);
-        const edge = this.chooseEntryEdge(gameAny);
         for (let i = 0; i < squads.length; i++) {
-            const entryTile = this.pickEntryTileOnEdge(edge, gameAny);
+            const entryTile = drawEntryTile(gameAny, this.owner);
+            if (!entryTile) return;
             const plane = gameAny.createUnitForPlayer(planeRules, this.owner);
             gameAny.spawnObject(plane, entryTile);
             plane.direction = FacingUtil.fromMapCoords(new Vector2(this.tile.rx, this.tile.ry).sub(new Vector2(entryTile.rx, entryTile.ry)));
@@ -112,8 +113,7 @@ export class SpyPlaneEffect extends SuperWeaponEffect {
                     state.ticksUntilReveal = OVERFLY_REVEAL_TICKS;
                     // Retail re-points the plane on the same tick it switches
                     // missions (`SetDestination(random edge cell, 1)`), so the
-                    // approach move is re-targeted - the idiom ParadropEffect
-                    // (ParadropEffect.ts:172-174) uses for its own turn-around.
+                    // approach move is re-targeted in place.
                     // Queueing a second task instead would leave it NotStarted
                     // behind the still-running blocking approach move, and the
                     // plane would fly the last 3 tiles to the target and stop
@@ -147,71 +147,12 @@ export class SpyPlaneEffect extends SuperWeaponEffect {
         return Math.sqrt((a.rx - b.rx) * (a.rx - b.rx) + (a.ry - b.ry) * (a.ry - b.ry));
     }
 
-    /**
-     * Retail spawns the team on the owning house's map edge (StartingEdge,
-     * derived from the start position). This engine models no house edge, so
-     * the edge is the one nearest the owner's starting location - the same
-     * approximation AirstrikeTrait uses for the laser-designated airstrike.
-     *
-     * ceiling: a campaign house has no start location, so its planes come from
-     * the edge nearest the target; retail reads the house's `Edge=` from the
-     * scenario there, which comes with queue row 1.2 (houses from [Houses]).
-     */
-    private chooseEntryEdge(game: any): { fixedAxis: "x" | "y"; fixedValue: number; freeMax: number } {
-        const mapSize = game.map.tiles.getMapSize();
-        const targetTile = this.tile;
-        const anchor = this.resolveStartLocation(game) ?? { x: targetTile.rx, y: targetTile.ry };
-        const candidates = [
-            { fixedAxis: "y" as const, fixedValue: 0, freeMax: mapSize.width - 1, distanceToOwner: anchor.y },
-            { fixedAxis: "y" as const, fixedValue: mapSize.height - 1, freeMax: mapSize.width - 1, distanceToOwner: mapSize.height - 1 - anchor.y },
-            { fixedAxis: "x" as const, fixedValue: 0, freeMax: mapSize.height - 1, distanceToOwner: anchor.x },
-            { fixedAxis: "x" as const, fixedValue: mapSize.width - 1, freeMax: mapSize.height - 1, distanceToOwner: mapSize.width - 1 - anchor.x },
-        ];
-        return candidates.reduce((a, b) => (b.distanceToOwner < a.distanceToOwner ? b : a));
-    }
-
-    /**
-     * `PickCellOnEdge` is called once per plane inside retail's spawn loop
-     * (`HouseClass_SendSpyPlanes_0x65EAB0.c:28-32`): the edge itself is fixed
-     * by `StartingEdge`, but the cell along it is drawn fresh for every plane,
-     * so a multi-plane launch spreads across the edge instead of stacking on
-     * one cell.
-     */
-    private pickEntryTileOnEdge(edge: { fixedAxis: "x" | "y"; fixedValue: number; freeMax: number }, game: any): any {
-        const free = game.generateRandomInt(0, edge.freeMax);
-        const x = edge.fixedAxis === "x" ? edge.fixedValue : free;
-        const y = edge.fixedAxis === "y" ? edge.fixedValue : free;
-        return game.map.tiles.getByMapCoords(x, y) ?? game.map.tiles.getPlaceholderTile(x, y);
-    }
-
-    /** `Player.startLocation` is an index into `map.startingLocations`, not a coordinate pair. */
-    private resolveStartLocation(game: any): { x: number; y: number } | undefined {
-        const index = this.owner?.startLocation;
-        if (typeof index !== "number") {
-            return undefined;
-        }
-        return game.map.startingLocations?.[index];
-    }
-
-    /**
-     * The overfly leg carries the plane on past the target and off the map, to
-     * `PickCellOnEdge`'s random cell on a random edge. `SuperWeaponsTrait`
-     * hands `onTick` the real `Game`, so the draw uses its sim RNG the same way
-     * `ParadropEffect.onTick` (line 82) draws its own spawn point. The plane is
-     * then flown past that cell to the first tile outside the map's hard
-     * bounds - `AirstrikeTrait.computeFlightPath`'s exit search - so it really
-     * leaves the map (where `onTick` unspawns it) instead of idling forever on
-     * the border cell.
-     */
+    // Continue through the drawn house edge until the plane leaves hard bounds.
     private pickOverflyExit(fromTile: any, game: any): any {
         const mapSize = game.map.tiles.getMapSize();
-        const maxX = mapSize.width - 1;
-        const maxY = mapSize.height - 1;
-        const edge = game.generateRandomInt(0, 3);
-        const edgeCell = edge === 0 ? new Vector2(game.generateRandomInt(0, maxX), 0)
-            : edge === 1 ? new Vector2(game.generateRandomInt(0, maxX), maxY)
-            : edge === 2 ? new Vector2(0, game.generateRandomInt(0, maxY))
-            : new Vector2(maxX, game.generateRandomInt(0, maxY));
+        const cells = edgeCells((this.owner.baseEdge + 2) % 4, game);
+        if (!cells.length) return fromTile;
+        const edgeCell = cells[game.generateRandomInt(0, cells.length - 1)];
         const heading = edgeCell.clone().sub(new Vector2(fromTile.rx, fromTile.ry));
         if (!heading.length()) {
             heading.set(1, 0);

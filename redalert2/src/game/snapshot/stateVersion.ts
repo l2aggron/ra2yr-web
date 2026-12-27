@@ -17,4 +17,5 @@
 // 33: post-delivery gathering, gattling cue state and bunker wall events.
 // 34: a tank driving onto a bunker carries a BunkerDriveTask.
 // 35: gas emissions and lightning strikes store animation middle offsets.
-export const STATE_VERSION = 35;
+// 36: players store the yard edge and paradrops launch loaded mission planes.
+export const STATE_VERSION = 36;

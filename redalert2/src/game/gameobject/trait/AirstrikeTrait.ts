@@ -1,3 +1,5 @@
+import { edgeCells, houseEdge } from "@/game/house/houseEdge";
+export { edgeCells } from "@/game/house/houseEdge";
 import { Mission } from "@/game/type/Mission";
 import { Coords } from "@/game/Coords";
 import { ObjectType } from "@/engine/type/ObjectType";
@@ -77,7 +79,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
     private planeRules?: any;
     private weaponRules?: any;
     private planes: StrikePlane[] = [];
-    /** The side of the usable area the team entered over, where a retreat sends it (`chooseRetreatSide`). */
+    /** House side at dispatch or the latest retreat. */
     private retreatSide?: ScreenSide;
     /** The retreat candidates on `retreatSide`, worked out once per team (`getRetreatCells`). */
     private retreatCells?: Vector2[];
@@ -156,8 +158,10 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
             return;
         }
         const targetTile = target.centerTile ?? target.tile;
-        const entryPoint = this.chooseEntryPoint(designator, targetTile, game);
-        if (!entryPoint) {
+        const side = houseEdge(designator.owner) as ScreenSide;
+        const cells = edgeCells(side, game);
+        const used = new Set<number>();
+        if (!cells.length) {
             return;
         }
         this.retreatCells = undefined;
@@ -168,8 +172,9 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
             : undefined;
         this.onMission = true;
         this.planes = [];
+        const anchor = game.generateRandomInt(0, cells.length - 1);
         for (let i = 0; i < planeCount; i++) {
-            this.launchPlane(designator, targetTile, this.spreadEntryPoint(entryPoint, targetTile, i, game), game);
+            this.launchPlane(designator, targetTile, this.spreadEntryPoint(cells, anchor, used), game);
         }
         if (!this.planes.length) {
             // Retail leaves IsOnMission set here and the strike wedges forever;
@@ -178,7 +183,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
             this.teamDissolveFrame = game.currentTick;
             return;
         }
-        this.retreatSide = this.chooseRetreatSide(this.planes[0].lane!.fromTile, game);
+        this.retreatSide = side;
         const voice = game.rules.audioVisual.airstrikeAttackVoice;
         if (voice) {
             game.events.dispatch(new TriggerSoundFxEvent(voice, this.planes[0].obj.tile));
@@ -278,40 +283,17 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
         return position.sub(centre).length() <= rangeLeptons;
     }
 
-    /**
-     * The team shares one edge point, but each plane gets its own cell near it:
-     * `HouseClass::SendAirstrikePlanes` @0x65E850 calls `MapClass::NearByLocation`
-     * @0x56DC20 once PER PLANE, inside the spawn loop
-     * (`out/HouseClass_SendAirstrikePlanes_0x65E850.c:55-56`, loop `:39-99`),
-     * with a 4-cell radius, and its spiral hands each plane a neighbouring free
-     * cell - so a retail team comes in spread out, not stacked in one line.
-     *
-     * The fan is laid out deterministically instead of searching for free
-     * cells, because these planes unlimbo in the air and nothing occupies the
-     * cells: 0, +1, -1, +2, ... across the lane, clamped to the map. Plane 0
-     * keeps the edge point itself, as retail's first call does when the cell is
-     * free. Stock teams (2 and 4) stay inside the 4-cell radius retail hands
-     * `MapClass::NearByLocation` @0x56DC20
-     * (`out/HouseClass_SendAirstrikePlanes_0x65E850.c:55-56`); a larger modded
-     * team keeps widening rather than folding back onto a cell already used,
-     * because retail's spiral also widens past its radius once the near cells
-     * are taken and never returns the same cell twice.
-     */
-    private spreadEntryPoint(entryPoint: Vector2, targetTile: any, index: number, game: any): Vector2 {
-        if (index === 0) {
-            return entryPoint;
+    // SPEC-AIR-32. Exhaust each distance on both sides before widening the fan.
+    private spreadEntryPoint(cells: Vector2[], anchor: number, used: Set<number>): Vector2 {
+        for (let distance = 0; distance < cells.length; distance++) {
+            for (const index of [anchor - distance, anchor + distance]) {
+                if (cells[index] && !used.has(index)) {
+                    used.add(index);
+                    return cells[index];
+                }
+            }
         }
-        const step = Math.ceil(index / 2);
-        const offset = index % 2 ? step : -step;
-        // Across the lane the plane will fly, i.e. along the edge it enters from.
-        const lane = new Vector2(targetTile.rx, targetTile.ry).sub(entryPoint);
-        const mapSize = game.map.tiles.getMapSize();
-        const spread = Math.abs(lane.x) > Math.abs(lane.y)
-            ? new Vector2(entryPoint.x, entryPoint.y + offset)
-            : new Vector2(entryPoint.x + offset, entryPoint.y);
-        spread.x = Math.max(0, Math.min(mapSize.width - 1, spread.x));
-        spread.y = Math.max(0, Math.min(mapSize.height - 1, spread.y));
-        return spread;
+        return cells[anchor]; // More planes than edge cells.
     }
 
     private launchPlane(designator: any, targetTile: any, entryPoint: Vector2, game: any): void {
@@ -474,9 +456,10 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
     private retreatPlane(plane: StrikePlane, game: any): void {
         plane.leaveTick = undefined;
         plane.retreating = true;
-        const side = this.retreatSide;
-        if (side === undefined) {
-            return;
+        const side = houseEdge(plane.obj.owner) as ScreenSide;
+        if (side !== this.retreatSide) {
+            this.retreatSide = side;
+            this.retreatCells = undefined;
         }
         const cells = this.getRetreatCells(side, game);
         if (!cells.length) {
@@ -488,35 +471,6 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
         }
         const tile = game.map.tiles.getByMapCoords(cell.x, cell.y) ?? game.map.tiles.getPlaceholderTile(cell.x, cell.y);
         this.redirect(plane, [tile], game, side);
-    }
-
-    /**
-     * The side of the usable area the team entered over: the one nearest the
-     * first plane's spawn cell, measured on its dx/dy (a cell outside the area
-     * counts negative, so the side it lies beyond wins). Retail has ONE house
-     * edge for both ends of the flight: `SendAirstrikePlanes` @0x65E850 spawns
-     * the team with `PickCellOnEdge(StartingEdge, ...)` (the call at 0x65E89B)
-     * and `Mission_Retreat` sends it back with the same call on the same
-     * `StartingEdge` (`HouseClass+0x1E0`). Our spawn still comes in along the
-     * rx/ry grid edge nearest the owner's start (SPEC-AIR-9), so the side that
-     * edge crosses into the map is this engine's `StartingEdge`: the planes
-     * leave over the side they came over, as retail's do.
-     */
-    private chooseRetreatSide(spawnTile: any, game: any): ScreenSide {
-        const local = game.map.mapBounds.getLocalSize();
-        const distances = [
-            spawnTile.dy - local.y,
-            local.x + local.width - 1 - spawnTile.dx,
-            local.y + local.height - 1 - spawnTile.dy,
-            spawnTile.dx - local.x,
-        ];
-        let side = 0;
-        for (let index = 1; index < 4; index++) {
-            if (distances[index] < distances[side]) {
-                side = index;
-            }
-        }
-        return side as ScreenSide;
     }
 
     /**
@@ -541,8 +495,8 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
     }
 
     /**
-     * Re-target the plane's running flight in place, the way ParadropEffect and
-     * SpyPlaneEffect turn their planes round (`MoveTask.updateTarget`):
+     * Re-target the plane's running flight in place, the way
+     * SpyPlaneEffect turns its planes round (`MoveTask.updateTarget`):
      * retail's ClearTarget sets the mission and nulls the destination in one
      * call and Mission_Retreat hands out the new one on the next mission
      * update, and ResetTarget only swaps the target, so nothing lies between
@@ -749,51 +703,6 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
     }
 
     /**
-     * Retail spawns the team on the OWNING house's map edge
-     * (`HouseClass::SendAirstrikePlanes` @0x65E850 reads `HouseClass+0x1E0
-     * StartingEdge`, derived from the start position by `GetTransitionCount`
-     * @0x50DA80, and only the cell along that edge is random - `PickCellOnEdge`).
-     * This engine models no house edge, so the edge is the one nearest the
-     * owner's starting location; a player without one falls back to the edge
-     * nearest the target. The lane itself stays the target's own row or column.
-     *
-     * ceiling: a campaign house has no start location and takes that fallback;
-     * retail reads the house's `Edge=` from the scenario, which comes with
-     * queue row 1.2 (houses from [Houses]).
-     */
-    private chooseEntryPoint(designator: any, targetTile: any, game: any): Vector2 | undefined {
-        const mapSize = game.map.tiles.getMapSize();
-        const targetCoords = new Vector2(targetTile.rx, targetTile.ry);
-        const anchor = this.resolveStartLocation(designator.owner, game) ?? { x: targetTile.rx, y: targetTile.ry };
-        const candidates = [
-            { point: new Vector2(targetTile.rx, 0), distanceToOwner: anchor.y },
-            { point: new Vector2(targetTile.rx, mapSize.height - 1), distanceToOwner: mapSize.height - 1 - anchor.y },
-            { point: new Vector2(0, targetTile.ry), distanceToOwner: anchor.x },
-            { point: new Vector2(mapSize.width - 1, targetTile.ry), distanceToOwner: mapSize.width - 1 - anchor.x },
-        ].filter((candidate) => candidate.point.clone().sub(targetCoords).length() >= 1);
-        if (!candidates.length) {
-            return undefined;
-        }
-        return candidates.reduce((closest, candidate) => candidate.distanceToOwner < closest.distanceToOwner ? candidate : closest).point;
-    }
-
-    /**
-     * `Player.startLocation` is an index into `map.startingLocations` (see the
-     * MCV placement loop in `Game.ts`), not a coordinate pair.
-     */
-    private resolveStartLocation(owner: any, game: any): { x: number; y: number } | undefined {
-        const index = owner?.startLocation;
-        if (typeof index !== "number") {
-            return undefined;
-        }
-        const location = game.map.startingLocations?.[index];
-        if (!location || typeof location.x !== "number" || typeof location.y !== "number") {
-            return undefined;
-        }
-        return location;
-    }
-
-    /**
      * The lane a plane flies: in from `entryPoint`, over the target, out the far
      * side. The exit is the first tile past the target that leaves the map's
      * hard bounds, so how far the run overshoots comes from the map.
@@ -814,6 +723,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
         const pathTiles = bresenham(entryPoint.x, entryPoint.y, endPoint.x, endPoint.y)
             .map((point: any) => game.map.tiles.getByMapCoords(point.x, point.y) ??
             game.map.tiles.getPlaceholderTile(point.x, point.y));
+        const fromTile = pathTiles[0];
         while (pathTiles.length && !this.isWithinHardBounds(pathTiles[0], game)) {
             pathTiles.shift();
         }
@@ -824,7 +734,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
         if (exitIndex === -1) {
             exitIndex = pathTiles.length - 1;
         }
-        return { fromTile: pathTiles[0], toTile: pathTiles[exitIndex] };
+        return { fromTile, toTile: pathTiles[exitIndex] };
     }
 
     private isWithinHardBounds(tile: any, game: any): boolean {
@@ -887,41 +797,6 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
 }
 
 /** Screen cells immediately outside one side of the usable map. */
-export function edgeCells(side: number, game: any): Vector2[] {
-    const local = game.map.mapBounds.getLocalSize();
-    // The map's own dx/dy numbering, read off one tile: dx - (rx - ry) and
-    // dy - (rx + ry) are the same constants for every tile of the map.
-    const origin = game.map.tiles.getByMapCoords(0, 0) ?? game.map.tiles.getPlaceholderTile(0, 0);
-    const dxBase = origin.dx - origin.rx + origin.ry;
-    const dyBase = origin.dy - origin.rx - origin.ry;
-    const cellAt = (dx: number, dy: number) => {
-        const sum = dy - dyBase;
-        const difference = dx - dxBase;
-        return (sum + difference) % 2 === 0
-            ? new Vector2((sum + difference) / 2, (sum - difference) / 2)
-            : undefined;
-    };
-    const cells: Vector2[] = [];
-    const horizontal = side === 0 || side === 2;
-    const from = horizontal ? local.x : local.y;
-    const to = horizontal ? local.x + local.width : local.y + local.height;
-    // The two screen rows (columns) just outside the side, nearest first.
-    const outside = side === 0 ? [local.y - 1, local.y - 2]
-        : side === 2 ? [local.y + local.height, local.y + local.height + 1]
-        : side === 3 ? [local.x - 1, local.x - 2]
-        : [local.x + local.width, local.x + local.width + 1];
-    for (let along = from; along < to; along++) {
-        for (const across of outside) {
-            const cell = horizontal ? cellAt(along, across) : cellAt(across, along);
-            if (cell) {
-                cells.push(cell);
-                break;
-            }
-        }
-    }
-    return cells;
-}
-
 export class FinishAirstrike {
     flight!: TaskGroup;
     constructor(private readonly plane: any, private readonly game: any) {}

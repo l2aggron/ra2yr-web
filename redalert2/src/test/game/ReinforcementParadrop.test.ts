@@ -1,4 +1,19 @@
+import { SuperWeaponsTrait } from '@/game/trait/SuperWeaponsTrait';
+import { NotifyTick as GameTick } from '@/game/trait/interface/NotifyTick';
+import { SuperWeaponType } from '@/game/type/SuperWeaponType';
+import { DeployOrder } from '@/game/order/DeployOrder';
 import '@/game/gameobject/trait/HarvesterTrait';
+import { ParadropEffect } from '@/game/superweapon/ParadropEffect';
+import * as edges from '@/game/house/houseEdge';
+
+import { Player } from '@/game/Player';
+import { Production } from '@/game/player/production/Production';
+import { FactoryType } from '@/game/rules/TechnoRules';
+import { ProductionTrait } from '@/game/trait/ProductionTrait';
+import { NotifySpawn } from '@/game/trait/interface/NotifySpawn';
+import { NotifyUnspawn } from '@/game/trait/interface/NotifyUnspawn';
+import { NotifyOwnerChange } from '@/game/trait/interface/NotifyOwnerChange';
+import { LandType } from '@/game/type/LandType';
 import { expect, test } from 'bun:test';
 import { IniFile } from '@/data/IniFile';
 import { TriggerReader } from '@/data/map/trigger/TriggerReader';
@@ -10,6 +25,7 @@ import { UnitOrderTrait } from '@/game/gameobject/trait/UnitOrderTrait';
 import { UnlandableTrait } from '@/game/gameobject/trait/UnlandableTrait';
 import { NotifyDestroy } from '@/game/gameobject/trait/interface/NotifyDestroy';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
+import { reinforce } from '@/game/team/reinforcements';
 import { TeamData } from '@/game/team/TeamData';
 import { TriggerExecutorFactory } from '@/game/trigger/TriggerExecutorFactory';
 import { createCampaignGameOpts } from '@/game/gameopts/CampaignGameOpts';
@@ -315,4 +331,201 @@ test.skipIf(!res.dir)('all07smd 1.7c AC-20', async () => {
         expect(o.type).toBe(ObjectType.Vehicle);
         expect(o.isSpawned && game.map.isWithinBounds(o.tile)).toBe(true);
     }
+}, 120000);
+
+const local = { x: 4, y: 5, width: 80, height: 60 };
+const size = { width: 100, height: 80 };
+test('house edge AC-1 four reference points and truncated tie', () => {
+    for (const [rx, ry, side] of [[47, 59, 0], [117, 48, 1], [107, 118, 2], [37, 128, 3], [82, 53, 0]]) {
+        expect(edges.yardEdge(size, local, { rx, ry })).toBe(side);
+    }
+});
+
+test('house edge AC-5 one loaded plane per entry on the launch tick', () => {
+    const { game, owner, made, draws, target } = scene();
+    made.length = 0;
+    game.generateRandomInt = (min: number, max: number) => {
+        expect(min).toBe(0);
+        expect(max).toBe(19);
+        draws.push(max);
+        return draws.length === 1 ? 3 : 14;
+    };
+    const trait = new SuperWeaponsTrait();
+    const type = SuperWeaponType.AmerParaDrop;
+    game.rules.general.paradrop.amerParaDrop = [{ inf: 'E1', num: 2 }, { inf: 'ENGINEER', num: 2 }];
+    const weapon = { rules: { type }, canFire: () => true, resetTimer() {} };
+    Object.assign(owner, { superWeaponsTrait: { getAll: () => [weapon] } });
+    game.getCombatants = () => [];
+    game.traits = { filter: () => [] };
+    trait.activateSuperWeapon(type, owner, game, target, undefined);
+    expect(made).toHaveLength(0);
+    trait[GameTick.onTick](game);
+    const planes = made.filter(o => o.isAircraft());
+    expect(planes).toHaveLength(2);
+    expect(draws).toEqual([19, 19]);
+    for (const [i, plane] of planes.entries()) {
+        expect(plane.tile.dx).toBe(i ? 14 : 3);
+        expect(plane.tile.dy).toBeGreaterThanOrEqual(40);
+        expect(plane.transportTrait.units).toEqual(made.slice(i * 3, i * 3 + 2));
+        expect(plane.transportTrait.units.map((o: any) => o.name)).toEqual(Array(2).fill(i ? 'ENGINEER' : 'E1'));
+    }
+});
+
+function yards() {
+    const rules = { buildingRules: [], infantryRules: [], vehicleRules: [], aircraftRules: [] };
+    const trait = new ProductionTrait(rules, { value: false });
+    const map = { tiles: {}, mapBounds: { getFullSize: () => ({ width: 200, height: 160 }), getRawLocalSize: () => local } };
+    const owner: any = new Player('Americans');
+    owner.production = Production.factory(owner, { ...rules, general: { maximumQueuedObjects: 5 } }, {}, [], 10);
+    const yard = (rx: number, ry: number) => ({
+        owner, rules: { factory: FactoryType.BuildingType }, isBuilding: () => true,
+        getFoundationCenterSpot: () => ({ tile: { rx, ry } }),
+    });
+    return { trait, map, owner, yard };
+}
+
+test('house edge AC-1 placement, primary change and capture', () => {
+    const { trait, map, owner, yard } = yards();
+    const east = yard(117, 48), west = yard(37, 128);
+    trait[NotifySpawn.onSpawn](east, { map });
+    expect(owner.baseEdge).toBe(1);
+    owner.baseEdge = 0;
+    trait[NotifySpawn.onSpawn](west, { map });
+    expect(owner.baseEdge).toBe(1);
+    owner.production.setPrimaryFactory(west, map);
+    expect(owner.baseEdge).toBe(3);
+    east.owner = yards().owner;
+    trait[NotifyOwnerChange.onChange](east, owner, { map });
+    expect(east.owner.baseEdge).toBe(1);
+    expect(owner.baseEdge).toBe(3);
+});
+
+test('house edge AC-2 no yard defaults to top', () => {
+    expect(edges.houseEdge(new Player('Americans'))).toBe(0);
+});
+
+test('house edge AC-3 losing the yard keeps the last side', () => {
+    const { trait, map, owner, yard } = yards();
+    const south = yard(107, 118);
+    trait[NotifySpawn.onSpawn](south, { map });
+    trait[NotifyUnspawn.onUnspawn](south, { map });
+    expect(edges.houseEdge(owner)).toBe(2);
+});
+
+test('house edge AC-4 scenario Edge takes precedence only for sides 0 through 3', () => {
+    for (const edge of [-1, 0, 1, 2, 3, 4]) {
+        expect(edges.houseEdge({ edge, baseEdge: 3 })).toBe(edge < 0 || edge > 3 ? 3 : edge);
+    }
+});
+
+test('house edge AC-7 water under a bridge redirects to the nearest infantry cell', () => {
+    const { game, owner, made, target } = scene();
+    Object.assign(target, { landType: LandType.Water, onBridgeLandType: LandType.Road });
+    game.map.terrain.getPassableSpeed = (t: any) => Number(t.rx === 11 && t.ry === 10);
+    const effect = new ParadropEffect(1, owner as any, target, { inf: 'E1', num: 1 });
+    effect.onStart(game);
+    expect(made.at(-1).unitOrderTrait.getTasks()[0].getSimulationFields().slice(1, 3)).toEqual([11, 10]);
+});
+
+test('house edge AC-8 reinforcements draw from the base edge without a scenario override', () => {
+    const { game, owner, made } = scene();
+    Object.assign(owner, { edge: -1, baseEdge: 3 });
+    const type = game.teams[0].type;
+    type.useTransportOrigin = false;
+    reinforce(game, type);
+    expect(made.at(-1).tile.dx).toBeLessThan(0);
+});
+
+test('house edge AC-8 the reinforcement plane retreats to the current house side', () => {
+    const { game, plane, owner, draws } = scene();
+    Object.assign(owner, { edge: -1, baseEdge: 3 });
+    plane.unitOrderTrait.tasks = [];
+    const exit = plane.traits.get(UnlandableTrait);
+    exit.setEnabled(true);
+    exit[NotifyTick.onTick](plane, game);
+    const tile = plane.unitOrderTrait.getTasks()[0].children[0].targetTile;
+    expect([-1, -2]).toContain(tile.dx);
+    expect(draws).toEqual([39]);
+});
+
+test('house edge AC-1 capture respects the primary yard until DeployOrder selects the captured yard', () => {
+    const { trait, map, owner, yard } = yards();
+    const east = yard(117, 48), west = yards().yard(37, 128);
+    trait[NotifySpawn.onSpawn](east, { map });
+    trait[NotifySpawn.onSpawn](west, { map });
+    const previous = west.owner;
+    west.owner = owner;
+    owner.baseEdge = 0;
+    trait[NotifyOwnerChange.onChange](west, previous, { map });
+    expect(owner.baseEdge).toBe(1);
+    const order = new DeployOrder({ map, events: { dispatch() {} } }, false);
+    order.sourceObject = west;
+    order.onAdd([], false);
+    expect(owner.production.getPrimaryFactory(FactoryType.BuildingType)).toBe(west);
+    expect(owner.baseEdge).toBe(3);
+});
+
+test('house edge AC-3 automatic succession preserves the lost yard edge until another build', () => {
+    const { trait, map, owner, yard } = yards();
+    const east = yard(117, 48), west = yard(37, 128);
+    for (const building of [east, west]) {
+        owner.buildings.add(building);
+        trait[NotifySpawn.onSpawn](building, { map });
+    }
+    owner.buildings.delete(east);
+    trait[NotifyUnspawn.onUnspawn](east, { map });
+    expect(owner.production.getPrimaryFactory(FactoryType.BuildingType)).toBe(west);
+    expect(owner.baseEdge).toBe(1);
+    trait[NotifySpawn.onSpawn](yard(107, 118), { map });
+    expect(owner.baseEdge).toBe(3);
+});
+
+for (const water of [false, true]) {
+    test('house edge AC-7 keep ' + (water ? 'water when nearest infantry cell is water' : 'land even when blocked'), () => {
+        const { game, owner, target, made } = scene();
+        Object.assign(target, { landType: water ? LandType.Water : LandType.Road });
+        const cell = game.map.tiles.getByMapCoords;
+        game.map.tiles.getByMapCoords = (x: number, y: number) => ({
+            ...cell(x, y), landType: water ? LandType.Water : LandType.Road,
+        });
+        game.map.terrain.getPassableSpeed = (t: any) => Number(t.rx === 11 && t.ry === 10);
+        new ParadropEffect(1, owner as any, target, { inf: 'E1', num: 1 }).onStart(game);
+        expect(made.at(-1).unitOrderTrait.getTasks()[0].getSimulationFields().slice(1, 3)).toEqual([10, 10]);
+    });
+}
+
+test('house edge AC-12 bottom reinforcement faces north', () => {
+    const { plane } = scene(7, true);
+    expect(plane.tile.dy).toBe(40);
+    expect(plane.direction).toBe(0);
+});
+
+test('house edge AC-12 bottom paradrop faces north', () => {
+    const { game, owner, target, made } = scene();
+    new ParadropEffect(1, owner as any, target, { inf: 'E1', num: 1 }).onStart(game);
+    expect(made.at(-1).tile.dy).toBe(40);
+    expect(made.at(-1).direction).toBe(0);
+});
+
+test.skipIf(!res.dir)('house edge AC-6 superweapon plane drops its cargo and leaves the map', async () => {
+    const { game, units } = await campaign('all01umd.map', '08E568DC');
+    const owner = units[0].owner;
+    const transport = owner.getOwnedObjects().find((o: any) => o.transportTrait?.units.includes(units[0]));
+    const target = transport.unitOrderTrait.getTasks()[0].target;
+    const before = new Set(owner.getOwnedObjects());
+    new ParadropEffect(SuperWeaponType.AmerParaDrop, owner, target, { inf: 'E1', num: 1 }).onStart(game);
+    const plane = owner.getOwnedObjects().find((o: any) => !before.has(o) && o.isAircraft());
+    const man = plane.transportTrait.units[0];
+    let dropped = false;
+    let leftMap = false;
+    for (let i = 0; i < 4000 && plane.isSpawned; i++) {
+        game.update();
+        dropped ||= man.isSpawned && man.stance === StanceType.Paradrop;
+        leftMap ||= dropped && !game.map.isWithinBounds(plane.tile);
+    }
+    expect(dropped).toBe(true);
+    expect(leftMap).toBe(true);
+    expect(plane.isSpawned).toBe(false);
+    expect(owner.getOwnedObjects(true).includes(plane)).toBe(false);
+    expect(game.getWorld().getAllObjects().includes(plane)).toBe(false);
 }, 120000);

@@ -268,7 +268,7 @@ function makeFakeGame() {
         // draws, only that the machine keeps moving, so a constant, non-throwing
         // return is enough here. AirstrikeTintPulse.test.ts pins the draw's own
         // bounds and inclusive range (15..25) against a controlled double.
-        generateRandomInt: (min: number, max: number) => min,
+        generateRandomInt: (min: number, max: number) => Math.floor((min + max) / 2),
         dispatched,
         spawned,
         fired,
@@ -328,7 +328,7 @@ function makeBoris(elite: boolean, options: { startLocation?: number; isAi?: boo
     const isAi = options.isAi ?? false;
     return {
         rules: borisRules,
-        owner: { startLocation, isAi },
+        owner: { startLocation, isAi, edge: startLocation === START_SE ? 2 : -1, baseEdge: 0 },
         isDestroyed: false,
         veteranTrait: { isElite: () => elite },
     };
@@ -425,26 +425,15 @@ describe('Boris airstrike - team size by elite state (AC-2)', () => {
 });
 
 describe('Boris airstrike - the entry edge (SPEC-AIR-9)', () => {
-    test('a north-west start sends the team in from the north or west edge', () => {
-        const { trait } = launch(false, { startLocation: START_NW });
-        const tile = trait.getPlanes()[0].obj.tile;
-        expect(tile.rx === 0 || tile.ry === 0).toBe(true);
-    });
-
-    test('a south-east start sends the team in from the south or east edge', () => {
-        const { trait } = launch(false, { startLocation: START_SE });
-        const tile = trait.getPlanes()[0].obj.tile;
-        expect([tile.rx, tile.ry, tile.rx === MAP_SIZE.width - 1 || tile.ry === MAP_SIZE.height - 1]).toEqual([tile.rx, tile.ry, true]);
-    });
-
-    test('an owner without a start location (a campaign house, scenario-load AC-8) gets the edge nearest the target', () => {
-        const { trait, boris, game, building } = launch(false, { startLocation: undefined });
-        expect(boris.owner.startLocation).toBeUndefined();
-        expect(trait.getPlanes().length).toBe(2);
-        // Target (15, 15) on the 30x30 grid: the south and east edges are 14
-        // away, north and west 15; the first nearest candidate is the south lane.
-        const entry = (trait as any).chooseEntryPoint(boris, building.centerTile, game);
-        expect([entry.x, entry.y]).toEqual([TARGET_TILE.x, MAP_SIZE.height - 1]);
+    test('house edge AC-8 Boris enters on the house side even without a start location', () => {
+        for (const startLocation of [START_NW, START_SE, undefined]) {
+            const { trait, game } = launch(false, { startLocation });
+            const side = startLocation === START_SE ? 2 : 0;
+            const cells = edgeCells(side, game);
+            for (const { obj } of trait.getPlanes()) {
+                expect(cells.some(c => c.x === obj.tile.rx && c.y === obj.tile.ry)).toBe(true);
+            }
+        }
     });
 });
 
@@ -737,8 +726,7 @@ describe('Boris airstrike - the designator dies (AC-12, SPEC-AIR-22, SPEC-AIR-23
     });
 });
 
-// The entry edge for a north-west start on this map: chooseEntryPoint picks the
-// target's own column at row 0 (see the entry-edge tests above).
+// Fixed position for staging the manual retreat tests.
 const ENTRY_TILE = { x: TARGET_TILE.x, y: 0 };
 
 function laneTiles(flight: any) {
@@ -775,7 +763,7 @@ function recordRandom(game: any) {
  * empty, ...))`. PickCellOnEdge @0x4AA440 draws a position along that side of
  * the screen-aligned VisibleRect and keeps the first cell there OUTSIDE the
  * usable area (`out/MapClass_PickCellOnEdge_0x4AA440.c:110-133,223,269`). For a
- * north-west start that side is the top one: the cell is in one of the two
+ * default house that side is the top one: the cell is in one of the two
  * screen rows just above it (dy -22 or -21), inside its width.
  */
 function expectAcrossTopSide(plane: any) {
@@ -873,7 +861,7 @@ describe('Boris airstrike - a broken channel sends every MiG to its own edge (AC
         });
     });
 
-    test('AC-18 the edge is the owner edge: a south-east start retreats south or east', () => {
+    test('AC-18 the edge is the owner edge: Edge=2 retreats south', () => {
         const ctx = launch(false, { startLocation: START_SE });
         const { game, trait, boris } = ctx;
         recordRandom(game);
@@ -1340,7 +1328,10 @@ function launchFlight(target = TARGET_TILE) {
     const trait = new AirstrikeTrait();
     const boris = makeBoris(false, { startLocation: START_NW });
     const building = makeBuilding(game.tileAt(target.x, target.y));
+    const random = game.generateRandomInt;
+    game.generateRandomInt = () => 30; // top side, near the start of the test flight column
     trait.startMission(boris, building, game);
+    game.generateRandomInt = random;
     const planes = trait.getPlanes().map((plane: any) => plane.obj);
     expect(planes.length).toBe(2);
     return { game, trait, boris, building, planes };
@@ -1434,7 +1425,7 @@ describe('Boris airstrike - the retreat over real ticks (AC-18, AC-19; MoveTask 
                 ][side] as [typeof TARGET_TILE, number];
                 const { game, trait, boris, planes } = launchFlight(target);
                 while (laneY(planes[0]) < recallAt * 256) flightTick(game, trait, boris, planes);
-                trait.retreatSide = side as any;
+                boris.owner.edge = side;
                 trait.getRetreatCells = () => [cell];
                 trait[NotifyTargetChange.onTargetChange](boris, game, undefined);
                 const speeds: number[] = [];
@@ -1457,7 +1448,7 @@ describe('Boris airstrike - the retreat over real ticks (AC-18, AC-19; MoveTask 
 
     test('5.5bd AC-2 planes recalled in the border, before they flew in, still take a new target', () => {
         const { game, trait, boris, planes } = launchFlight({ x: 4, y: 15 });
-        for (let i = 0; i < 25; i++) flightTick(game, trait, boris, planes);
+        for (let i = 0; i < 2; i++) flightTick(game, trait, boris, planes);
         expect(planes.every((plane: any) => plane.tile.dy < USABLE.y)).toBe(true);
         trait[NotifyTargetChange.onTargetChange](boris, game, undefined);
         for (let i = 0; i < 12; i++) flightTick(game, trait, boris, planes);
@@ -1601,6 +1592,19 @@ describe('Boris airstrike - the team spreads across its entry edge (SPEC-AIR-32)
 
     const entryTiles = (trait: any) => trait.getPlanes().map((plane: any) => plane.lane.fromTile);
 
+    test('house edge AC-10 SPEC-AIR-32 one draw anchors the team at the end of the edge', () => {
+        const game = makeFakeGame();
+        const trait = new AirstrikeTrait();
+        const boris = makeBoris(true);
+        let draws = 0;
+        game.generateRandomInt = (min, max) => draws++ === 0 ? min : max;
+        trait.startMission(boris, makeBuilding(game.tileAt(TARGET_TILE.x, TARGET_TILE.y)), game);
+        const tiles = entryTiles(trait);
+        expect(draws).toBe(1);
+        expect(new Set(tiles.map((tile: any) => tile.dx)).size).toBe(4);
+        expect(tiles.every((tile: any) => Math.abs(tile.dx - tiles[0].dx) <= NEARBY_RADIUS_TILES)).toBe(true);
+    });
+
     test('SPEC-AIR-32 a rookie pair spawns on two different cells', () => {
         const { trait } = launch(false, { startLocation: START_NW });
         const tiles = entryTiles(trait);
@@ -1614,11 +1618,8 @@ describe('Boris airstrike - the team spreads across its entry edge (SPEC-AIR-32)
         expect(tiles.length).toBe(4);
         expect(new Set(tiles.map((tile: any) => tile.rx + ':' + tile.ry)).size).toBe(4);
         // The edge stays the strike's (SPEC-AIR-9); only the cell along it varies.
-        expect(tiles.every((tile: any) => tile.ry === ENTRY_TILE.y)).toBe(true);
-        expect(tiles.every((tile: any) => Math.abs(tile.rx - ENTRY_TILE.x) <= NEARBY_RADIUS_TILES)).toBe(true);
-        // The first plane keeps the edge point itself, as retail's first
-        // NearByLocation call does with a free cell.
-        expect([tiles[0].rx, tiles[0].ry]).toEqual([ENTRY_TILE.x, ENTRY_TILE.y]);
+        expect(tiles.every((tile: any) => [USABLE.y - 1, USABLE.y - 2].includes(tile.dy))).toBe(true);
+        expect(tiles.every((tile: any) => Math.abs(tile.dx - tiles[0].dx) <= NEARBY_RADIUS_TILES)).toBe(true);
     });
 
     test('SPEC-AIR-32 the fan keeps widening instead of repeating a cell', () => {
@@ -1626,11 +1627,11 @@ describe('Boris airstrike - the team spreads across its entry edge (SPEC-AIR-32)
         // out the same one twice; a modded AirstrikeTeam past the 4-cell radius
         // must widen the fan, not fold it back onto cells already used.
         const { game, trait } = launch(false, { startLocation: START_NW });
-        const entry = trait.getPlanes()[0].lane.fromTile;
-        const targetTile = game.tileAt(TARGET_TILE.x, TARGET_TILE.y);
+        const candidates = edgeCells(0, game);
+        const used = new Set<number>();
         const cells = new Set<string>();
         for (let index = 0; index < 12; index++) {
-            const cell = trait['spreadEntryPoint'](new Vector2(entry.rx, entry.ry), targetTile, index, game);
+            const cell = trait['spreadEntryPoint'](candidates, 19, used);
             cells.add(cell.x + ':' + cell.y);
         }
         expect(cells.size).toBe(12);

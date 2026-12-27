@@ -156,7 +156,7 @@ function makePlane(rules: any, weaponRules: any, owner: any, id: number) {
 }
 
 function makeOwner(startLocation: number | undefined) {
-    return { startLocation };
+    return { startLocation, edge: startLocation === START_SE ? 2 : -1, baseEdge: 0 };
 }
 
 /** Builds the fake `Game` the effect is driven with, plus its real MapShroud. */
@@ -166,7 +166,7 @@ function makeFakeGame(owner: any, { spypRules, weaponRules, paradrop, audioVisua
         const key = x + ':' + y;
         let tile = tiles.get(key);
         if (!tile) {
-            tile = { rx: x, ry: y, z: 0, terrainType: TerrainType.Clear };
+            tile = { rx: x, ry: y, dx: x - y + 90, dy: x + y, z: 0, terrainType: TerrainType.Clear };
             tiles.set(key, tile);
         }
         return tile;
@@ -208,6 +208,7 @@ function makeFakeGame(owner: any, { spypRules, weaponRules, paradrop, audioVisua
         },
         map: {
             startingLocations: START_LOCATIONS,
+            mapBounds: { getLocalSize: () => ({ x: 50, y: 50, width: 80, height: 80 }) },
             isWithinHardBounds: (vec: any) => inHardBounds(vec.x / 256, vec.y / 256),
             tiles: {
                 getMapSize: () => ({ width: MAP_SIZE, height: MAP_SIZE }),
@@ -292,16 +293,16 @@ describe('Spy Plane launch - one SPYP per AllyParaDropInf entry (AC-3)', () => {
 });
 
 describe('Spy Plane launch - spawn edge and flight order (AC-4, AC-5, AC-6)', () => {
-    test('AC-4 a north-west start spawns the plane on the north or west edge', () => {
+    test('AC-4 the default house enters from the top', () => {
         const { game } = launch(['GIParadrop'], [5], { startLocation: START_NW });
         const tile = game.spawned[0].tile;
-        expect(tile.rx === 0 || tile.ry === 0).toBe(true);
+        expect([48, 49].includes(tile.dy)).toBe(true);
     });
 
-    test('AC-4 a south-east start spawns the plane on the south or east edge', () => {
+    test('AC-4 Edge=2 enters from the bottom', () => {
         const { game } = launch(['GIParadrop'], [5], { startLocation: START_SE });
         const tile = game.spawned[0].tile;
-        expect(tile.rx === MAP_SIZE - 1 || tile.ry === MAP_SIZE - 1).toBe(true);
+        expect([130, 131].includes(tile.dy)).toBe(true);
     });
 
     test('AC-4 two planes of one launch draw their own cell along the edge (PickCellOnEdge per plane)', () => {
@@ -321,7 +322,7 @@ describe('Spy Plane launch - spawn edge and flight order (AC-4, AC-5, AC-6)', ()
         effect.onStart(game);
         expect(game.spawned.length).toBe(2);
         const [first, second] = game.spawned;
-        expect(first.tile.ry).toBe(second.tile.ry);
+        expect([first.tile.dx, second.tile.dx]).toEqual([55, 90]);
         expect(first.tile.rx).not.toBe(second.tile.rx);
     });
 
@@ -442,23 +443,34 @@ describe('Spy Plane overfly - the 3-cell hand-off and its own reveal cadence (AC
         expect(beyondHardBounds(destination)).toBe(true);
     });
 
-    test('AC-10 the exit edge follows the sim RNG draw (PickCellOnEdge), not a fixed heading', () => {
+    test('house edge AC-11 a top base exits along the bottom', () => {
         const { game, effect, targetTile } = launch(['GIParadrop'], [5]);
         const plane = game.spawned[0];
         const near = game.tileAt(targetTile.rx - 2, targetTile.ry);
 
         plane.position.tile = near;
-        game.generateRandomInt = (min: number) => min; // edge 0 (north), coordinate 0
+        game.generateRandomInt = (min: number) => min; // first bottom cell
         tick(effect, game, 16);
-        expect(lastTargetTile(plane).ry).toBeLessThan(0);
+        expect(lastTargetTile(plane).ry).toBeGreaterThanOrEqual(MAP_SIZE);
 
         const { game: game2, effect: effect2, targetTile: targetTile2 } = launch(['GIParadrop'], [5]);
         const plane2 = game2.spawned[0];
         const near2 = game2.tileAt(targetTile2.rx - 2, targetTile2.ry);
         plane2.position.tile = near2;
-        game2.generateRandomInt = (_min: number, max: number) => max; // edge 3 (east), coordinate max
+        game2.generateRandomInt = (_min: number, max: number) => max; // last cell along the bottom
         tick(effect2, game2, 16);
-        expect(lastTargetTile(plane2).rx).toBeGreaterThan(MAP_SIZE - 1);
+        expect(lastTargetTile(plane2).rx).toBeGreaterThanOrEqual(MAP_SIZE);
+    });
+
+    test('house edge AC-11 Edge=2 overrides entry only for a right base', () => {
+        const { game, effect, targetTile, owner } = launch(['GIParadrop'], [5], { startLocation: START_SE });
+        const plane = game.spawned[0];
+        expect([130, 131]).toContain(plane.tile.dy);
+        plane.position.tile = game.tileAt(targetTile.rx - 2, targetTile.ry);
+        owner.baseEdge = 1;
+        game.generateRandomInt = (min: number) => min;
+        tick(effect, game, 16);
+        expect(lastTargetTile(plane).rx).toBeLessThan(0);
     });
 
     test('AC-10 the hand-off re-points the approach MoveTask instead of queueing a second leg behind it', () => {
@@ -665,9 +677,7 @@ describe('AllyParaDropInf/Num size mismatch is refused by the rules parser (AC-1
 });
 
 describe('Spy Plane launch - an owner without a start location (scenario-load AC-8)', () => {
-    test('a campaign house (startLocation undefined) launches from the edge nearest the target, without a throw', () => {
-        // The target (TARGET_TILE) is nearest one edge; with no start location
-        // the anchor is the target itself (SpyPlaneEffect.chooseEntryEdge).
+    test('a campaign house without a yard defaults to the top', () => {
         const owner = makeOwner(undefined);
         const { spypRules, weaponRules } = buildAircraft();
         const paradrop = buildParadrop(['GIParadrop'], [5]);
@@ -678,9 +688,6 @@ describe('Spy Plane launch - an owner without a start location (scenario-load AC
         expect(() => effect.onStart(game)).not.toThrow();
         expect(game.spawned.length).toBe(1);
         const tile = game.spawned[0].tile;
-        const distances = [TARGET_TILE.y, MAP_SIZE - 1 - TARGET_TILE.y, TARGET_TILE.x, MAP_SIZE - 1 - TARGET_TILE.x];
-        const nearest = Math.min(...distances);
-        const onEdge = [tile.ry === 0, tile.ry === MAP_SIZE - 1, tile.rx === 0, tile.rx === MAP_SIZE - 1];
-        expect(distances.some((d, i) => d === nearest && onEdge[i])).toBe(true);
+        expect([48, 49]).toContain(tile.dy);
     });
 });

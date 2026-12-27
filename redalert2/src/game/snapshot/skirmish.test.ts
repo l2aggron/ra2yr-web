@@ -29,6 +29,9 @@ import {
 import { mkdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CrateGeneratorTrait } from '../trait/CrateGeneratorTrait';
+import { ParadropEffect } from '../superweapon/ParadropEffect';
+import { StanceType } from '../gameobject/infantry/StanceType';
+import { SpeedType } from '../type/SpeedType';
 import { EventType } from '../event/EventType';
 
 // One save per process. Set SKIRMISH_TICK=300, 1500, 4500 or 9000,
@@ -332,3 +335,59 @@ test.skipIf(!res.dir)('Retail AC-11 building crate bonuses survive a save', asyn
         b.dispose();
     }
 }, 120000);
+
+test.skipIf(!res.dir)('house edge AC-9 snapshot restores the computed side and its hash', async () => {
+    const match = await start(await loadHeadlessEngine(res.dir!));
+    try {
+        const { game, player } = match;
+        player.baseEdge = 3;
+        const hash = player.getHash();
+        const snapshot = encode(game);
+        player.baseEdge = 0;
+        expect(player.getHash()).not.toBe(hash);
+        restore(game, snapshot);
+        const restored = game.getPlayerByName(SCRIPTED_PLAYER);
+        expect(restored.baseEdge).toBe(3);
+        expect(restored.getHash()).toBe(hash);
+    } finally {
+        match.dispose();
+    }
+});
+
+test.skipIf(!res.dir)('house edge AC-6 every passenger lands within ParadropRadius plus two cells on open ground', async () => {
+    const match = await start(await loadHeadlessEngine(res.dir!));
+    try {
+        const { game, player } = match;
+        const { map } = game;
+        const radius = game.rules.general.paradrop.paradropRadius / 256 + 2;
+        const target = map.tiles.getAll().find(tile => {
+            if (!map.isWithinBounds(tile)) return false;
+            for (let x = -Math.ceil(radius); x <= radius; x++) {
+                for (let y = -Math.ceil(radius); y <= radius; y++) {
+                    if (x * x + y * y > radius * radius) continue;
+                    const t = map.tiles.getByMapCoords(tile.rx + x, tile.ry + y);
+                    if (!t || !map.isWithinBounds(t) || !map.terrain.getPassableSpeed(t, SpeedType.Foot, false, false) || map.getGroundObjectsOnTile(t).length) return false;
+                }
+            }
+            return true;
+        });
+        expect(target).toBeDefined();
+        const squads = [{ inf: 'E1', num: 4 }, { inf: 'ENGINEER', num: 2 }];
+        const before = new Set(player.getOwnedObjects(true));
+        for (const squad of squads) new ParadropEffect(1, player, target, squad).onStart(game);
+        const men = player.getOwnedObjects(true).filter((o: any) => !before.has(o) && o.isInfantry());
+        expect(men).toHaveLength(6);
+        const landed = new Set();
+        for (let tick = 0; tick < 4000 && landed.size < men.length; tick++) {
+            game.update();
+            for (const man of men as any[]) {
+                if (landed.has(man) || !man.isSpawned || man.stance === StanceType.Paradrop) continue;
+                expect(Math.hypot(man.tile.rx - target!.rx, man.tile.ry - target!.ry)).toBeLessThanOrEqual(radius);
+                landed.add(man);
+            }
+        }
+        expect(landed.size).toBe(6);
+    } finally {
+        match.dispose();
+    }
+});

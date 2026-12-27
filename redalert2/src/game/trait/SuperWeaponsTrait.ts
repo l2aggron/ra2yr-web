@@ -110,9 +110,9 @@ export class SuperWeaponsTrait {
             const t: SuperWeaponEffect[] = [];
             switch (o) {
                 case SuperWeaponType.AmerParaDrop:
-                    for (const [l, c] of r.rules.general.paradrop.amerParaDrop.entries()) {
+                    for (const c of r.rules.general.paradrop.amerParaDrop) {
                         if (r.rules.hasObject(c.inf, ObjectType.Infantry)) {
-                            t.push(new ParadropEffect(o, i, s, c, l));
+                            t.push(new ParadropEffect(o, i, s, c));
                         }
                         else {
                             console.warn(`Can't paradrop unknown infantry type "${c.inf}"`);
@@ -121,9 +121,9 @@ export class SuperWeaponsTrait {
                     break;
                 case SuperWeaponType.ParaDrop: {
                     const e = r.rules.general.paradrop.getParadropSquads(i.country.side);
-                    for (const [h, u] of e.entries()) {
+                    for (const u of e) {
                         if (r.rules.hasObject(u.inf, ObjectType.Infantry)) {
-                            t.push(new ParadropEffect(o, i, s, u, h));
+                            t.push(new ParadropEffect(o, i, s, u));
                         }
                         else {
                             console.warn(`Can't paradrop unknown infantry type "${u.inf}"`);

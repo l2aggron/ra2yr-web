@@ -1771,7 +1771,7 @@ function makeProduction(player: Player): Production {
     infantry.push({ name: 'E1' }, 2, 200);
     set(infantry.getFirst()!, { creditsSpent: 100, creditsSpentLeftover: 0.5, progress: 0.5 });
     (production as any).buildSpeedModifier = 1;
-    production.setPrimaryFactory({ id: 51, rules: { factory: FactoryType.InfantryType } });
+    production.setPrimaryFactory({ id: 51, rules: { factory: FactoryType.InfantryType } }, {});
     production.incrementFactoryCount(FactoryType.InfantryType);
     production.addVeteranType(FactoryType.UnitType);
     production.addStolenTech(SideType.GDI);
@@ -1909,6 +1909,7 @@ const TABLE_OBJECTS: TraitCase[] = [
             { field: 'resigned', stateKey: 'fields.resigned', mutate: (t) => flip(t, 'resigned') },
             { field: 'dropped', stateKey: 'fields.dropped', mutate: (t) => flip(t, 'dropped') },
             { field: 'score', stateKey: 'fields.score', mutate: (t) => bump(t, 'score') },
+            { field: 'baseEdge', stateKey: 'fields.baseEdge', mutate: t => bump(t, 'baseEdge') },
             { field: 'cheerCooldownTicks', stateKey: 'fields.cheerCooldownTicks', mutate: (t) => bump(t, 'cheerCooldownTicks', -1) },
             { field: 'limitedUnitsBuiltByName size', stateKey: 'fields.limitedUnitsBuiltByName', mutate: (t) => t.limitedUnitsBuiltByName.set('HashTestLimited2', 1) },
             { field: 'limitedUnitsBuiltByName count', stateKey: 'fields.limitedUnitsBuiltByName', mutate: (t) => t.limitedUnitsBuiltByName.set('HashTestLimited', 2) },
@@ -1926,8 +1927,8 @@ const TABLE_OBJECTS: TraitCase[] = [
             productionCase('item creditsSpent', 'queues.1.items.0.creditsSpent', (t) => bump(infantryItem(t), 'creditsSpent', DBL)),
             productionCase('item creditsSpentLeftover', 'queues.1.items.0.creditsSpentLeftover', (t) => bump(infantryItem(t), 'creditsSpentLeftover', DBL)),
             productionCase('item progress', 'queues.1.items.0.progress', (t) => bump(infantryItem(t), 'progress', DBL)),
-            productionCase('primaryFactories size', 'primaryFactories', (t) => t.production.setPrimaryFactory({ id: 52, rules: { factory: FactoryType.UnitType } })),
-            productionCase('primaryFactories building id', 'primaryFactories', (t) => t.production.setPrimaryFactory({ id: 53, rules: { factory: FactoryType.InfantryType } })),
+            productionCase('primaryFactories size', 'primaryFactories', (t) => t.production.setPrimaryFactory({ id: 52, rules: { factory: FactoryType.UnitType } }, {})),
+            productionCase('primaryFactories building id', 'primaryFactories', (t) => t.production.setPrimaryFactory({ id: 53, rules: { factory: FactoryType.InfantryType } }, {})),
             productionCase('factoryCounts size', 'factoryCounts', (t) => t.production.incrementFactoryCount(FactoryType.UnitType)),
             productionCase('factoryCounts count', 'factoryCounts', (t) => t.production.incrementFactoryCount(FactoryType.InfantryType)),
             productionCase('veteranTypes', 'veteranTypes', (t) => t.production.addVeteranType(FactoryType.InfantryType)),

@@ -1,3 +1,4 @@
+import { drawEntryTile } from '@/game/house/houseEdge';
 import { Vector2 } from '@/game/math/Vector2';
 import { bresenham } from '@/util/bresenham';
 import { isNotNullOrUndefined } from '@/util/typeGuard';
@@ -21,7 +22,10 @@ export class UnlandableTrait {
             return;
         if (!gameObject.unitOrderTrait.isIdle())
             return;
-        const exitTile = this.chooseExitTile(gameObject.tile, world);
+        const exitTile = gameObject.name === world.rules.general.paradrop.paradropPlane
+            ? drawEntryTile(world, gameObject.owner)
+            : this.chooseExitTile(gameObject.tile, world);
+        if (!exitTile) return;
         gameObject.unitOrderTrait.addTask(new TaskGroup(new MoveTask(world as any, exitTile, false, { allowOutOfBoundsTarget: true }), CallbackTask.from(new FinishFlight(world))).setCancellable(false));
     }
     private chooseExitTile(tile: any, world: World): any {

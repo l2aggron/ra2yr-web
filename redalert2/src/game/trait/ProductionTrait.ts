@@ -1,3 +1,4 @@
+import { updateBaseEdge } from "@/game/house/houseEdge";
 import { NotifyTick } from "@/game/trait/interface/NotifyTick";
 import { NotifyUnspawn } from "@/game/trait/interface/NotifyUnspawn";
 import { NotifyOwnerChange } from "@/game/trait/interface/NotifyOwnerChange";
@@ -43,11 +44,17 @@ export class ProductionTrait implements NotifyTick, NotifySpawn, NotifyUnspawn, 
         }
     }
     [NotifySpawn.onSpawn](entity: any, gameState: any): void {
-        if (entity.isBuilding() && entity.owner.production) {
+        if (entity.isBuilding()) {
+            if (!entity.owner.production) {
+                updateBaseEdge(entity, gameState.map);
+                return;
+            }
             const factoryType = entity.rules.factory;
             if (factoryType) {
                 if (!entity.owner.production.getPrimaryFactory(factoryType)) {
-                    entity.owner.production.setPrimaryFactory(entity);
+                    entity.owner.production.setPrimaryFactory(entity, gameState.map);
+                } else {
+                    updateBaseEdge(entity, gameState.map);
                 }
                 entity.owner.production.incrementFactoryCount(factoryType);
                 if (factoryType === FactoryType.AircraftType) {
@@ -101,7 +108,9 @@ export class ProductionTrait implements NotifyTick, NotifySpawn, NotifyUnspawn, 
                     this.abandonProduction(oldOwner, factoryType);
                 }
                 if (entity.owner.production && !entity.owner.production.getPrimaryFactory(factoryType)) {
-                    entity.owner.production.setPrimaryFactory(entity);
+                    entity.owner.production.setPrimaryFactory(entity, gameState.map);
+                } else {
+                    updateBaseEdge(entity, gameState.map);
                 }
                 oldOwner.production?.decrementFactoryCount(factoryType);
                 entity.owner.production?.incrementFactoryCount(factoryType);
