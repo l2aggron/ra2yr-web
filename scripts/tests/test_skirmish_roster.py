@@ -68,6 +68,21 @@ class Base(unittest.TestCase):
         return out
 
 
+class AcceptedDivergence(Base):
+    def test_only_an_accepted_clause_excuses_a_diverging_row_with_no_task(self):
+        with open(self.page, encoding="utf-8") as fh:
+            text = fh.read()
+        row = next(line for line in text.splitlines() if line.startswith("| `SUB` |"))
+        self.assertIn("SPEC-CLK-23", row)
+        code, out = run("--check", self.page, "--repo", self.repo)
+        self.assertNotIn(" SUB is diverges", out)
+        with open(self.page, "w", encoding="utf-8") as fh:
+            fh.write(text.replace(row, row.replace("SPEC-CLK-23, ", "")))
+        code, out = run("--check", self.page, "--repo", self.repo)
+        self.assertEqual(code, 1)
+        self.assertIn(" SUB is diverges and names no open task", out)
+
+
 class LivePathCheck(Base):
     def test_ac14_works_row_naming_no_file_fails(self):
         code, _ = run("--check", self.page, "--repo", self.repo)

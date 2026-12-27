@@ -439,11 +439,21 @@ def task_index(tasks_dir):
     return idx
 
 
+def accepted_clauses(repo):
+    """The clauses whose divergence the owner accepted: no task has to own them."""
+    path = os.path.join(repo, "kflow", "wiki", "accepted-retail-divergences.md")
+    if not os.path.isfile(path):
+        return set()
+    with open(path, encoding="utf-8") as f:
+        return set(re.findall(r"^\|[^|]*?(SPEC-[A-Z0-9]+-\d+[a-z]?)", f.read(), re.M))
+
+
 def cmd_check(roster, page):
     exp = roster.expected()
     rows = parse_page(page)
     clauses = defined_clauses(os.path.join(roster.repo, "kflow", "specs"))
     tasks = task_index(os.path.join(roster.repo, "kflow", "tasks"))
+    accepted = accepted_clauses(roster.repo)
     fails = []
     counts = {}
     desk = 0
@@ -478,8 +488,8 @@ def cmd_check(roster, page):
             if standing in ("diverges", "absent"):
                 if not spec_ids and not slugs:
                     fails.append("AC-4 %s:%d %s is %s and names no clause and no task" % (heading, n, rid, standing))
-                if not any(tasks.get(s) in OPEN_BUCKETS for s in slugs):
-                    fails.append("AC-5 %s:%d %s is %s and names no open task (BACKLOG/ACTIVE/REVIEW)" % (heading, n, rid, standing))
+                if not any(tasks.get(s) in OPEN_BUCKETS for s in slugs) and not accepted.intersection(spec_ids):
+                    fails.append("AC-5 %s:%d %s is %s and names no open task (BACKLOG/ACTIVE/REVIEW) and no accepted divergence" % (heading, n, rid, standing))
             if standing == "works":
                 cite = re.search(r"live:\s*([^\s;,)`]+)", cells[6])
                 if not cite:
