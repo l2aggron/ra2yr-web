@@ -1,10 +1,11 @@
 import type { ParticleRules } from '@/game/rules/ParticleRules';
 import type { ParticleSystemRules } from '@/game/rules/ParticleSystemRules';
+import { X87Chop } from '@/game/math/X87Chop';
 
 type Position = { x: number; y: number; z: number };
 type Spark = Position & {
     vx: number; vy: number; vz: number;
-    pair: number; fraction: number; color: number[];
+    pair: number; fraction: number; start: number[]; color: number[];
 };
 
 // byte_83358C: 5, 10 .. 60, 61, 62, 63, 63, 63, 62 .. 0. A spotlight steps by 8 (0x5FF390).
@@ -38,13 +39,20 @@ export class SparkSystem {
         const count = half + Math.abs(draw()) % half;
         const [dx = 0, dy = 0, dz = 0] = this.system.spawnDirection;
         const t = this.type;
+        // The constructor 0x62B5E0 lifts a particle to the ground and picks its first colour.
+        const ground = this.ground(this.origin.x, this.origin.y);
+        const z0 = Number.isFinite(ground) ? Math.max(this.origin.z, ground) : this.origin.z;
+        const [from, to] = [t.startColor1, t.startColor2];
+        const ranged = [...from, ...to].some(c => c);
         for (let i = 0; i < count; i++) {
             const x = draw() % Math.max(1, t.xVelocity);
             const y = draw() % Math.max(1, t.yVelocity);
             const z = t.minZVelocity + Math.abs(draw()) % Math.max(1, t.zVelocityRange);
             const length = Math.hypot(x + dx, y + dy, z + dz);
             const scale = length ? Math.hypot(x, y, z) / length : 0;
-            this.particles.push({ ...this.origin, vx: (x + dx) * scale, vy: (y + dy) * scale,
+            const mix = ranged ? this.random() : 0;
+            const start = ranged ? from.map((c, k) => Math.trunc(c + (to[k] - c) * mix)) : t.colorList[0];
+            this.particles.push({ ...this.origin, z: z0, start, vx: (x + dx) * scale, vy: (y + dy) * scale,
                 vz: (z + dz) * scale, pair: 0, fraction: 0, color: [] });
         }
     }
@@ -53,10 +61,10 @@ export class SparkSystem {
     private advance(p: Spark) {
         const from = { x: p.x, y: p.y, z: p.z };
         p.vz -= this.gravity;
-        p.x = Math.round(p.x + p.vx);
-        p.y = Math.round(p.y + p.vy);
+        p.x = Math.trunc(p.x + p.vx);
+        p.y = Math.trunc(p.y + p.vy);
         // The step takes gravity off a second time (0x62C6E0, asm 962093).
-        p.z = Math.round(p.z + p.vz - this.gravity);
+        p.z = Math.trunc(p.z + p.vz - this.gravity);
         const ground = this.ground(p.x, p.y);
         const deck = ground + BRIDGE_LEPTONS;
         if ((p.z < deck) !== (from.z < deck) &&
@@ -71,7 +79,7 @@ export class SparkSystem {
                 p.fraction = 0;
             } else p.fraction = 1;
         }
-        const a = colors[p.pair], b = colors[p.pair + 1] ?? a;
+        const a = p.pair ? colors[p.pair] : p.start, b = colors[p.pair + 1] ?? a;
         p.color = a.map((c, i) => c + (b[i] - c) * p.fraction);
         return true;
     }
@@ -91,7 +99,7 @@ export class SparkSystem {
         // 0x62E280 sizes the one-frame light by the live particles and reads the curve at +0xF4.
         const index = s.oneFrameLight ? this.flicker : this.age * 8;
         const size = !s.oneFrameLight ? s.lightSize : !this.particles.length ? 0
-            : Math.round(s.lightSize * Math.min(1, Math.max(.4, this.particles.length / s.particleCap)));
+            : Math.trunc(X87Chop.mul(Math.min(1, Math.max(.4, X87Chop.div(this.particles.length, s.particleCap))), s.lightSize));
         this.light = Math.trunc((LIGHT_CURVE[index] ?? 0) * size / 64);
         this.age++;
     }

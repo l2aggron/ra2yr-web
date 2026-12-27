@@ -12,8 +12,11 @@ import { SparkSystem } from './sparkSystem';
 const scale = Coords.ISO_WORLD_SCALE * Coords.COS_ISO_CAMERA_BETA;
 const pull = 50 * scale / Math.tan(Coords.ISO_CAMERA_ALPHA);
 // In the opaque list after the bodies and shadows of the source's bucket and before the high-bridge
-// deck (1), which writes no depth: the deck covers the sparks of a unit under it.
+// deck (1), which tests no depth: the deck covers the sparks of a unit under it. The points write
+// depth, so that a body or a deck shadow that comes later behind a spark leaves it alone.
 const SPARK_SLOT_OFFSET = 0.8;
+// 0x480510 with -1: overlays 2, 26 and 243. Sandbags and fences let a spark through.
+const SOLID_WALLS = new Set(['GAWALL', 'NAWALL', 'GAFWLL']);
 const warned = new Set<string>();
 const attached = new WeakMap<object, SparkSystemFx>();
 
@@ -61,7 +64,7 @@ export function createSpark(game: SparkGame, name: string, pos: THREE.Vector3, s
         },
         // ceiling: an open gate stops a spark here; retail lets it through (0x62C6E0, frame 8 and up).
         (x, y) => game.map.tileOccupation.getObjectsOnTile(tile(x, y)!)
-            .some(obj => obj.isBuilding() || isWallObject(obj)),
+            .some(obj => isWallObject(obj) ? SOLID_WALLS.has(obj.name) : obj.isBuilding()),
         (x, y) => {
             const cell = tile(x, y);
             return !!cell && deckElevationOnTile(game.map.tileOccupation, cell) !== undefined;
@@ -79,7 +82,7 @@ export class SparkSystemFx {
     private readonly start: number;
     private readonly geometry = new THREE.BufferGeometry();
     private readonly points = new THREE.Points(this.geometry, new THREE.ShaderMaterial({
-        vertexColors: true, toneMapped: false, depthTest: true, depthWrite: false,
+        vertexColors: true, toneMapped: false, depthTest: true,
         uniforms: { pixel: { value: 1 }, screen: { value: new THREE.Vector4(0, 0, 1, 1) } },
         vertexShader: `
             uniform float pixel;

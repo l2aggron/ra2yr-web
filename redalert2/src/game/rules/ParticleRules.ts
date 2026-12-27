@@ -16,6 +16,8 @@ export class ParticleRules {
     public minZVelocity!: number;
     public zVelocityRange!: number;
     public colorList!: [number, number, number][];
+    public startColor1!: number[];
+    public startColor2!: number[];
     public colorSpeed!: number;
     public image!: string;
     public maxDC!: number;
@@ -40,6 +42,8 @@ export class ParticleRules {
         this.yVelocity = ini.getNumber("YVelocity", 1);
         this.minZVelocity = ini.getNumber("MinZVelocity");
         this.zVelocityRange = ini.getNumber("ZVelocityRange", 1);
+        this.startColor1 = ini.getNumberArray("StartColor1", /,\s*/, [0, 0, 0]);
+        this.startColor2 = ini.getNumberArray("StartColor2", /,\s*/, [0, 0, 0]);
         this.colorSpeed = ini.getDouble("ColorSpeed");
         this.colorList = [];
         const colors: string = ini.getString("ColorList");

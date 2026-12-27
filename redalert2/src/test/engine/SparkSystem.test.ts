@@ -44,7 +44,7 @@ test('AC-9/10 birth, colour transitions and death before draw', async () => {
     m.step();
     expect(m.particles).toHaveLength(0);
     expect(m.done).toBe(true);
-    for (const blocked of [await model({}, () => 0, 13), await model({}, () => 0, -137, true)]) {
+    for (const blocked of [await model({}, () => 0, -137, true)]) {
         blocked.step();
         expect(blocked.particles).toHaveLength(0);
     }
@@ -100,8 +100,8 @@ test('AC-11 points follow display scale and catch up only on game ticks', async 
     (points.onBeforeRender as any)({ getPixelRatio: () => 2, getCurrentViewport: (v: THREE.Vector4) => v.set(0, 0, 800, 600) }, null, { zoom: 3 });
     expect(points.material.uniforms.pixel.value).toBe(6);
     expect(points.material.uniforms.screen.value.z).toBe(800);
-    // Opaque list, so that the deck, which writes no depth, can cover them (createSpark sets the slot).
-    expect(points.material).toMatchObject({ transparent: false, depthTest: true, depthWrite: false });
+    // Opaque list, so that the deck, which tests no depth, can cover them (createSpark sets the slot).
+    expect(points.material).toMatchObject({ transparent: false, depthTest: true, depthWrite: true });
     tick += 2;
     fx.update();
     fx.update();
@@ -204,18 +204,50 @@ test('AC-9 createSpark reads ramps, walls and decks of the map, and draws in the
         game.currentTick++;
         fx.update();
         const { geometry, renderOrder } = fx.get3DObject();
-        return { count: geometry.drawRange.count, renderOrder };
+        return { count: geometry.drawRange.count, renderOrder, height: geometry.getAttribute('position').getY(0) };
     };
     expect(drawn().count).toBeGreaterThanOrEqual(3);
     expect(drawn().renderOrder).toBeCloseTo(.8);
+    const flat = drawn().height;
     rampType = 1;
-    expect(drawn().count).toBe(0);
+    expect(drawn().height).toBeGreaterThan(flat * 4);
     rampType = 0;
-    objects = [{ isBuilding: () => false, isOverlay: () => true, rules: { wall: true } }];
+    for (const [name, count] of [['GAWALL', 0], ['GAFWLL', 0], ['GASAND', 3]] as const) {
+        objects = [{ name, isBuilding: () => name === 'GAFWLL', isOverlay: () => name !== 'GAFWLL', rules: { wall: true } }];
+        expect(Math.min(3, drawn().count)).toBe(count);
+    }
+    objects = [{ isBuilding: () => true, isOverlay: () => false }];
     expect(drawn().count).toBe(0);
     objects = [];
     bridge = { tileElevation: 4 };
     const tank = { tile: cell(), onBridge: false, tileElevation: 0 };
     expect(drawn(tank).renderOrder).toBeLessThan(1);
     expect(drawn({ ...tank, onBridge: true, tileElevation: 4 }).renderOrder).toBeGreaterThan(1);
+});
+
+test('AC-14 a welding spark starts between its two start colours, then follows the ramp', async () => {
+    const { SparkSystem } = await import('@/engine/renderable/fx/sparkSystem');
+    const type = new ParticleRules().readIni(new IniSection('WeldingSpark').fromJson({
+        ColorList: '(0,128,255),(255,255,255)', StartColor1: '80,255,255', StartColor2: '255,255,100', ZVelocityRange: '1', MinZVelocity: '40',
+    }));
+    const m = new SparkSystem(Object.assign(system(), { particleCap: 2 }), type, { x: 0, y: 0, z: 0 }, 6, () => 0, () => 0, () => false);
+    m.step();
+    expect(m.particles[0].color).toEqual([80, 255, 255]);
+});
+
+test('AC-14 the light size is truncated', async () => {
+    // 25 * 7 / 15 = 11.67 gives 11, and 11 * 50 / 64 gives 8.
+    const m = await model({ oneFrameLight: true, lightSize: 25, particleCap: 15, sparkSpawnFrames: 1 });
+    m.step();
+    expect(m.particles).toHaveLength(7);
+    m.flicker = 29;
+    m.age = 1;
+    m.step();
+    expect(m.light).toBe(8);
+});
+
+test('AC-8 a spark born inside a cliff starts at its top', async () => {
+    const m = await model({}, () => 0, 416);
+    m.step();
+    expect(m.particles[0].z).toBe(422);
 });
