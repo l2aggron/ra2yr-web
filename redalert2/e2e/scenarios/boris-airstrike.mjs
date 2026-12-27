@@ -269,15 +269,24 @@ const beamFrame = () => new Promise((resolve, reject) => {
             gl.readPixels(x, y, width, height, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
             return bytes;
         };
-        // Render the baseline inside the same world draw. The outer draw
-        // then leaves the visible beam on screen. Renderer.autoClear is off.
-        let background;
+        // Render the baselines inside the same world draw: no beam at all, then
+        // the beam without its flare. The outer draw leaves the whole beam on
+        // screen. Renderer.autoClear is off.
+        const flareMesh = mesh.children[0];
+        const flareShown = flareMesh.visible;
+        let background, beamOnly;
         try {
             mesh.visible = false;
             renderer.render(scene, camera);
             background = read();
+            renderer.clearDepth();
+            mesh.visible = true;
+            flareMesh.visible = false;
+            renderer.render(scene, camera);
+            beamOnly = read();
         } finally {
             mesh.visible = true;
+            flareMesh.visible = flareShown;
             renderer.clearDepth();
         }
         previous.call(this, renderer, ...args);
@@ -285,11 +294,11 @@ const beamFrame = () => new Promise((resolve, reject) => {
         scene.onAfterRender = function (...params) {
             scene.onAfterRender = after;
             after.apply(this, params);
-            resolve(measure(mesh, width, height, background, read()));
+            resolve(measure(mesh, width, height, background, beamOnly, read()));
         };
     };
 
-    function measure(mesh, width, height, background, bytes) {
+    function measure(mesh, width, height, background, beamOnly, bytes) {
         const pos = mesh.geometry.attributes.position;
         // Midpoints of the first and last core edges.
         const endpoint = i => {
@@ -300,7 +309,7 @@ const beamFrame = () => new Promise((resolve, reject) => {
         const a = endpoint(4), b = endpoint(42);
         const framed = [a, b].every(p => p.x >= 0 && p.x < width && p.y >= 0 && p.y < height);
         const red = [0, 0, 0];
-        let flare = 0;
+        let flare = 0, flareArea = 0;
         const color = mesh.geometry.attributes.color;
         const near = (p, matches) => {
             let hits = 0;
@@ -324,14 +333,28 @@ const beamFrame = () => new Promise((resolve, reject) => {
                     })) red[q]++;
                 }
             }
-            if (b.y > a.y) {
-                // The beam's last quarter lies over the flare at alpha 64/256. On an
-                // orange roll, up to (255,110,30), that leaves green 28 on pure red.
-                flare = near(b, i => bytes[i] >= 245 && bytes[i + 1] <= 30 && bytes[i + 2] <= 10
-                    && (bytes[i] > background[i] || bytes[i + 1] < background[i + 1] || bytes[i + 2] < background[i + 2]));
+            // Vertices 48..59 are the flare's three rows (DesignatorBeamFx). The
+            // colour roll is the same in both passes, so what differs is the flare.
+            const px = i => {
+                const p = mesh.position.clone().fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld).project(camera);
+                return { x: (p.x + 1) * width / 2, y: (p.y + 1) * height / 2 };
+            };
+            const box = [];
+            for (let i = 48; i < 60; i += 4) {
+                const low = px(i), high = px(i + 3);
+                flareArea += (high.x - low.x) * (high.y - low.y);
+                box.push(low, high);
+            }
+            const xs = box.map(p => p.x), ys = box.map(p => p.y);
+            for (let y = Math.max(0, Math.floor(Math.min(...ys))); y <= Math.min(height - 1, Math.max(...ys)); y++) {
+                for (let x = Math.max(0, Math.floor(Math.min(...xs))); x <= Math.min(width - 1, Math.max(...xs)); x++) {
+                    const i = 4 * (y * width + x);
+                    const redder = (bytes[i] - beamOnly[i]) + (beamOnly[i + 1] - bytes[i + 1]) + (beamOnly[i + 2] - bytes[i + 2]);
+                    if (redder >= 24) flare++;
+                }
             }
         }
-        return { count: 1, framed, a, b, red, flare };
+        return { count: 1, framed, a, b, red, flare, flareArea: Math.round(flareArea * 10) / 10 };
     }
 });
 
@@ -1024,8 +1047,9 @@ export async function run({ page, expect, table, section, log }) {
         const painting = await page.evaluate(beamFrame);
         expect(painting.count === 1 && painting.framed && painting.red.every(n => n >= 3),
             'AC-7 both ends framed and at least half the predicted red change along each of the first three quarters', painting);
-        expect(painting.b?.y > painting.a?.y && painting.flare >= 2,
-            'AC-6 target A is above Boris and the flare adds red pixels over the building', painting);
+        expect(painting.b?.y > painting.a?.y && painting.flareArea > 0 && painting.flare >= painting.flareArea / 2,
+            'AC-6 target A is above Boris and at least half of the flare\'s area turns red over the building',
+            { ...painting, margin: painting.flare - painting.flareArea / 2 });
         await caption(page, 'AC-5: two missiles per MiG in one tick\nWatch both planes turn over the building and head back to their entry side');
         const run1 = await sample(page, strikeProbe, {
             every: FAST_POLL_MS, times: FAST_POLLS, arg: ['targetA', MISSILE_TYPE],
