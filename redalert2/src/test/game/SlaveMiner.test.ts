@@ -1327,7 +1327,7 @@ const shroudedWorld = (oreColumns: number[], shroudedColumns: number[]) => {
     return { tiles, game, worker };
 };
 
-describe('AC-11 / AC-12 the miner places through the shroud, other construction does not', () => {
+describe('AC-11 / AC-12 a deploy places through the shroud, other construction does not', () => {
     test('AC-12 an ordinary placement still refuses a shrouded cell', () => {
         const { tiles, worker } = shroudedWorld([], [5]);
         expect(worker.canPlaceAt('GAPOWR', tiles.getByMapCoords(5, 0) as any, { ignoreAdjacent: true })).toBe(false);
@@ -1386,24 +1386,27 @@ describe('AC-11 / AC-12 the miner places through the shroud, other construction 
         expect(morph).toEqual([unit]);
     });
 
-    test('AC-12 an MCV on a shrouded cell keeps its refusal', () => {
+    test('5.5aa: an MCV on a shrouded cell deploys too', () => {
         const { tiles, game } = shroudedWorld([], [5]);
         const morph: any[] = [];
         game.unspawnObject = (unit: any) => morph.push(unit);
-        const unit: any = deployer(tiles.getByMapCoords(5, 0), { deploysInto: 'GACNST' });
+        const unit: any = { ...deployer(tiles.getByMapCoords(5, 0), { deploysInto: 'GACNST' }), dispose: () => undefined };
+        game.getConstructionWorker().placeAt = () => {
+            throw new Error('placed');
+        };
         const task: any = new DeployIntoTask(game);
         task.morphInto = { name: 'GACNST', type: ObjectType.Building };
-        expect(task.onTick(unit)).toBe(true);
-        expect(morph).toEqual([]);
+        expect(() => task.onTick(unit)).toThrow('placed');
+        expect(morph).toEqual([unit]);
     });
 
-    test('AC-11 / AC-12 the deploy order agrees: the miner may, the MCV may not', () => {
+    test('the deploy order agrees for the miner and the MCV', () => {
         const { tiles, game } = shroudedWorld([], [5]);
         const tile = tiles.getByMapCoords(5, 0);
         const miner = new DeployOrder(game, false).set(deployer(tile, { enslaves: 'SLAV', deploysInto: 'YAREFN' }), undefined);
         const mcv = new DeployOrder(game, false).set(deployer(tile, { deploysInto: 'GACNST' }), undefined);
         expect(miner.isAllowed()).toBe(true);
-        expect(mcv.isAllowed()).toBe(false);
+        expect(mcv.isAllowed()).toBe(true);
     });
 });
 
@@ -1544,7 +1547,7 @@ describe('AC-13 a deployed miner out of ore gets up whatever it is shooting at',
 
 describe('AC-14 an Attack order leaves a relocating miner in Travelling', () => {
     /** Mid-drive to a relocation, then attacked: the state retail keeps. */
-    const attacked = (oreColumns: number[] = [20], blocked: number[] = []) => {
+    const attacked = (oreColumns: number[] = [20], blocked: number[] = [], override: any = {}) => {
         const world = orderedMiner(oreColumns, blocked);
         const { game, order, tick, attackOrder, motion, drive } = world;
         order.addTask(drive());
@@ -1552,7 +1555,7 @@ describe('AC-14 an Attack order leaves a relocating miner in Travelling', () => 
         motion.idle = false;
         tick(3);
         const attack: any = new ScriptedAttack(game);
-        order.addOrder(attackOrder(attack), false);
+        order.addOrder({ ...attackOrder(attack), ...override }, false);
         return { ...world, attack };
     };
     /** Ticks until the queue's first live task is of this type, or the budget ends. */
@@ -1573,6 +1576,15 @@ describe('AC-14 an Attack order leaves a relocating miner in Travelling', () => 
         world.motion.idle = true;
         expect(tickUntil(world, DeployIntoTask, 45)).toBeGreaterThanOrEqual(0);
         expect(world.attack.status).toBe(TaskStatus.Cancelling);
+    });
+
+    test('5.5aa: an attack-move at an object keeps the relocation, one at a cell ends it', () => {
+        for (const targetted of [true, false]) {
+            const world = attacked([20], [], { orderType: OrderType.AttackMove, isTargetted: () => targetted });
+            world.tick(2);
+            world.motion.idle = true;
+            expect(tickUntil(world, DeployIntoTask, 45) >= 0).toBe(targetted);
+        }
     });
 
     test('while the attack is driving at its target the deploy waits', () => {

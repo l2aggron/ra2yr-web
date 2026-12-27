@@ -148,18 +148,18 @@ export class UnitOrderTrait implements NotifyTick, NotifyOwnerChange, NotifyTele
         if (queued) {
             this.queuedOrders.add(order);
         }
-        this.notifyOrderPush(order.orderType);
+        this.notifyOrderPush(order.orderType, order);
     }
     /**
      * Tells the object's traits that an order of `orderType` was given. addOrder
      * calls it for every order it queues; an order whose `onAdd` serves itself
      * from the running tasks (MoveOrder retargeting a drive) calls it too.
      */
-    notifyOrderPush(orderType: string): void {
+    notifyOrderPush(orderType: string, order?: any): void {
         this.gameObject.traits
             .filter(NotifyOrder)
             .forEach(trait => {
-            trait[NotifyOrder.onPush](this.gameObject, orderType);
+            trait[NotifyOrder.onPush](this.gameObject, orderType, order);
         });
     }
     clearOrders(): void {

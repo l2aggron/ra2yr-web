@@ -276,11 +276,14 @@ export class SlaveMinerTrait {
         }
     }
 
-    [NotifyOrder.onPush](unit: any, orderType: any): void {
+    // An attack-move clicked on an object is an Attack to the manager: 0x4DF0E0 turns mission 29 with a target
+    // into mission 1 before `cmp ebx, 1` (gamemd.exe.c:184807-184847).
+    [NotifyOrder.onPush](unit: any, orderType: any, order?: any): void {
         if (!unit.isVehicle?.()) {
             return;
         }
-        if (orderType !== OrderType.Attack && orderType !== OrderType.ForceAttack) {
+        if (orderType !== OrderType.Attack && orderType !== OrderType.ForceAttack &&
+            !(orderType === OrderType.AttackMove && order?.isTargetted())) {
             this.travelState = undefined;
         }
         else if (this.relocating) {

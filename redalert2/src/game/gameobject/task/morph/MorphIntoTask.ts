@@ -69,7 +69,8 @@ export class MorphIntoTask extends Task {
             if (!constructionWorker.canPlaceAt(this.morphInto.name, tile, {
                 ignoreAdjacent: true,
                 ignoreObjects: [unit],
-                ignoreShroud: !!unit.rules.enslaves
+                // 0x7393C0 checks the cell with a null house for every type (gamemd.exe.c:679720).
+                ignoreShroud: true
             })) {
                 return true;
             }
