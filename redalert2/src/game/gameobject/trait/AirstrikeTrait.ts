@@ -596,7 +596,8 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
      * (`out/AirstrikeClass_InvalidatePointer_0x41D540.c:35-56`): the abort
      * sound plays at the first live plane, only for a human house; then
      * `ClearTarget` and `RemoveAircraft` for every plane, which stamps the
-     * recharge clock.
+     * recharge clock. After a finished run the mark still stands; the unspawn
+     * that follows every destroy clears it (`onUnspawn`).
      */
     private onDesignatorGone(gameObject: any, game: any): void {
         if (!this.onMission) {
@@ -669,8 +670,8 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
      * the first (`out/AirstrikeClass_ClearTarget_0x41DB40.c:44-50`), so the
      * last-enumerated candidate wins; the predicate is only `candidate !==
      * this && candidate target === building` - no owner, no IsOnMission. The
-     * mark's `color`, `tintStage` and `timerTicks` are left untouched, only
-     * `source` moves; `ResetTarget` (@0x41DA20) has no such scan and keeps
+     * mark's `color`, `tintStage`, `tintTicks` and `timerTicks` are left
+     * untouched, only `source` moves; `ResetTarget` (@0x41DA20) has no such scan and keeps
      * calling the plain `unmarkTarget` above.
      */
     private releaseTarget(target: any, game: any): void {

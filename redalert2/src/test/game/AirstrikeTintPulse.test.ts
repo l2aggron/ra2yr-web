@@ -10,8 +10,8 @@ import { getAirstrikeTintIntensity, tickAirstrikeTintPulse } from '@/game/gameob
 //    turns (stage, remaining tint frames) into a 1/256 multiplier applied to
 //    a base intensity - `getAirstrikeTintIntensity` below.
 //
-// Neither function exists yet, so every assertion here is against behaviour
-// the implementation has not been written to produce.
+// The numbers are retail's: the stage lengths and the curve's end points as the two
+// routines have them, not what the port happens to return.
 
 function makeMark(overrides: { tintStage: number; tintTicks: number; timerTicks: number }): any {
     return {

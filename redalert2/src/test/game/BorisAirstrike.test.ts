@@ -1549,6 +1549,23 @@ describe('Boris airstrike - the target mark inherits to another live strike (AC-
         expect(building.airstrikeMark.source).not.toBe(first);
     });
 
+    test('SPEC-AIR-44 a designator that dies after its run leaves no mark behind', () => {
+        const { game, worldObjects } = makeGameWithWorld();
+        const building = makeBuilding(game.tileAt(TARGET_TILE.x, TARGET_TILE.y));
+        const { trait, designator } = strikeOn(game, building, worldObjects);
+        for (const plane of trait.getPlanes()) {
+            plane.obj.isSpawned = false;
+        }
+        game.currentTick = 60;
+        trait[NotifyTick.onTick](designator, game);
+        expect(trait.isOnMission()).toBe(false);
+        expect(building.airstrikeMark.source).toBe(trait);
+        // Game.destroyObject: onDestroy, then unspawnObject.
+        trait[NotifyDestroy.onDestroy](designator, game);
+        trait[NotifyUnspawn.onUnspawn](designator, game);
+        expect(building.airstrikeMark).toBeUndefined();
+        expect(trait.getTarget()).toBeUndefined();
+    });
     test('SPEC-AIR-38 a candidate that already finished its own run still inherits the mark', () => {
         const { game, worldObjects } = makeGameWithWorld();
         const building = makeBuilding(game.tileAt(TARGET_TILE.x, TARGET_TILE.y));
