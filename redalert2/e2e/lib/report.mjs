@@ -42,7 +42,8 @@ export const takeFailures = () => failures.splice(0);
 
 const failureReason = (error) => error instanceof ExpectationFailed
     ? `expectation failed: ${error.message}`
-    : `error: ${error?.stack ?? error}`;
+    // With Playwright loaded under Bun a stack can open with a bare "Error", its message lost.
+    : `error: ${error?.stack?.includes(error.message) ? error.stack : [String(error), error?.stack].filter(Boolean).join('\n')}`;
 
 /**
  * The scenario's verdict from what ended it (`error`, or null) and the
