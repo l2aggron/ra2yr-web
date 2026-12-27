@@ -1324,13 +1324,15 @@ export async function run({ page, expect, table, section, log, sample, config })
 
         // -------------------- 5.5by AC-6: sprites with a baked shadow of their own
         section('5.5by AC-6: a soldier and a building on the ground under the span');
+        const taken = [tankCell, treePick.pick?.cell];
         for (const [key, kind, typeName, minExposure] of BAKED_CASTERS) {
             await caption(page, `yr-under-bridge-baked-shadows | AC-6\n${typeName} on the ground under the high span:`
                 + ' no baked shadow on the deck sprite');
-            const { pick, tries } = await pickCell(key, kind, typeName, 'baked', (c) => [tankCell, treePick.pick?.cell].some((other) =>
+            const { pick, tries } = await pickCell(key, kind, typeName, 'baked', (c) => taken.some((other) =>
                 other && Math.max(Math.abs(c.rx - other.rx), Math.abs(c.ry - other.ry)) <= 1), minExposure);
             expect(pick !== null, `5.5by staging: a deck cell where the baked shadow of ${typeName} lies under the deck sprite`, tries);
             if (!pick) continue;
+            taken.push(pick.cell);
             log(`  ${typeName}: ${JSON.stringify({ ...pick.shot.counts, sources: pick.shot.sources })}`);
             expect(pick.placed.onBridge === false && pick.placed.elev === 0,
                 `5.5by: ${typeName} stands on the ground under the deck`, pick.placed);

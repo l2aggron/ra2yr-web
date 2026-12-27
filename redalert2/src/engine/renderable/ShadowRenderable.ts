@@ -130,8 +130,11 @@ export class ShadowRenderable {
             object.updateMatrix();
             object.name = "baked_shadow";
             if (this.inCasterSlot) {
-                // The batched material is shared, but its key holds the shadow palette:
-                // only shadows of this SHP use it, and all want the same state.
+                // The batched material is shared, but its key holds the shadow palette: only
+                // shadows of this SHP use it. ceiling: a mod's projectile or debris that shares
+                // its SHP with an anim gets the anim's state; no stock image does.
+                // ceiling: this depth is written before the bucket-2 bodies draw, so the shadow of
+                // a soldier beside a high-bridge head can cut a few low hull pixels of a tank there.
                 drawInCasterSlot(object, 0, 0, { slotOffset: BAKED_SHADOW_SLOT_OFFSET, depthWrite: true });
             }
             this.builder = builder;
