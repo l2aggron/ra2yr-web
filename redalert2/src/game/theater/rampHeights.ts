@@ -32,3 +32,12 @@ export function rampHeightAt(x: number, y: number, rampType: number): number {
         heights[0] * (1 - x) * y +
         heights[3] * x * y);
 }
+/**
+ * Retail's height of a cell centre above its level, in levels (0x47B3A0, read by CellClass::GetCoords
+ * 0x486840). Its ramps are planes clamped to the cell, not bilinear: at the centre an outer corner is 0
+ * and an inner corner 1, where rampHeightAt blends 0.25 and 0.75. The other ramps agree.
+ */
+export function rampCentreHeight(rampType: number): number {
+    const blended = rampHeightAt(0.5, 0.5, rampType);
+    return blended === 0.25 ? 0 : blended === 0.75 ? 1 : blended;
+}

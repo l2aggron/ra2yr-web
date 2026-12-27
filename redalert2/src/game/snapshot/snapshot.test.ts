@@ -953,7 +953,7 @@ test('fixture radiation AC-8 restores a fractional cell and running site timer',
     const a = fixture(), b = fixture();
     a.rules.radiation = { radLevelDelay: 4, radDurationMultiple: 1, radLevelMax: 500, radApplicationDelay: 100 };
     b.rules.radiation = { ...a.rules.radiation };
-    const tile = a.world.tile = { rx: 2, ry: 2, z: 0 };
+    const tile = a.world.tile = { rx: 2, ry: 2, z: 0, rampType: 0 };
     const map = a.world.terrain = { tiles: { getByMapCoords: () => tile }, tileOccupation: {} };
     const rad = a.world.rad = new (classes.get('MapRadiationTrait') as any)(map, a.rules);
     const { NotifyTick: MapTick } = await import('../trait/interface/NotifyTick');

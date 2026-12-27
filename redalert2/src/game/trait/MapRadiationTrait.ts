@@ -1,14 +1,24 @@
 import { Coords } from '../Coords';
 import { StanceType } from '../gameobject/infantry/StanceType';
-import { RangeHelper } from '../gameobject/unit/RangeHelper';
 import type { Tile } from '../map/TileCollection';
+import { X87Chop } from '../math/X87Chop';
+import { rampCentreHeight } from '../theater/rampHeights';
 import type { Rules } from '../rules/Rules';
 import { Warhead } from '../Warhead';
 import { EventDispatcher } from '../../util/event';
 import { NotifyTick } from './interface/NotifyTick';
 import { fnv32a, pushHashDouble } from '@/util/math';
 
-type Cell = Pick<Tile, 'rx' | 'ry' | 'z'>;
+type Cell = Pick<Tile, 'rx' | 'ry' | 'z' | 'rampType'>;
+/** Leptons per height level (0x89E7C0). */
+const LEVEL_LEPTONS = 104;
+/** 0x65B9C0: the 3D distance between two cell centres in leptons, truncated. */
+function centreDistance(a: Cell, b: Cell): number {
+    const height = (cell: Cell) => LEVEL_LEPTONS * (cell.z + rampCentreHeight(cell.rampType));
+    const dx = (a.rx - b.rx) * Coords.LEPTONS_PER_TILE, dy = (a.ry - b.ry) * Coords.LEPTONS_PER_TILE;
+    const dz = height(a) - height(b);
+    return Math.trunc(Math.sqrt(dx * dx + dy * dy + dz * dz));
+}
 interface RadSite {
     radLevel: number;
     spread: number;
@@ -80,18 +90,20 @@ export class MapRadiationTrait {
         const { spread, radLevel, duration } = site;
         const radius = (spread + 0.5) * Coords.LEPTONS_PER_TILE;
         const steps = Math.trunc(duration / this.rules.radiation.radLevelDelay);
-        const range = new RangeHelper(this.map.tileOccupation);
         for (let y = base.ry - spread; y <= base.ry + spread; y++) {
             for (let x = base.rx - spread; x <= base.rx + spread; x++) {
                 const tile = this.map.tiles.getByMapCoords(x, y);
                 if (!tile) continue;
-                const distance = Math.trunc(range.distance3(base, tile));
+                const distance = centreDistance(base, tile);
                 if (distance > radius) continue;
-                const share = (radius - distance) / radius * radLevel;
+                // The x87 works under the chop control word, in this order (0x65B9C0, 0x65BB50).
+                const share = X87Chop.mul(X87Chop.div(radius - distance, radius), radLevel);
                 const level = this.radLevelByTile.get(tile) ?? 0;
                 // Zero steps intentionally divide by zero. The retail comparison
                 // at 0x487D00 clears both negative results and NaN.
-                const value = removeSteps ? level - share / steps * removeSteps : level + share;
+                const value = removeSteps
+                    ? X87Chop.sub(level, X87Chop.mul(X87Chop.div(share, steps), removeSteps))
+                    : X87Chop.add(level, share);
                 if (value > 0) this.radLevelByTile.set(tile, value);
                 else this.radLevelByTile.delete(tile);
                 affected.add(tile);
@@ -105,7 +117,7 @@ export class MapRadiationTrait {
         for (const tile of this.radLevelByTile.keys()) {
             const level = this.getRadLevel(tile);
             if (!level) continue;
-            const damage = Math.trunc(level * radiation.radLevelFactor);
+            const damage = Math.trunc(X87Chop.mul(level, radiation.radLevelFactor));
             for (const unit of game.map.getGroundObjectsOnTile(tile).filter((obj: any) => obj.isUnit() &&
                 !(obj.isInfantry() && obj.stance === StanceType.Paradrop && obj.tileElevation > 1))) {
                 if (warhead.canDamage(unit, tile, unit.zone)) {

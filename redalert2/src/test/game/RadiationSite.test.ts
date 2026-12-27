@@ -7,7 +7,8 @@ import { NotifyDestroy } from '@/game/gameobject/trait/interface/NotifyDestroy';
 import { Warhead } from '@/game/Warhead';
 
 function fixture(delay = 4, application = 3) {
-    const a = { rx: 1, ry: 1, z: 0 }, b = { rx: 2, ry: 1, z: 0 }, c = { rx: 2, ry: 2, z: 1 };
+    const a = { rx: 1, ry: 1, z: 0, rampType: 0 }, b = { rx: 2, ry: 1, z: 0, rampType: 0 },
+        c = { rx: 2, ry: 2, z: 1, rampType: 0 };
     const victims = new Map<object, any[]>();
     const map = {
         tiles: { getByMapCoords: (x: number, y: number) => [a, b, c].find(t => t.rx === x && t.ry === y) },
@@ -64,7 +65,8 @@ test('AC-2 weaker shot adds to remainder and retains spread', () => {
     advance(5);
     rad.createRadSite(a, 8, 0);
     expect(rad.getRadSiteLevel(a)).toBe(15);
-    expect(rad.getRadLevel(b)).toBe(5);
+    // A third under round toward zero, times 15, is just below 5. The x87 chop makes every such share one less.
+    expect(rad.getRadLevel(b)).toBe(4);
     advance(3);
     expect(rad.getRadLevel(a)).toBe(15);
     advance(1);
@@ -77,7 +79,7 @@ test('AC-3 overlapping sites step independently and retain fractions', () => {
     advance(2);
     rad.createRadSite(b, 12, 1);
     advance(2);
-    expect(rad.getRadLevel(a)).toBe(9);
+    expect(rad.getRadLevel(a)).toBe(8);
     expect(rad.getRadLevel(b)).toBe(13);
     advance(2);
     expect(rad.getRadLevel(a)).toBe(7);
@@ -96,10 +98,24 @@ test('AC-3 zero steps clear overlap on restart and expiry leaves cells alone', (
     expect(rad.getRadLevel(a)).toBe(2);
 });
 
+test('AC-4 a ramp counts at its centre height', () => {
+    // 500 on a cell beside one four levels up: d is trunc(hypot(256, 416 - rise)), the share (384 - d) / 384 is
+    // out of reach at spread 1, so spread 2 (640) is used.
+    const level = (rampType: number) => {
+        const { a, b, rad } = fixture();
+        Object.assign(a, { rampType });
+        b.z = 4;
+        rad.createRadSite(a, 500, 2);
+        return rad.getRadLevel(b);
+    };
+    // Flat 488, a straight ramp (+52) 445, an outer corner (+0) 488, an inner corner (+104) 403.
+    expect([0, 1, 5, 9].map(level)).toEqual([488, 445, 488, 403].map(d => Math.trunc((640 - d) / 640 * 500)));
+});
+
 test('AC-4 truncated 3D distance and half-cell edge', () => {
     const { a, b, c, rad } = fixture();
     rad.createRadSite(a, 384, 1);
-    expect(rad.getRadLevel(b)).toBe(128);
+    expect(rad.getRadLevel(b)).toBe(127);
     expect(rad.getRadLevel(c)).toBe(8);
 });
 
@@ -109,7 +125,7 @@ for (const spread of [0, 1.9]) test('AC-4 detonation with CellSpread ' + spread,
     wh.detonate(game, 0, a as any, 0, { x: 0, y: 0, z: 0 }, 0, undefined, {},
         { weapon: { rules: { radLevel: 30 } } } as any, false, undefined, undefined, false, false);
     expect(rad.getRadLevel(a)).toBe(30);
-    expect(rad.getRadLevel(b)).toBe(spread ? 10 : undefined);
+    expect(rad.getRadLevel(b)).toBe(spread ? 9 : undefined);
 });
 
 test('AC-5 frame multiples follow decay, truncate twice and cap only on read', () => {
