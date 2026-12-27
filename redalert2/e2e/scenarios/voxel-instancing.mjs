@@ -555,7 +555,10 @@ export async function run({ page, config, expect, table, section, log }) {
     const hvaBefore = await hvaMatrices(page);
     // The Gattling's turret file has two frames, posed by the shot counter (SPEC-VXLANIM-13). An idle
     // tank keeps its frame, so step that counter: only the renderer reads it.
-    await page.evaluate(() => { window.__e2eCast.hva[0].gattlingTrait.barrelCounter++; });
+    await page.evaluate(() => {
+        const { hva } = window.__e2eCast;
+        window.__ra2debug.worldView.renderableManager.renderablesByGameObject.get(hva[0]).gattlingTrait.barrelCounter++;
+    });
     await page.waitForTimeout(3000);
     const hvaAfter = await hvaMatrices(page);
     table('  HVA-animated meshes', hvaAfter.map((row) => ({ name: row.name, animated: row.animated, frames: row.frames })),
