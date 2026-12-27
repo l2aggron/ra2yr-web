@@ -4,7 +4,8 @@ import { RadarTrait } from '@/game/trait/RadarTrait';
 import { TriggerExecutor } from '@/game/trigger/TriggerExecutor';
 export class CreateRadarEventExecutor extends TriggerExecutor {
     execute(game: Game): void {
-        const eventType = Number(this.action.params[1]) - 1;
+        // 0x6DF1C3 passes the map's number as it is: 0 is GenericCombat.
+        const eventType = Number(this.action.params[1]);
         if (Object.values(RadarEventType).includes(eventType)) {
             const waypointId = this.action.params[6];
             const tile = game.map.getTileAtWaypoint(waypointId);
@@ -20,7 +21,7 @@ export class CreateRadarEventExecutor extends TriggerExecutor {
             }
         }
         else {
-            console.warn(`Unknown radar event type "${1 + eventType}". Skipping action ${this.getDebugName()}.`);
+            console.warn(`Unknown radar event type "${eventType}". Skipping action ${this.getDebugName()}.`);
         }
     }
 }

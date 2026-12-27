@@ -298,6 +298,7 @@ describe('CreateRadarEvent trigger action (TAction 55)', () => {
     // only the game sites voice the event they create.
     const me: any = { name: 'me', radarTrait: { activeEvents: [] as any[] } };
     test.each([
+        [RadarEventType.GenericCombat],
         [RadarEventType.UnitRepaired],
         [RadarEventType.UnitProduced],
         [RadarEventType.UnitLost],
@@ -310,9 +311,10 @@ describe('CreateRadarEvent trigger action (TAction 55)', () => {
             map: { getTileAtWaypoint: () => at(7, 7) },
             getCombatants: () => [me],
         });
-        new CreateRadarEventExecutor({ params: [0, String(type + 1), 0, 0, 0, 0, '0'] }, { name: 't' }).execute(game);
+        new CreateRadarEventExecutor({ params: [0, String(type), 0, 0, 0, 0, '0'] }, { name: 't' }).execute(game);
         const created = dispatched.filter((e: any) => e instanceof RadarEvent);
         expect(created.length).toBe(1);
+        expect(me.radarTrait.activeEvents[0].type).toBe(type);
         const plays: string[] = [];
         const eva: any = { play: (n: string) => plays.push(n), silence: () => undefined };
         const handler: any = new SoundHandler({ rules: { colors: new Map() } } as any, { playEffect: () => undefined } as any, eva, { play: () => undefined } as any, undefined, { addSystemMessage: () => undefined } as any, { get: (k: string) => k } as any, me);
