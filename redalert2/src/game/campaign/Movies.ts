@@ -1,5 +1,37 @@
 import type { IniFile } from '@/data/IniFile';
 import type { MapBasic } from '@/data/map/MapBasic';
+import { type LocalPrefs, StorageKey } from '../../LocalPrefs';
+import type { MoviePlayer } from '@/gui/screen/game/MoviePlayer';
+
+const logo = 'ea_wwlogo';
+const intro = 'a00_f00e';
+
+function startupMovies(search: string, played: boolean) {
+    const params = new URLSearchParams(search);
+    if (params.get('movies') === '0' || params.has('mission') || params.has('campaign')) return [];
+    return played ? [logo] : [logo, intro];
+}
+
+export async function playStartupMovies(search: string, prefs: LocalPrefs, player: Pick<MoviePlayer, 'play'>) {
+    for (const name of startupMovies(search, prefs.getBool(StorageKey.IntroPlayed))) {
+        if (name === intro) {
+            prefs.setItem(StorageKey.IntroPlayed, '1');
+            await player.play(name, () => prefs.removeItem(StorageKey.IntroPlayed));
+        } else {
+            await player.play(name);
+        }
+    }
+}
+
+export function importMovieArchives(ffmpeg: boolean, missions: () => string[],
+    convert: (archive: string, names: string[]) => void, warn?: (message: string) => void) {
+    importMovies(ffmpeg, () => {
+        importMovies(true, () => convert('langmd.mix', [logo]), warn);
+        const names = new Set([intro]);
+        importMovies(true, () => missions().forEach(name => names.add(name)), warn);
+        convert('movmd03.mix', [...names]);
+    }, warn);
+}
 
 // 0x674550 builds the list in file order. 0x5BF390 indexes it from zero.
 export function readMovieList(art: IniFile) {
@@ -49,10 +81,10 @@ export function seedEntry(name: string): boolean {
 }
 
 export function importMovies(ffmpeg: boolean, convert: () => void, warn = (message: string) => console.warn(message)) {
-    if (!ffmpeg) return warn('Skipping mission movies: no ffmpeg');
+    if (!ffmpeg) return warn('Skipping movies: no ffmpeg');
     try {
         convert();
     } catch (error) {
-        warn('Skipping mission movies: ' + error);
+        warn('Skipping movies: ' + error);
     }
 }

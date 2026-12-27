@@ -86,9 +86,14 @@ export class MoviePlayer {
 
     get active() { return !!this.pending; }
 
-    play(name: string): Promise<void> {
+    play(name: string, onRefused?: () => void): Promise<void> {
         const run = () => playWithSound(this.mixer, volume => this.show(name, volume),
-            error => console.warn('[MoviePlayer] Skipping', name, error));
+            error => {
+                console.warn('[MoviePlayer] Skipping', name, error);
+                if (error && typeof error === 'object' && 'name' in error && error.name === 'NotAllowedError') {
+                    onRefused?.();
+                }
+            });
         const task = this.pending ? this.pending.then(run) : run();
         this.pending = task;
         return task.finally(() => {

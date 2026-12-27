@@ -10,7 +10,7 @@
  *   redalert2/public/general.csf   English in-game strings (from language.mix)
  *
  * ffmpeg on PATH converts music and videos. Without it the import warns
- * and continues. Use --movies-only to add missing mission clips without
+ * and continues. Use --movies-only to add missing clips without
  * changing the seed manifest or other assets.
  * No game assets are committed to this repo — this script exists so a fresh
  * clone plus a legally-owned copy of the game can produce a working build.
@@ -27,7 +27,7 @@ import { VirtualFile } from "../redalert2/src/data/vfs/VirtualFile";
 import { ImageUtils } from "../redalert2/src/engine/gfx/ImageUtils";
 import { mixDatabase } from "../redalert2/src/engine/mixDatabase";
 import { readCampaigns } from "../redalert2/src/game/campaign/CampaignList";
-import { importMovies, neededMovies, readMovieList, seedEntry } from "../redalert2/src/game/campaign/Movies";
+import { importMovieArchives, neededMovies, readMovieList, seedEntry } from "../redalert2/src/game/campaign/Movies";
 import { detectRetailDir } from "./detect-retail";
 
 const RETAIL = detectRetailDir() ?? "";
@@ -125,14 +125,13 @@ function missionMovies(): string[] {
         campaigns.map(entry => ini(entry.scenario.toLowerCase(), maps)));
 }
 
-function convertMovies(): void {
-    const archive = retailFile("movmd03.mix");
+function convertMovies(archive: string, names: string[]): void {
     const dir = join(OUT, "movies", "md");
-    const pending = missionMovies().filter(name => !existsSync(join(dir, name + ".webm")));
-    console.log("== Mission movies to convert: " + pending.length);
+    const pending = names.filter(name => !existsSync(join(dir, name + ".webm")));
+    console.log("== Movies to convert from " + archive + ": " + pending.length);
     if (!pending.length) return;
     mkdirSync(dir, { recursive: true });
-    const mix = openMix(archive);
+    const mix = openMix(retailFile(archive));
     for (const name of pending) {
         const input = join(dir, name + ".bik");
         const temp = join(dir, name + ".tmp.webm");
@@ -150,7 +149,7 @@ function convertMovies(): void {
     }
 }
 
-importMovies(HAS_FFMPEG, convertMovies);
+importMovieArchives(HAS_FFMPEG, missionMovies, convertMovies);
 if (process.argv.includes("--movies-only")) process.exit(0);
 
 mkdirSync(OUT, { recursive: true });

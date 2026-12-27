@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import { Engine } from '@/engine/Engine';
 import { IniFile } from '@/data/IniFile';
 import { readCampaigns } from '@/game/campaign/CampaignList';
-import { neededMovies, readMovieList } from '@/game/campaign/Movies';
+import { importMovieArchives, neededMovies, readMovieList } from '@/game/campaign/Movies';
 import { createCampaignGameOpts } from '@/game/gameopts/CampaignGameOpts';
 import { ScreenActionExecutor } from '@/game/trigger/executor/ScreenActionExecutor';
 import { TriggerExecutorFactory } from '@/game/trigger/TriggerExecutorFactory';
@@ -24,6 +24,10 @@ describe.skipIf(!res.dir)('retail mission movies', () => {
         expect(names).toHaveLength(49);
         expect(names.filter(name => name.includes('_f'))).toHaveLength(18);
         expect(names).not.toContain('a00_f00e');
+        const archives = new Map<string, string[]>();
+        importMovieArchives(true, () => names, (archive, clips) => archives.set(archive, clips));
+        expect(archives.get('langmd.mix')).toEqual(['ea_wwlogo']);
+        expect(archives.get('movmd03.mix')).toEqual(['a00_f00e', ...names]);
     });
 
     for (const type of [10, 100, 117]) {

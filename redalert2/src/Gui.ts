@@ -26,6 +26,8 @@ import { Sound } from './engine/sound/Sound.js';
 import { SoundSpecs } from './engine/sound/SoundSpecs.js';
 import { Music } from './engine/sound/Music.js';
 import { MusicSpecs } from './engine/sound/MusicSpecs.js';
+import { playStartupMovies } from './game/campaign/Movies';
+import { MoviePlayer } from './gui/screen/game/MoviePlayer';
 import { LocalPrefs, StorageKey } from './LocalPrefs.js';
 import { GeneralOptions } from './gui/screen/options/GeneralOptions.js';
 import { FullScreen } from './gui/FullScreen.js';
@@ -45,6 +47,7 @@ import { ClientApi } from './ClientApi.js';
 import { pixelRatioOf, type ViewportRect } from './gui/Viewport.js';
 import { attachPerformanceOptions, installPerformanceDebugApi } from './performance/PerformanceRuntime.js';
 export class Gui {
+    private static firstBoot = true;
     private appVersion: string;
     private strings: Strings;
     private config: Config;
@@ -398,7 +401,14 @@ export class Gui {
             this.rootController!.goToScreen(ScreenType.MainMenuRoot, params);
         }, clientApi.battleControl);
         this.rootController.addScreen(ScreenType.Replay, replayScreen as any);
+        // Language and mod changes recreate Gui within the same page.
+        const firstBoot = Gui.firstBoot;
+        Gui.firstBoot = false;
         if (!this.startMissionFromUrl()) {
+            // ceiling: retail plays the logo before loading. Browser audio needs the permission click first.
+            if (firstBoot && this.mixer) {
+                await playStartupMovies(window.location.search, this.localPrefs, new MoviePlayer(this.mixer));
+            }
             this.rootController.goToScreen(ScreenType.MainMenuRoot);
         }
     }
