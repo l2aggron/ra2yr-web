@@ -57,7 +57,8 @@ export const description =
 // each is staged alone at the very end, so the stall costs no other type its verdict.
 // GAGAP: Building.setAnimationVisibility reads an ACTIVE anim slot that does not exist, the
 // error handler fires and the game stops ticking at the next frame (reproduced alone, E2E_ROSTER_IDS=GAGAP).
-const LAST = new Set(['GAGAP']);
+// DTRUCK: its blast (DemobombWH, CellSpread=8) reached the FV two lanes away on the tick of the FV's first hit.
+const LAST = new Set(['GAGAP', 'DTRUCK']);
 // Warheads that act without damage and have no field mark here: the Spy's disguise snapshot.
 const NO_DAMAGE_WARHEADS = /^snapshot$/i;
 const STAGE_ORDER = ['infantry', 'vehicle', 'vehicle-air', 'naval', 'aircraft', 'building', 'building-water'];
