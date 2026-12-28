@@ -2012,7 +2012,10 @@ describe('Magnetron lift interactions', () => {
         victim.tile.landType = occupants.length ? LandType.Clear : LandType.Water;
         victim.tile.onBridgeLandType = LandType.Road;
         game.map.tileOccupation.getBridgeOnTile = (tile: any) => tile.onBridgeLandType ? { tileElevation: 4 } : undefined;
-        game.map.put(victim.tile, victim, ...occupants);
+        const deck = Object.assign(fakeBystander(1500, {}), {
+            isTechno: () => false, isOverlay: () => true, isBridge: () => true, onBridge: undefined,
+        });
+        game.map.put(victim.tile, victim, deck, ...occupants);
         const trait = new MagnetizedTrait();
         trait.refresh(victim, game, undefined);
         expect(victim.onBridge).toBe(false);
@@ -2022,6 +2025,7 @@ describe('Magnetron lift interactions', () => {
         }
         trait.letGo();
         tick(trait, victim, 400);
+        expect(deck.damage).toHaveLength(0);
         return victim;
     }
 

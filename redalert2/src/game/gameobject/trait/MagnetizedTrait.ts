@@ -506,10 +506,12 @@ export class MagnetizedTrait {
                 crushed.isDestroyed || !crushed.healthTrait) {
                 continue;
             }
-            const onDeck = crushed.isOverlay()
-                ? gameObject.tile.onBridgeLandType !== undefined && crushed.isBridge()
-                : !!crushed.onBridge;
-            if (onDeck !== gameObject.onBridge) {
+            // A bridge takes damage only from the bridge roll of a blast
+            // (SPEC-BRDG-34), and a landing on a clear cell makes no blast.
+            if (crushed.isOverlay() && crushed.isBridge()) {
+                continue;
+            }
+            if (!!crushed.onBridge !== gameObject.onBridge) {
                 continue;
             }
             const building = crushed.isBuilding();
