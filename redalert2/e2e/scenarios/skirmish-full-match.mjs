@@ -376,8 +376,17 @@ export async function playMatch({ page, config, expect, table, section, log }, p
     if (!end.ended) return { endTick: end.endTick ?? null, forceLeft, outcome: p.outcome, side: side.key, playerCountry: seat.player.country, botCountry: seat.bot.country, forceLanded: force.landed ?? null };
     // The page's own clock at onEnd; Date.now() here reads the same system clock.
     const endAt = end.endAtMs ?? Date.now();
-    if (!localBeaten) await caption(page, `${head}\nD: result flagged at tick ${end.flagTick}, onEnd at tick ${end.endTick}; `
+    // The score screen can replace the match before this line runs. GameScreen.onLeave
+    // then clears the debug references, and there is no frame left to caption.
+    const inMatch = await page.evaluate((text) => {
+        const { game, runtimeVars } = window.__ra2debug;
+        if (!game || !runtimeVars) return false;
+        runtimeVars.debugText.value = true;
+        game.debugText.value = text;
+        return true;
+    }, `${head}\nD: result flagged at tick ${end.flagTick}, onEnd at tick ${end.endTick}; `
         + `the score screen is GUI, not world (${win ? 'AC-7..AC-10' : 'AC-14 AC-15 AC-9'}, 5.5ck AC-2 AC-8 AC-9, 5.5ch AC-8)`);
+    if (!inMatch) log('  the score screen is already open: no caption for phase D');
     log(`  onEnd at tick ${end.endTick}: ${sec(end.endTick - windowTick)} after the window, ${sec(end.endTick - startTick)} from the mark`);
     log(`  result flagged at tick ${end.flagTick}, popup shown at tick ${end.popupTick}, onEnd ${end.endTick - end.flagTick} ticks after the flag`);
     // yr-savour-delay-end-wait (5.5ck), SPEC-END-22: retail flags the result, keeps the
