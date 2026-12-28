@@ -815,7 +815,10 @@ export class Building {
             !this.powered && this.usesSuperLowPower()) {
             return;
         }
-        if (this.hasObjectWithStoppedAnimation(this.currentAnimType)) {
+        // Retail ends the build-up look with the mission, on the first tick of the last frame (c:63494).
+        if (this.currentAnimType === A.AnimationType.BUILDUP
+            ? this.gameObject.buildStatus !== m.BuildStatus.BuildUp
+            : this.hasObjectWithStoppedAnimation(this.currentAnimType)) {
             this.setAnimation(j.get(this.currentAnimType), deltaTime);
         }
     }

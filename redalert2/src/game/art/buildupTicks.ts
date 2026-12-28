@@ -3,7 +3,7 @@ import type { ObjectArt } from '@/game/art/ObjectArt';
 
 /**
  * Colour frames of the stock build-up strips that do not have 25. The simulation
- * loads no SHPs; BuildupFrames.test.ts compares the table with their headers.
+ * loads no SHPs; BuildupTicks.test.ts compares the table with their headers.
  * ceiling: a mod that replaces a strip with one of another length needs its own count,
  * and NATBNKMK has 11 frames in three theaters (40 ticks, not 45): key it by theater then.
  */

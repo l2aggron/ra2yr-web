@@ -1,0 +1,19 @@
+# How long does a construction yard take to leave the map when it is sold? Mission 19 sells.
+# Retail has a second end of the strip for a type with UndeploysInto: stage 23 (gamemd.exe.c:68858).
+# yard31, yard29 and yard27 have 31, 29 and 27 colour frames; power26 is the control without UndeploysInto.
+seed 12345
+only
+limit 900
+field stage 0xF8 4 6
+field done 0x6DD 1 6
+field archive 0x218 4 6
+at 5 create yard31 NACNST 0 50 26
+at 5 create yard29 GACNST 0 56 26
+at 5 create yard27 YACNST 0 66 32
+at 5 create power26 NAPOWR 0 62 26
+at 20 mission yard31 19
+at 20 mission yard29 19
+at 20 mission yard27 19
+at 20 mission power26 19
+dump 4 110 1
+end 110

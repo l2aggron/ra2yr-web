@@ -303,7 +303,7 @@ export class ConstructionWorker {
     }
     unplace(building: Building, completion: number | (() => void)): void {
         building.unitOrderTrait.cancelAllTasks();
-        building.unitOrderTrait.addTasks(new TaskGroup(new PackBuildingTask(this.game), CallbackTask.from(new FinishSale(this.game, building, completion))).setCancellable(false));
+        building.unitOrderTrait.addTasks(new TaskGroup(new PackBuildingTask(this.game, true), CallbackTask.from(new FinishSale(this.game, building, completion))).setCancellable(false));
         building.unitOrderTrait[NotifyTick.onTick](building, this.game);
     }
     private executePlacement(tile: Tile, buildingRules: any, purchaseValue?: number): Building {

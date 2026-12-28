@@ -1,5 +1,5 @@
 {
-  "version": 41,
+  "version": 42,
   "fingerprint": {
     "AbsorbIntoBuildingTask": "11d7c68279431989549d4698",
     "AbsorbTrait": "81b0ba0b104b6f88720faa64",
@@ -298,7 +298,7 @@
     "OrderUnitsActionFactory": "b5cc58389efee1fcd96031a7",
     "Overlay": "b34c2b5b652124d2c99e1f86",
     "OverpoweredTrait": "c4ed8be727c8182800e374eb",
-    "PackBuildingTask": "90e96b3a4df3818cc4e42259",
+    "PackBuildingTask": "e411934faa7f7a830b4d9ebf",
     "PanicTrait": "997bfa72d2c5c45bbf6cbd09",
     "ParadropEffect": "588218da9f3b3fb6e9dcd4c0",
     "ParadropMissionTask": "31f2876761dfa762eff2adb5",

@@ -23,4 +23,5 @@
 // 39: an attack wave drops its shrinking unit count and remembers if it takes free fighters.
 // 40: independent movement and attack disables, per-tick robot power and hover spin.
 // 41: retail house AI drives the skirmish seats; the built-in bot state is gone.
-export const STATE_VERSION = 41;
+// 42: the pack task remembers that it is a sale.
+export const STATE_VERSION = 42;

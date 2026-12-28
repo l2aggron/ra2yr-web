@@ -1,4 +1,4 @@
-import { buildupFrames, buildupTicks } from '@/game/art/buildupTicks';
+import { buildupFrames, buildupTicks, buildupTicksPerFrame } from '@/game/art/buildupTicks';
 import { DisableReason } from '@/game/gameobject/trait/DisableReason';
 import { CrateBonuses, addCrateBonuses, crateBonusState } from "@/game/gameobject/unit/CrateBonuses";
 import { ObjectType } from "@/engine/type/ObjectType";
@@ -273,6 +273,14 @@ export class Building extends Techno {
     }
     getBuildupTicks(buildupTimeMinutes: number): number {
         return buildupTicks(buildupFrames(this.art, !!this.gateTrait), buildupTimeMinutes);
+    }
+    /** A sold yard leaves at stage 23 of its strip (UndeploysInto and no archive target, gamemd.exe.c:68858). */
+    getSaleTicks(buildupTimeMinutes: number): number {
+        const frames = buildupFrames(this.art, !!this.gateTrait);
+        const full = buildupTicks(frames, buildupTimeMinutes);
+        return this.rules.undeploysInto
+            ? Math.min(full, 23 * buildupTicksPerFrame(frames, buildupTimeMinutes))
+            : full;
     }
     update(context: any): void {
         if (this.buildStatus === BuildStatus.BuildUp &&
