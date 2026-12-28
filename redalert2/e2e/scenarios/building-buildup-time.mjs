@@ -98,7 +98,7 @@ const placeAndWatch = (page, sites) => page.evaluate(([list, buildup, ready]) =>
             if (!animation) return result;
             if (object.get3DObject()?.visible) {
                 row.frameCount = animation.props.frameCount;
-                row.seen.push([watch.updates, animation.getCurrentFrame()]);
+                row.seen.push([watch.updates, object.getFrame()]);
             } else row.hiddenAt ??= watch.updates;
             return result;
         };
@@ -151,9 +151,9 @@ export async function run(ctx) {
         expect(line.readyAfter === line.expected, `AC-3 ${line.name} is Ready after ${line.expected} ticks`, line);
         expect(line.frames === frames && line.reads >= 6, `AC-5 ${line.name} plays its strip of ${frames} frames`, line);
         expect(line.wrong === 0, `AC-5 ${line.name}: every picture shows the frame of its tick`, line);
-        // 5 ticks are 83 ms. A longer pause between two pictures leaves the end of the strip unseen: no verdict.
-        expect(line.lastTick < line.expected && line.lastTick >= line.expected - 5, `AC-5 ${line.name}: the strip is seen up to Ready, and not after it`, line);
-        expect(line.hiddenAt >= line.expected && line.hiddenAt <= line.expected + 5, `AC-5 ${line.name}: the finished building follows at Ready`, line);
+        expect(line.lastTick < line.expected && line.hiddenAt >= line.expected, `AC-5 ${line.name}: the strip is on the screen until Ready, and not after it`, line);
+        // 5 ticks are 83 ms. A longer pause leaves the hand-over unseen: a fault of the run, not of the strip.
+        expect(line.hiddenAt - line.lastTick <= 5, `precondition: ${line.name}: the pictures round Ready are close enough to judge the hand-over`, line);
     }
     await caption(page, `building-buildup-time - AC-3, AC-5\n${lines.map((line) => `${line.name} ${line.readyAfter}`).join('  ')} ticks`);
     log(`  updates watched: ${WATCH_UPDATES}`);

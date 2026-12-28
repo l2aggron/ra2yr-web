@@ -18,7 +18,7 @@ function gate(stages = '', frameCount = 20) {
         objectArt: Object.assign(Object.create(ObjectArt.prototype), { art }),
         rules: { audioVisual: { conditionYellow: .5, conditionRed: .25 }, general: { buildupTime: .06 } },
         mainShpFile: art, shpFrameInfos: new Map([[art, { frameCount }]]),
-        mainObj: { setFrame(i: number) { frame = i; }, get3DObject: () => ({ visible: true }) },
+        mainObj: { setOpacity() {}, setFrame(i: number) { frame = i; }, get3DObject: () => ({ visible: true }) },
         currentTick: () => tick, gameSpeed: { value: 1 }, animations: new Map(),
     });
     function draw(moving: boolean, open: boolean, elapsed: number, health = 100) {
@@ -73,7 +73,7 @@ function gateAnimation(type: typeof AnimationType.BUILDUP | typeof AnimationType
     const shp = { numImages: 28 };
     building.aggregatedImageData = { imageIndexes: new Map([[shp, 0]]) };
     building.applyAnimDepth = () => {};
-    const sprite = { setSize() {}, setFrameOffset() {}, setBatched() {}, setFlat() {}, create3DObject() {}, setFrame() {} };
+    const sprite = { drawn: -1, setOpacity() {}, setSize() {}, setFrameOffset() {}, setBatched() {}, setFlat() {}, create3DObject() {}, setFrame(i: number) { this.drawn = i; } };
     const factory = spyOn(ShpRenderable, 'factory').mockReturnValue(sprite as any);
     try {
         building.createAnimObject(slots.getByType(type)[0], shp, { x: 0, y: 0 }, 1, false);
@@ -102,10 +102,10 @@ for (const [type, expected] of [
 
 test('the GAGATE strip follows the build-up ticks, gives way to IDLE at Ready, then follows currentTick', () => {
     const { building, animation, slots, sprite, setTick, frame } = gateAnimation(AnimationType.BUILDUP, 9);
-    let elapsed = 0;
+    let elapsed = 0, warped = false;
     Object.assign(building.gameObject, {
         buildStatus: BuildStatus.BuildUp, getBuildupElapsed: () => elapsed,
-        owner: {}, healthTrait: { health: 100 }, warpedOutTrait: { isActive: () => false },
+        owner: {}, healthTrait: { health: 100 }, warpedOutTrait: { isActive: () => warped },
     });
     Object.assign(building, {
         plugins: [], lastHealth: 100, lastOccupiedState: false, lastWarpedOut: false,
@@ -120,8 +120,14 @@ test('the GAGATE strip follows the build-up ticks, gives way to IDLE at Ready, t
     expect([0, 4, 5, 22, 44, 45, 60].map((ticks) => {
         elapsed = ticks;
         building.update(3000 + ticks);
-        return animation.getCurrentFrame();
+        return sprite.drawn;
     })).toEqual([9, 9, 8, 5, 1, 0, 0]);
+    // A first picture during a warp shows the right frame too.
+    elapsed = 22;
+    warped = true;
+    building.update(3100);
+    expect(sprite.drawn).toBe(5);
+    warped = false;
     expect(building.currentAnimType).toBe(AnimationType.BUILDUP);
     building.gameObject.buildStatus = BuildStatus.Ready;
     building.update(3400);

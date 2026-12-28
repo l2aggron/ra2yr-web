@@ -613,9 +613,10 @@ export class Building {
                     (this.setAnimation(A.AnimationType.SPECIAL_REPAIR_START, i),
                         (this.repairStartRequested = false)),
                 this.muzzleAnims && this.updateMuzzleAnims(i),
+                // Outside the warp guard: the build-up ticks stand still by themselves.
+                this.updateBuildupStrip(),
                 n ||
-                    (this.updateBuildupStrip(),
-                        this.animations.forEach((e, t) => {
+                    (this.animations.forEach((e, t) => {
                         if (this.isSimulatedBuildup(t)) return;
                         switch (e.getState()) {
                             case f.AnimationState.STOPPED:
