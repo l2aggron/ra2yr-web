@@ -98,7 +98,7 @@ export class ExactZoomPass {
         if (!this.target) {
             const gl = renderer.getContext();
             this.target = new THREE.WebGLRenderTarget(width, height, {
-                // Resolve costs a third of the pass. Two samples change only model edges.
+                // Resolve costs a third of the pass. Two samples change only the edges of models and lines.
                 samples: Math.min(2, gl.getParameter(gl.SAMPLES)),
                 colorSpace: renderer.outputColorSpace as THREE.ColorSpace, internalFormat: 'RGBA8',
                 // The Magnetron's beam skips later hulls by stencil (SPEC-MAG-90).

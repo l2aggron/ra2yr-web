@@ -15,6 +15,15 @@ export async function run({ page, config, expect, log }) {
     if (![1.25, 1.5].includes(dsf) || dsf !== Number(config.dsf) || config.gameSpeed !== 6) {
         throw new Error(`Expected E2E_DSF=1.25 or 1.5 and speed 6, got ${dsf} and ${config.gameSpeed}`);
     }
+    // None of the zooms here is on the device grid, so a direct draw is a failure, not a skip.
+    async function checkFilter(page, zoom) {
+        await page.waitForTimeout(250);
+        await caption(page, `AC-21/22 Area average and sample count at zoom ${zoom.toFixed(3)}`);
+        const filter = await page.evaluate(measure, 'filter');
+        log(`  filter at zoom ${zoom.toFixed(3)}: ${JSON.stringify(filter)}`);
+        expect(!filter.direct && filter.max <= 2, 'AC-21 RGB within two levels of the area average', filter);
+        expect(filter.samples === Math.min(2, filter.canvasSamples), 'AC-22 off-screen samples', filter);
+    }
     const dir = join(config.outDir, 'exact-zoom-scaled');
     await mkdir(dir, { recursive: true });
     await spawnCast(page, {
@@ -123,14 +132,7 @@ export async function run({ page, config, expect, log }) {
             await writeFile(join(dir, `${dsf}-${zoom}.png`), Buffer.from(result.png, 'base64'));
             // The same place as Scaled drew it before SPEC-PX-27: the zoom on the device grid, no filter.
             await writeFile(join(dir, `${dsf}-${zoom}-grid.png`), Buffer.from(result.grid, 'base64'));
-            await caption(page, `AC-21/22 Area average and sample count at zoom ${zoom}`);
-            const filter = await page.evaluate(measure, 'filter');
-            if (filter.direct) {
-                log(`AC-21/22 skipped at clean zoom ${zoom}`);
-            } else {
-                expect(filter.max <= 2, 'AC-21 RGB within two levels of the area average', filter);
-                expect(filter.samples === Math.min(2, filter.canvasSamples), 'AC-22 off-screen samples', filter);
-            }
+            await checkFilter(page, zoom);
             if (zoom === 1) {
                 await caption(page, 'AC-20 GPU time for 24 pairs of direct and filtered draws');
                 const cost = await page.evaluate(measure, 'cost');
@@ -148,7 +150,10 @@ export async function run({ page, config, expect, log }) {
         expect(restored.lit && restored.over <= restored.bytes / 2000 && restored.worst <= 32,
             'AC-19 first restored frame matches within MSAA noise', restored);
         await revealMap(page);
+        // The third texel of a footprint weighs most at the smallest zoom, so the lit map goes there too.
+        await checkFilter(page, await setZoom(page, 0));
         await setZoom(page, 1);
+        await panTo(page, centre);
         await caption(page, 'AC-12/14 Scaled: scroll and wheel over open ground');
         const travel = await page.evaluate(async () => {
             const { cameraPan } = window.__ra2debug.worldScene;
@@ -245,7 +250,12 @@ async function measure(op) {
                     max = Math.max(max, diff);
                 }
             }
-            return { max, count, samples: target.samples, canvasSamples: gl.getParameter(gl.SAMPLES) };
+            // The driver may round the requested count up, so read the allocated one.
+            const buffer = three.properties.get(target).__webglColorRenderbuffer?.[0];
+            gl.bindRenderbuffer(gl.RENDERBUFFER, buffer ?? null);
+            const samples = buffer ? gl.getRenderbufferParameter(gl.RENDERBUFFER, gl.RENDERBUFFER_SAMPLES) : 0;
+            gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+            return { scale, max, count, samples, canvasSamples: gl.getParameter(gl.SAMPLES) };
         }
         if (op === 'cost') {
             const info = gl.getExtension('WEBGL_debug_renderer_info');
