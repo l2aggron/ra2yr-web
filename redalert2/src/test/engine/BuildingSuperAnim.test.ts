@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 // Settles the MoveTask <-> harvester-task import cycle before Building's graph
 // pulls it in; without this the module never finishes evaluating.
+import { BuildStatus } from '@/game/gameobject/BuildStatus';
 import '@/game/gameobject/trait/HarvesterTrait';
 import { IniFile } from '@/data/IniFile';
 import { Camera, Object3D, Vector3 } from 'three';
@@ -857,6 +858,7 @@ LoopEnd=48
                 const { building, frame, depths } = fixture();
                 frame(100);
                 building.currentAnimType = type;
+                if (type === A.BUILDUP) building.gameObject.buildStatus = BuildStatus.BuildUp;
                 if (flips) frame(40);
                 building.setAnimation(A.IDLE, 3);
                 expect(depths()).toEqual([...expected]);
