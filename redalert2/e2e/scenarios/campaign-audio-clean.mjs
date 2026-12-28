@@ -88,8 +88,8 @@ function installProbe() {
     setInterval(() => { const now = performance.now(); if (now - last > 150) probe.stalls.push(Math.round(now - last)); last = now; }, 20);
 }
 
-export function beforeMission(page) {
-    return { ready: page.addInitScript(installProbe) };
+export async function beforeMission(page) {
+    await page.addInitScript(installProbe); // the built game opens faster than an unawaited script registers
 }
 
 const read = (page) => page.evaluate(() => {

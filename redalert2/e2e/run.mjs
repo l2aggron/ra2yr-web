@@ -161,7 +161,7 @@ async function runScenario(entry) {
                     // `export const mission = '<file>.map'`: the developer
                     // entry `?mission=`, no lobby (toMission); an optional
                     // `export const difficulty = 'easy|normal|hard'` is the slider.
-                    missionErrors = module.beforeMission?.(page);
+                    missionErrors = await module.beforeMission?.(page);
                     const { mission, difficulty, timestamp, gameId } = module;
                     const speed = await toMission(page, { mission, difficulty, timestamp, gameId, frame: module.frame ?? true });
                     if (timestamp !== undefined || gameId !== undefined) {
