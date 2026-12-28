@@ -1,36 +1,25 @@
 #!/usr/bin/env python3
 """
-Rebuild redalert2/public/res/ra2cd.mix with the retail-derived members removed.
+Remove listed Westwood rank insignia and game mode tables by MIX name hash.
+Keep Chrono Divide's edited tables, including MPMODESCD.INI and UI.INI.
+Use check-retail-free.ts for a separate comparison against a retail install.
 
-Upstream inherited this archive from Chrono Divide and it carries a handful of
-Westwood files verbatim — the multiplayer rank insignia and a couple of
-gamemode INIs. This repository distributes no retail content, so they are
-stripped here. Nothing is lost at runtime: every one of them already reaches
-the engine from the player's own ra2md.mix, which scripts/prepare-gameres.ts
-copies out of their install.
-
-A member is dropped when its bytes appear verbatim anywhere in the retail
-archives, so the decision is evidence-based rather than a hand-written list.
-
-    python3 scripts/strip-retail-from-mix.py gameres-export
+    python scripts/strip-retail-from-mix.py
 """
 import binascii
-import hashlib
 import struct
 import sys
 from pathlib import Path
 
 MIX = Path("redalert2/public/res/ra2cd.mix")
-# Westwood files that upstream inherited into this archive. Identified by name
-# hash and byte-compared against the retail archives once; the list is recorded
-# here so the strip is deterministic and reviewable rather than a 700MB scan.
+# Candidate names include files absent from some upstream archives.
 RETAIL_MEMBERS = [
     # multiplayer rank insignia — used only by the online-ladder lobby, which
     # this offline build never shows
     "PRIVATE.PCX", "CORPORAL.PCX", "SERGEANT.PCX", "LIEUTENA.PCX", "MAJOR.PCX",
     "COLONEL.PCX", "BRIGGENR.PCX", "GENERAL.PCX", "STARGEN.PCX", "COMCHIEF.PCX",
     # gamemode tables that already arrive from the player's own ra2md.mix
-    "MPFREEFORALLMD.INI", "MPTEAMMD.INI", "MPMODESCD.INI", "UI.INI",
+    "MPFREEFORALLMD.INI", "MPTEAMMD.INI",
 ]
 
 
@@ -68,34 +57,38 @@ def build_mix(kept) -> bytes:
 def mix_hash(name: str) -> int:
     """RA2/TS name hash: uppercase, pad to whole 4-byte groups, CRC32."""
     n = name.upper().encode("ascii")
-    l = len(n)
-    if l % 4:
-        n += bytes([l - (l & ~3)]) + n[l & ~3: l & ~3] * (3 - (l % 4))
-        n = n[: ((l // 4) + 1) * 4]
+    remainder = len(n) % 4
+    if remainder:
+        pad = n[len(n) & ~3]
+        n += bytes([remainder]) + bytes([pad]) * (3 - remainder)
     return binascii.crc32(n) & 0xFFFFFFFF
 
 
-def main() -> int:
-    if not MIX.exists():
-        print(f"error: {MIX} not found", file=sys.stderr)
+def main(path: Path = MIX) -> int:
+    if not path.exists():
+        print(f"error: {path} not found", file=sys.stderr)
         return 1
 
     strip = {mix_hash(n): n for n in RETAIL_MEMBERS}
-    original = MIX.read_bytes()
+    original = path.read_bytes()
     kept, dropped = [], []
     for h, blob in members(original):
         if h in strip:
-            dropped.append((strip[h], len(blob)))
+            dropped.append((strip.pop(h), len(blob)))
         else:
             kept.append((h, blob))
     for name, size in dropped:
         print(f"  dropped {name:22} {size:6,}B")
 
-    rebuilt = build_mix(kept)
-    MIX.write_bytes(rebuilt)
+    for name in strip.values():
+        print(f"  not present {name}")
+
+    rebuilt = build_mix(kept) if dropped else original
+    if dropped:
+        path.write_bytes(rebuilt)
     print(f"\n  dropped {len(dropped)} retail-derived members "
           f"({sum(sz for _n, sz in dropped):,} bytes)")
-    print(f"  kept    {len(kept)} Chrono Divide originals")
+    print(f"  kept    {len(kept)} members")
     print(f"  {len(original):,}B -> {len(rebuilt):,}B")
     return 0
 

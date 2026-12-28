@@ -342,6 +342,11 @@ The longest entries, with retail addresses and measurements, are in
 - **Every explosion played its sound twice**, and some sounds had the wrong place.
 - **The Guardian GI's missile was silent.**
 
+- **Two retail files are out of `ra2cd.mix`.** `MAJOR.PCX` and `MPFREEFORALLMD.INI`
+  had stayed in every release since 0.2.0, because the script that removes such files
+  computed some name hashes wrong. The game reads both from your own import. A new
+  script, `scripts/check-retail-free.ts`, compares a build with an installed game.
+
 ### For developers
 
 - **Behaviours have live scenarios.** `redalert2/e2e/` drives the running game in a

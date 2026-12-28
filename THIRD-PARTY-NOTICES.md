@@ -78,15 +78,22 @@ with it.
 
 ## Game content
 
-**None is distributed here.** `scripts/setup.sh` reads exclusively from a copy
-of Red Alert 2 + Yuri's Revenge that you already own
+Run `scripts/setup.sh` with your own copy of Red Alert 2 + Yuri's Revenge
 ([Steam](https://store.steampowered.com/app/2229850/)).
 
-`redalert2/public/res/ra2cd.mix` was inherited from upstream and originally
-carried ten Westwood files (the multiplayer rank insignia and a gamemode table).
-Those were removed with `scripts/strip-retail-from-mix.py`; the archive now
-holds only Chrono Divide's own override files. The removed entries already reach
-the engine from your own `ra2md.mix`.
+We set out to remove twelve Westwood files from `redalert2/public/res/ra2cd.mix`.
+A filename hash error in `scripts/strip-retail-from-mix.py` missed two,
+`MAJOR.PCX` and `MPFREEFORALLMD.INI`. We removed both on 28 December 2026.
+Releases 0.2.0 to 0.7.1 still contain those two, and the repository history
+still contains all twelve.
+`scripts/check-retail-free.ts` checks for matches against a retail installation.
+
+Three of the 13 remaining members are Chrono Divide's edits of Westwood
+tables. They are `MPMODESCD.INI`, `UI.INI` and a map list based on `missions.pkt`.
+Their bytes differ from the retail files. Their licence is unsettled.
+
+Unit tests quote short INI fragments. The iOS app icon shows the game's
+faction emblems. Its origin is undocumented.
 
 ## Trademarks
 

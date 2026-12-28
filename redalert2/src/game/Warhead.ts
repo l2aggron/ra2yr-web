@@ -13,6 +13,7 @@ import { NotifyAttack } from "@/game/trait/interface/NotifyAttack";
 import { ArmorType } from "@/game/type/ArmorType";
 import { CollisionType } from "@/game/gameobject/unit/CollisionType";
 import { RangeHelper } from "@/game/gameobject/unit/RangeHelper";
+import type { BridgeTileOccupation } from "@/game/map/bridgeLevel";
 import { deckBridgeOnTile, hasDeck } from "@/game/map/bridgeLevel";
 import { RadialTileFinder } from "@/game/map/tileFinder/RadialTileFinder";
 import { Coords } from "@/game/Coords";
@@ -67,6 +68,14 @@ interface GameObject {
     isTiberium?(): boolean;
     traits: { get(type: unknown): TiberiumTrait };
 }
+type DamageTarget = Pick<GameObject,
+    "isTechno" | "isAircraft" | "isOverlay" | "isInfantry" | "isTerrain" |
+    "isBuilding" | "zone" | "onBridge" | "tileElevation"
+> & {
+    rules: Pick<GameObjectRules, "armor" | "wall">;
+    isBridge?(): boolean;
+};
+
 interface TechnoObject extends GameObject {
     warpedOutTrait: WarpedOutTrait;
     invulnerableTrait: InvulnerableTrait;
@@ -147,13 +156,14 @@ interface WarheadRules {
     tiberium: boolean;
 }
 interface WeaponInfo {
-    minRange: number;
-    range: number;
-    speed: number;
-    type: WeaponType;
-    rules: WeaponRules;
-    projectileRules: ProjectileRules;
-    warhead: Warhead;
+    // A gas cloud can credit a player without a weapon.
+    minRange?: number;
+    range?: number;
+    speed?: number;
+    type?: WeaponType;
+    rules?: WeaponRules;
+    projectileRules?: ProjectileRules;
+    warhead?: Warhead;
     weapon?: WeaponRules;
     obj?: GameObject;
     player?: Player;
@@ -281,7 +291,7 @@ interface AllianceManager {
 }
 interface Tile {
 }
-interface TileOccupation {
+interface TileOccupation extends BridgeTileOccupation {
 }
 export class Warhead {
     static readonly SPECIAL_WARHEAD_NAME = "Special";
@@ -368,16 +378,16 @@ export class Warhead {
      * and he mutates normally. The test is not under IgnoreDefenses, so the
      * defence-ignoring sweep of the Genetic Mutator asks it too.
      */
-    isOutOfMutateReach(target: GameObject): boolean {
+    isOutOfMutateReach(target: DamageTarget): boolean {
         return (this.rules.infDeath === InfDeathType.Mutate &&
             target.isInfantry() &&
             (target.onBridge ? 0 : target.tileElevation) > 0);
     }
     /** A wall overlay or wall building: the targets DamageArea treats outside Verses and falloff. */
-    private isWallHit(target: GameObject): boolean {
+    private isWallHit(target: DamageTarget): boolean {
         return (target.isOverlay() || target.isBuilding()) && !!target.rules.wall;
     }
-    computeDamage(baseDamage: number, target: GameObject, gameWorld: GameWorld, isWeatherStorm = false): number {
+    computeDamage(baseDamage: number, target: DamageTarget, gameWorld: GameWorld, isWeatherStorm = false): number {
         let damage = baseDamage;
         if (this.isOutOfMutateReach(target)) {
             return 0;
@@ -743,7 +753,7 @@ export class Warhead {
             .sub(Coords.vecWorldToGround(centerCoords as any) as any) as any) - obj.direction;
         (obj as any).applyRocking(facing, magnitude, ROCKER_SOURCE_DISTANCE);
     }
-    detonate(gameWorld: GameWorld, baseDamage: number, centerTile: Position, elevation: number, centerCoords: Vector3, zone: ZoneType, collisionType: CollisionType | undefined, target: {
+    detonate(gameWorld: GameWorld, baseDamage: number, centerTile: Position & { rx: number; ry: number; z: number }, elevation: number, centerCoords: Vector3, zone: ZoneType, collisionType: CollisionType | undefined, target: {
         obj?: GameObject;
         getBridge?(): GameObject;
     }, weaponInfo: WeaponInfo | undefined, friendly: boolean, areaEffectSmudge: string | undefined, customSpread?: number, isWeatherStorm = false, explodeAnim = true): void {

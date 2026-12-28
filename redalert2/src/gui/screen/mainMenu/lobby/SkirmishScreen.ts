@@ -62,6 +62,7 @@ interface LocalPrefs {
 }
 
 interface Rules {
+    audioVisual: { conditionRed: number };
     getMultiplayerCountries(): any[];
     getMultiplayerColors(): Map<number, any>;
     mpDialogSettings: any;

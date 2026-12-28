@@ -15,7 +15,7 @@ TypeScript engine, with its core simulation loop and determinism model left
 alone and the changes additive, wrapped in a native Swift shell. Rendering flows WebGL → ANGLE → Metal via WebKit; your retail game
 assets ship inside the app bundle and never touch the network.
 
-**No game assets are included or distributed.** You need your own copy of
+You need your own copy of
 Red Alert 2 + Yuri's Revenge ([Steam](https://store.steampowered.com/app/2229850/),
 part of the C&C Ultimate Collection). One script imports everything from
 your install:
@@ -34,8 +34,8 @@ The work here is **retail fidelity for Yuri's Revenge**: rules keys the
 Chrono Divide-lineage engine never parsed, and behaviours that diverge from what
 the retail binary actually does. Where the ini files do not settle a question,
 the answer was read out of a Ghidra decompile of the retail `gamemd.exe` — the
-addresses cited in the changelog and in commit messages come from there. No
-retail code or data is included in this repository.
+addresses cited in the changelog and in commit messages come from there. The
+current tree contains no whole retail file. Unit tests quote short INI fragments.
 
 Since 0.8.0 it is more than a skirmish: both Yuri's Revenge campaigns are in the
 main menu, and two or more players can finish a match over a network. What is
@@ -253,7 +253,9 @@ Your install is found automatically in the usual places — every Steam library
 Wine prefixes on Linux. `RA2_RETAIL_DIR` overrides the search.
 
 The import takes a few minutes and writes ~700 MB into `gameres-export/`, which
-is gitignored: **no game asset is ever committed or distributed here.**
+is gitignored. It also writes the game's text, `general.csf` and `generalmd.csf`,
+into `redalert2/public/`, so a `dist` built after the import holds that text: do
+not pass such a build on.
 
 ## Building for iOS
 
@@ -426,12 +428,17 @@ Licence above), while the Chrono Divide/RA2WEB lineage it descends from states
 that its engine reconstruction remains the author's and that commercial use is
 prohibited. This project is non-commercial and takes no position between them.
 
-No retail game assets are distributed with this repository. A legally-owned
-copy of Red Alert 2 + Yuri's Revenge is required, and the import script only
-ever reads from *your* install.
+You need a legally owned copy of Red Alert 2 + Yuri's Revenge. The import
+script reads the game files from your installation.
 
-One file is inherited from the upstream base: `redalert2/public/res/ra2cd.mix`,
-a 117 KB archive of 25 small members that the engine loads unconditionally at
-boot. Upstream's `ini.mix` bundle was removed here after verifying the local
+The engine loads the inherited `redalert2/public/res/ra2cd.mix` at startup.
+It now contains 13 members and is 104,818 bytes long. On 28 December 2026
+we removed two retail files, `MAJOR.PCX` and `MPFREEFORALLMD.INI`. Releases
+0.2.0 to 0.7.1 still contain both. The history of this repository still contains
+them and the ten retail files that were removed earlier.
+See [Third-party notices](THIRD-PARTY-NOTICES.md) for the edited tables
+and other material that remains.
+
+Upstream's `ini.mix` bundle was removed here after verifying the local
 boot path never reads it. If you are a rights holder and would like anything
 here changed or removed, open an issue and it will be handled immediately.
