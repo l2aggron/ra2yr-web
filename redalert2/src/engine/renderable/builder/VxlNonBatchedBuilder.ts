@@ -31,6 +31,7 @@ export class VxlNonBatchedBuilder extends VxlBuilder {
     private clippingPlanes: THREE.Plane[];
     private castShadow: boolean;
     private material?: PalettePhongMaterial;
+    private forceTransparent = false;
     private opacity = 1;
     private depthMaterial?: PalettePhongMaterial;
     private depthPasses = new Map<THREE.Mesh, THREE.Mesh>();
@@ -144,12 +145,17 @@ export class VxlNonBatchedBuilder extends VxlBuilder {
             if (this.depthMaterial) this.depthMaterial.clippingPlanes = clippingPlanes;
         }
     }
+    setForceTransparent(force: boolean): void {
+        if (this.forceTransparent === force) return;
+        this.forceTransparent = force;
+        this.setOpacity(this.opacity);
+    }
     setOpacity(opacity: number): void {
         this.opacity = opacity;
         const material = this.material;
         if (!material) return;
         material.opacity = opacity;
-        const transparent = opacity < 1;
+        const transparent = this.forceTransparent || opacity < 1;
         if (transparent === material.transparent) return;
         setTransparent(material, transparent);
         material.depthWrite = !transparent;

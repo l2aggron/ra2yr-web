@@ -1,3 +1,4 @@
+import { magnetronWaves } from "@/engine/renderable/fx/MagnetronWave";
 import { cloakOpacity } from "@/engine/renderable/entity/plugin/ObjectCloakPlugin";
 import { WithPosition } from "@/engine/renderable/WithPosition";
 import * as ImageFinder from "@/engine/ImageFinder";
@@ -565,13 +566,13 @@ export class Infantry {
             drawHeight: tile ? tile.z + this.gameObject.tileElevation : 0,
             deckRevision: this.deckNeighbourhood?.deckRevision?.(),
         }, this.deckNeighbourhood);
-        if (renderOrder === undefined || this.lastBridgeRenderOrder === renderOrder) {
-            return;
+        const changed = renderOrder !== undefined && this.lastBridgeRenderOrder !== renderOrder;
+        if (changed) {
+            this.lastBridgeRenderOrder = renderOrder;
+            if (this.mainObject) setBucketRenderOrder(this.mainObject, renderOrder);
         }
-        this.lastBridgeRenderOrder = renderOrder;
-        if (this.mainObject) {
-            setBucketRenderOrder(this.mainObject, renderOrder);
-        }
+        magnetronWaves.updateBodyOrder(this.gameObject, this.deckNeighbourhood?.tileOccupation,
+            [], this.shpRenderable, this.lastBridgeRenderOrder, changed);
     }
     createMainObject(art: any): THREE.Object3D {
         let image;

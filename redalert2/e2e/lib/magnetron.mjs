@@ -507,7 +507,7 @@ export const stopAndSample = (page, who, ticks, { maxMs = 0 } = {}) => page.eval
  * `wide` (no erosion, two steps) are reported next to it, so a verdict that
  * depends on the width is visible.
  */
-const bandPixelProbe = ([keys, margin]) => {
+export const bandPixelProbe = ([keys, margin, selectedBand]) => {
     const debug = window.__ra2debug;
     const cast = window.__e2eCast;
     const three = debug.renderer.renderer;
@@ -524,7 +524,7 @@ const bandPixelProbe = ([keys, margin]) => {
     };
     rect.y = canvasHeight - top - rect.height;
     const groups = [];
-    worldScene.scene.traverse((object) => { if (object.name === 'fx_magwave') groups.push(object); });
+    worldScene.scene.traverse((object) => { if (object.name === 'fx_magwave' && (!selectedBand || selectedBand === object)) groups.push(object); });
     if (groups.length !== 1) return { error: `expected one band, found ${groups.length}` };
     const band = groups[0];
     const material = band.children[0].material;
@@ -564,11 +564,16 @@ const bandPixelProbe = ([keys, margin]) => {
         Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) >= 3;
     const savedPlane = plane.value;
     const savedDepthTest = material.depthTest;
+    const savedOrder = band.renderOrder;
     const result = { plane: +savedPlane.toFixed(1), subjects: {} };
     try {
         const full = draw();
+        // Coverage must include bodies drawn after the wave. Force both passes
+        // over them only for the control image, even when depth testing is off.
+        band.renderOrder = 999994;
         material.depthTest = false;
         const cover = draw();
+        band.renderOrder = savedOrder;
         material.depthTest = savedDepthTest;
         band.visible = false;
         const bare = draw();
@@ -647,6 +652,7 @@ const bandPixelProbe = ([keys, margin]) => {
         }
         result.ground = share(full, (n) => !anyMask[n]);
     } finally {
+        band.renderOrder = savedOrder;
         plane.value = savedPlane;
         material.depthTest = savedDepthTest;
         band.visible = true;

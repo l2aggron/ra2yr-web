@@ -108,6 +108,13 @@ export class ShpRenderable {
         this.bodyRenderOrder = order;
         this.updateBodyRenderOrder();
     }
+    // Unit fades must stay in their wave slot, unlike static bodies at negative orders.
+    setWaveRenderOrder(order: number | undefined, bucket: number): void {
+        this.setForceTransparent(order !== undefined);
+        for (const mesh of [this.shapeMesh, this.zShapeFixMesh]) {
+            if (mesh) mesh.renderOrder = order ?? bucket;
+        }
+    }
     private updateBodyRenderOrder(): void {
         if (this.bodyRenderOrder === undefined) return;
         for (const mesh of [this.shapeMesh, this.zShapeFixMesh]) {

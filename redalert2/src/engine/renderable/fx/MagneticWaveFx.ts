@@ -1,3 +1,4 @@
+import { airDrawSlot } from './airDrawSlot';
 import { Coords } from '@/game/Coords';
 import { GameSpeed } from '@/game/GameSpeed';
 import * as THREE from 'three';
@@ -118,13 +119,10 @@ const VIEW_UNITS_PER_PIXEL = Coords.COS_ISO_CAMERA_BETA * Coords.ISO_WORLD_SCALE
  * The band sits above the ground layers (MapTileLayer -2, MapSurface 5) and
  * below the overlay lines and the shroud, so everything it may scale is already
  * in the framebuffer and in the depth buffer when it draws.
- * ceiling: retail draws Air objects later in the X+Y sort and the whole Top layer
- * AFTER the wave (SPEC-MAG-90); here only the depth plane protects them, so such
- * an object below the plane (a second victim still climbing under the first) is
- * scaled. The upgrade path changes the draw order of other renderables: task
- * yr-magnetron-wave-draw-order.
+ * SPEC-MAG-90 places later Air units and Top units after the band.
+ * ceiling: projectiles and animations still rely on the depth plane alone.
+ * Give their renderers Air and Top slots to cover those too.
  */
-const BAND_RENDER_ORDER = 6;
 
 // The camera is orthographic, so the point of the plane under a vertex is an
 // affine function of the vertex and its depth interpolates exactly; so does the
@@ -307,6 +305,13 @@ export class MagneticWaveFx {
         return this.waveEc;
     }
 
+    get nearKey(): number {
+        // Units can update before this effect. Use this frame's endpoint until
+        // retraction freezes the geometry at its last drawn position.
+        const near = !this.ending && this.link?.alive() ? this.link.endpoints()?.near ?? this.nearPos : this.nearPos;
+        return Math.round(near.x + near.z);
+    }
+
     getProgress(): { head: number; tail: number } {
         return { head: this.head, tail: this.tail };
     }
@@ -406,12 +411,13 @@ export class MagneticWaveFx {
         const group = new THREE.Group();
         // Two draws of the same quad and material: (1 + s) applied twice is the
         // gain retail applies once, without a float render target to square in.
+        const order = airDrawSlot('Wave', this.nearKey);
         for (let i = 0; i < 2; i++) {
             const mesh = new THREE.Mesh(geometry, material);
-            mesh.renderOrder = BAND_RENDER_ORDER;
+            mesh.renderOrder = order;
             group.add(mesh);
         }
-        group.renderOrder = BAND_RENDER_ORDER;
+        // Three sorts groupOrder first. Keep it at zero so unit and wave meshes interleave.
         return group;
     }
 
@@ -424,6 +430,8 @@ export class MagneticWaveFx {
             this.positions[3 * i + 2] = points[i].z;
         }
         if (this.group) {
+            const order = airDrawSlot('Wave', this.nearKey);
+            for (const mesh of this.group.children) mesh.renderOrder = order;
             const geometry = (this.group.children[0] as THREE.Mesh).geometry;
             (geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
             const uniforms = this.material!.uniforms;

@@ -1,3 +1,4 @@
+import { magnetronWaves } from "@/engine/renderable/fx/MagnetronWave";
 import { AirborneShadow } from "./unit/AirborneShadow";
 import type { BridgeTileOccupation } from "@/game/map/bridgeLevel";
 import { cloakOpacity } from "@/engine/renderable/entity/plugin/ObjectCloakPlugin";
@@ -26,6 +27,7 @@ interface GameObject {
         color: any;
     };
     tile: any;
+    position: { worldPosition: THREE.Vector3 };
     flashTicks?: number;
     veteranLevel: VeteranLevel;
     warpedOutTrait: {
@@ -83,6 +85,7 @@ interface VxlBuilderFactory {
 interface VxlBuilder {
     build(): THREE.Object3D;
     setExtraLight(light: THREE.Vector3): void;
+    setForceTransparent(force: boolean): void;
     setOpacity(opacity: number): void;
     setPalette(palette: Palette): void;
     dispose(): void;
@@ -238,6 +241,7 @@ export class Aircraft {
     update(deltaTime: number): void {
         this.plugins.forEach((plugin) => plugin.update(deltaTime));
         this.pipOverlay?.update(deltaTime);
+        magnetronWaves.updateBodyOrder(this.gameObject, this.tileOccupation, this.vxlBuilders);
         if (this.gameObject.veteranLevel !== this.lastVeteranLevel) {
             if (this.gameObject.veteranLevel === VeteranLevel.Elite &&
                 this.lastVeteranLevel !== undefined) {

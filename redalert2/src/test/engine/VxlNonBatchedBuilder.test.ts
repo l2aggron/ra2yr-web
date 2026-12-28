@@ -13,6 +13,55 @@ const { Vehicle } = await import('@/engine/renderable/entity/Vehicle');
 import { FacingUtil } from '@/game/gameobject/unit/FacingUtil';
 import { Vector2 } from '@/game/math/Vector2';
 
+import { MagnetronWaveRegistry } from '@/engine/renderable/fx/MagnetronWave';
+import { LocomotorType } from '@/game/type/LocomotorType';
+
+test('AC-4/5 both voxel passes follow the wave and restore the latest bucket on disposal', () => {
+    const { builder, mesh } = buildTurret();
+    const registry = new MagnetronWaveRegistry();
+    const body = {
+        position: { worldPosition: new THREE.Vector3(700, 10, 300) },
+        rules: { locomotor: LocomotorType.Missile, jumpjetHeight: 0 },
+        tile: { rx: 2, ry: 1, z: 0 },
+    };
+    const update = () => registry.updateBodyOrder(body, undefined, [builder], undefined, 2);
+    mesh.renderOrder = 1;
+    update();
+    expect(mesh.renderOrder).toBe(1);
+    const fx = registry.acquire({}, {
+        obj: { isVehicle: () => true }, getWorldCoords: () => new THREE.Vector3(400, 0, 599),
+    }, new THREE.Vector3(), { value: 1 })!;
+    update();
+    expect(mesh.children[0].renderOrder).toBe(256 - 0.125);
+    expect(mesh.renderOrder).toBe(256 - 0.0625);
+    expect(mesh.children[0].visible).toBe(true);
+    fx.dispose();
+    update();
+    expect(mesh.renderOrder).toBe(2);
+    expect(mesh.children[0].visible).toBe(false);
+    expect((mesh.material as THREE.Material).transparent).toBe(false);
+});
+
+test('AC-4/5/6 wave ordering and fading independently select the transparent voxel passes', () => {
+    const { builder, mesh } = buildTurret();
+    const other = buildTurret();
+    const opaque = mesh.material;
+    builder.setForceTransparent(true);
+    expect(mesh.material).toMatchObject({ transparent: true, depthWrite: false });
+    expect((other.mesh.material as THREE.Material).transparent).toBe(false);
+    expect((mesh.material as THREE.Material).opacity).toBe(1);
+    builder.setOpacity(0.5);
+    builder.setForceTransparent(false);
+    expect((mesh.material as THREE.Material).opacity).toBe(0.5);
+    expect((mesh.material as THREE.Material).transparent).toBe(true);
+    builder.setForceTransparent(true);
+    builder.setOpacity(1);
+    expect((mesh.material as THREE.Material).transparent).toBe(true);
+    builder.setForceTransparent(false);
+    expect(mesh.material).toBe(opaque);
+    expect(mesh.material).toMatchObject({ transparent: false, depthWrite: true });
+});
+
 test('AC-33 SHP vehicles face clockwise from screen up', () => {
     const frames: number[] = [];
     const vehicle = {

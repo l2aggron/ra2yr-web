@@ -11,6 +11,26 @@ mock.module('@/engine/gfx/TextureUtils', () => ({
 const { VxlBatchedBuilder } = await import('@/engine/renderable/builder/VxlBatchedBuilder');
 const { MeshInstancingBatch } = await import('@/engine/gfx/batch/MeshInstancingBatch');
 
+test('AC-4/5/6 wave ordering and fading independently select the transparent voxel passes', () => {
+    const { builder, mesh } = build();
+    const other = build();
+    const opaque = mesh.material;
+    builder.setForceTransparent(true);
+    expect(mesh.material).toMatchObject({ transparent: true, depthWrite: false });
+    expect((other.mesh.material as THREE.Material).transparent).toBe(false);
+    expect(mesh.opacity).toBe(1);
+    builder.setOpacity(0.5);
+    builder.setForceTransparent(false);
+    expect(mesh.opacity).toBe(0.5);
+    expect((mesh.material as THREE.Material).transparent).toBe(true);
+    builder.setForceTransparent(true);
+    builder.setOpacity(1);
+    expect((mesh.material as THREE.Material).transparent).toBe(true);
+    builder.setForceTransparent(false);
+    expect(mesh.material).toBe(opaque);
+    expect(mesh.material).toMatchObject({ transparent: false, depthWrite: true });
+});
+
 test('AC-31 translucent voxel batches share geometry and clip both passes', () => {
     const { builder, mesh } = build();
     const batch = new MeshInstancingBatch(2);

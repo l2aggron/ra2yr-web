@@ -1,7 +1,21 @@
+import { Coords } from '@/game/Coords';
+import type { BridgeTileOccupation } from '@/game/map/bridgeLevel';
+import { rampHeightAt } from '@/game/theater/rampHeights';
+import { LocomotorType } from '@/game/type/LocomotorType';
+import { setBucketRenderOrder } from '../entity/unit/bridgeRenderOrder';
+import type { ShpRenderable } from '../ShpRenderable';
+import { airDrawSlot } from './airDrawSlot';
 import { MagneticWaveFx, MagneticWaveEndpoints, magneticWaveFits } from '@/engine/renderable/fx/MagneticWaveFx';
 import { Vector2 } from '@/game/math/Vector2';
 import * as geometry from '@/game/math/geometry';
 import * as THREE from 'three';
+
+interface WaveUnit {
+    rules: { locomotor: LocomotorType; jumpjetHeight: number };
+    position: { worldPosition: { x: number; y: number; z: number } };
+    tile: { rx: number; ry: number; z: number; rampType?: number };
+    magnetizedTrait?: { isActive(): boolean };
+}
 
 /**
  * One magnetic wave per firer, the way retail keeps it.
@@ -20,12 +34,57 @@ import * as THREE from 'three';
  * `alive()` below; `endpoints()` is the per-frame recompute of the firer's live
  * muzzle (GetFLH) and the target's live coords, in UpdateWave's argument order.
  *
- * Deliberately structural about its arguments (no imports from game/): the
+ * Deliberately structural about its arguments. The
  * renderer's plugins take their game objects the same way, and importing the
  * engine here drags an import cycle into the unit tests.
  */
 export class MagnetronWaveRegistry {
     private waves = new WeakMap<object, MagneticWaveFx>();
+    private live = new Set<MagneticWaveFx>();
+    private bodyOrders = new WeakMap<object, number>();
+
+    *waveKeys(): Iterable<number> {
+        for (const wave of this.live) yield wave.nearKey;
+    }
+
+    drawSlot(unit: WaveUnit, occupation?: BridgeTileOccupation): number | undefined {
+        if (!this.live.size || (globalThis as any).__ra2debug?.disableMagneticWaveOrder) return;
+        const lifted = unit.magnetizedTrait?.isActive();
+        const motor = lifted ? LocomotorType.Jumpjet : unit.rules.locomotor;
+        if (motor !== LocomotorType.Aircraft && motor !== LocomotorType.Jumpjet && motor !== LocomotorType.Missile) return;
+        const { x, y, z } = unit.position.worldPosition;
+        const key = Math.round(x + z);
+        // Rocket always draws in Air (0x663460), even at launch.
+        if (motor === LocomotorType.Missile) return airDrawSlot('Air', key, this.waveKeys());
+        const tile = unit.tile;
+        const deck = occupation?.getBridgeOnTile(tile)?.tileElevation;
+        const ramp = tile.rampType ? rampHeightAt(x / Coords.LEPTONS_PER_TILE - tile.rx,
+            z / Coords.LEPTONS_PER_TILE - tile.ry, tile.rampType) : 0;
+        const surface = deck !== undefined && y >= Coords.tileHeightToWorld(tile.z + deck) ? deck : ramp;
+        const height = y - Coords.tileHeightToWorld(tile.z + surface);
+        if (height <= 0) return;
+        // Fly (0x4CFCF0) leaves Ground directly for Top. Jumpjet (0x54B8D0)
+        // uses its linked height, while MagnetizedTrait climbs to the raw type value.
+        const cruise = lifted ? unit.rules.jumpjetHeight : Math.max(unit.rules.jumpjetHeight, Coords.tileHeightToWorld(2));
+        return airDrawSlot(motor === LocomotorType.Aircraft || height >= cruise ? 'Top' : 'Air', key, this.waveKeys());
+    }
+
+    updateBodyOrder(unit: WaveUnit, occupation: BridgeTileOccupation | undefined,
+        voxels: { build(): THREE.Object3D; setForceTransparent(force: boolean): void }[],
+        sprite?: ShpRenderable, bucket = 0, bucketChanged = false): void {
+        const body = sprite ?? voxels[0];
+        if (!body) return;
+        const order = this.drawSlot(unit, occupation);
+        if (order === this.bodyOrders.get(body) && !(bucketChanged && order !== undefined)) return;
+        if (order === undefined) this.bodyOrders.delete(body);
+        else this.bodyOrders.set(body, order);
+        // Only the body moves. Its shadows and the unit's UI keep their own slots.
+        for (const builder of voxels) {
+            builder.setForceTransparent(order !== undefined);
+            setBucketRenderOrder(builder.build(), order ?? bucket);
+        }
+        sprite?.setWaveRenderOrder(order, bucket);
+    }
 
     /**
      * The wave for this shot, or nothing when the firer already has one (or the
@@ -69,7 +128,9 @@ export class MagnetronWaveRegistry {
         }
         const fx = new MagneticWaveFx(initial.near, initial.far, gameSpeed, link);
         this.waves.set(firer, fx);
+        this.live.add(fx);
         fx.setOnDispose(() => {
+            this.live.delete(fx);
             if (this.waves.get(firer) === fx) {
                 this.waves.delete(firer);
             }

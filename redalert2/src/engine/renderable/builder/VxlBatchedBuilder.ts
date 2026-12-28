@@ -8,7 +8,7 @@ import { Palette } from "@/data/Palette";
 import * as THREE from "three";
 export class VxlBatchedBuilder extends VxlBuilder {
     // Keyed by palette texture, then by transparency: opaque voxels stay in the opaque pass
-    // (as in VxlNonBatchedBuilder, where transparent = opacity < 1).
+    // unless a magnetic wave must draw before them.
     private static materialCache = new Map<THREE.Texture, Map<boolean, {
         material: PalettePhongMaterial;
         usages: number;
@@ -19,6 +19,7 @@ export class VxlBatchedBuilder extends VxlBuilder {
     private palette: Palette;
     private vxlGeometryPool: any;
     private clippingPlanes: THREE.Plane[] = [];
+    private forceTransparent = false;
     private opacity: number = 1;
     private castShadow: boolean = true;
     private materialCacheKey?: THREE.Texture;
@@ -42,7 +43,7 @@ export class VxlBatchedBuilder extends VxlBuilder {
     createVxlMeshes(): Map<string, BatchedMesh> {
         const texture = TextureUtils.textureFromPalettes(this.palettes);
         this.materialCacheKey = texture;
-        this.materialTransparent = this.opacity < 1;
+        this.materialTransparent = this.forceTransparent || this.opacity < 1;
         const material = this.useMaterial(texture, this.materialTransparent);
         const paletteIndex = this.getPaletteIndex(this.palette);
         const sections = this.vxlFile.sections;
@@ -179,10 +180,15 @@ export class VxlBatchedBuilder extends VxlBuilder {
             this.sections.forEach((section: any) => section.setClippingPlanes(planes));
         }
     }
+    setForceTransparent(force: boolean): void {
+        if (this.forceTransparent === force) return;
+        this.forceTransparent = force;
+        this.setOpacity(this.opacity);
+    }
     setOpacity(opacity: number): void {
         this.opacity = opacity;
         if (this.object && this.sections) {
-            const transparent = opacity < 1;
+            const transparent = this.forceTransparent || opacity < 1;
             if (transparent !== this.materialTransparent) {
                 this.freeMaterial();
                 this.materialTransparent = transparent;

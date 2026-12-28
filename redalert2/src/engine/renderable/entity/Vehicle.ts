@@ -1,5 +1,6 @@
 import type { Anim } from "./Anim";
 import type { DeployerTrait } from "@/game/gameobject/trait/DeployerTrait";
+import { magnetronWaves } from "@/engine/renderable/fx/MagnetronWave";
 import { AirborneShadow } from "./unit/AirborneShadow";
 import { cloakOpacity } from "@/engine/renderable/entity/plugin/ObjectCloakPlugin";
 import { isSubmerged } from "@/game/cloakVisibility";
@@ -845,13 +846,13 @@ export class Vehicle {
             drawHeight: tile ? tile.z + this.gameObject.tileElevation : 0,
             deckRevision: this.deckNeighbourhood?.deckRevision?.(),
         }, this.deckNeighbourhood);
-        if (renderOrder === undefined || this.lastBridgeRenderOrder === renderOrder) {
-            return;
+        const changed = renderOrder !== undefined && this.lastBridgeRenderOrder !== renderOrder;
+        if (changed) {
+            this.lastBridgeRenderOrder = renderOrder;
+            if (this.mainObj) setBucketRenderOrder(this.mainObj, renderOrder);
         }
-        this.lastBridgeRenderOrder = renderOrder;
-        if (this.mainObj) {
-            setBucketRenderOrder(this.mainObj, renderOrder);
-        }
+        magnetronWaves.updateBodyOrder(this.gameObject, this.deckNeighbourhood?.tileOccupation,
+            this.vxlBuilders, this.shpRenderable, this.lastBridgeRenderOrder, changed);
     }
     computeSpriteAnchorOffset(e) {
         var t = this.objectArt.getDrawOffset();
