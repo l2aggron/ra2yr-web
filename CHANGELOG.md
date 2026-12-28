@@ -53,10 +53,9 @@ The longest entries, with retail addresses and measurements, are in
   public pairing server, but it gives out no relay addresses yet. Two players behind
   strict routers may not connect. The server accepts the game only from `localhost:4000`
   and the iOS app.
-- **The skirmish bots are still weak.** In recorded matches the Allied and Soviet bots
-  attacked with about ten infantry and no vehicles, Yuri's bot sent one to three units
-  at a time, and all of them defended their base poorly. The Allied bot lost every test
-  match to the Soviet bot.
+- **The skirmish bots are still weak, Yuri's most of all.** It sends one to three units
+  at a time and won none of its eight test matches against the other two sides. A bot
+  with a large lead can also fail to finish the match.
 - **A save made during a match does not load in a build with another state
   version.** The save at the start of each mission does.
 - **The mission movies come from the import script.** The import inside the browser
@@ -246,6 +245,11 @@ The longest entries, with retail addresses and measurements, are in
 - **Bot squads reach your base.** They used to circle on the way.
 - **Bot attacks come in full teams.** A team waits for its units, where it used to leave
   early with less than half of them, and the free tanks at the base go with it.
+- **Bots defend the whole base**, where they watched only the area around the
+  construction yard, and they build ground defences by a plan.
+- **The Allied bot answers massed infantry.** It deploys a Guardian GI only when the
+  deployed weapon hurts the target more. In test matches against the Soviet bot it won
+  8 of 16, and it lost 15 of 16 before.
 - **A bot plays at full strength in a match with an observer.** It took the observer for
   an enemy, and its update failed hundreds of times a match.
 - **Bot difficulty changes the rate of fire.** A Brutal bot shoots faster and an Easy
