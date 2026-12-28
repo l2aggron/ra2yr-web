@@ -92,6 +92,41 @@ interface SoundInstance {
     volume: number;
     loop: boolean;
 }
+class InfiniteLoopHandle implements PlaybackHandle {
+    private handle?: PlaybackHandle;
+    private playing = true;
+    constructor(private sound: Sound, private spec: SoundSpec, private channel: ChannelType, private pan: number) {}
+    isPlaying(): boolean {
+        return this.playing;
+    }
+    stop(): void {
+        this.playing = false;
+        this.handle?.stop();
+        this.handle = undefined;
+    }
+    setPan(pan: number): void {
+        this.pan = pan;
+        this.handle?.setPan(pan);
+    }
+    setVolume(volume: number): void {
+        if (!this.playing)
+            return;
+        if (volume <= 0) {
+            this.handle?.setVolume(0);
+            this.handle?.stop();
+            this.handle = undefined;
+        }
+        // AudioSystem ends every source while the browser holds the context suspended: start such a loop again.
+        else if (this.handle?.isPlaying()) {
+            this.handle.setVolume(volume);
+        }
+        else {
+            this.handle = this.sound.playWithOptions(this.spec, this.channel, volume, this.pan, 0, Infinity);
+            if (!this.handle)
+                this.stop();
+        }
+    }
+}
 export class WorldSound {
     private static readonly noShroudKeys = [
         SoundKey.BuildingSlam,
@@ -201,8 +236,8 @@ export class WorldSound {
                         specCounts.set(instance.spec, count + 1);
                     }
                 }
-                instance.handle.setVolume(volume);
                 instance.handle.setPan(pan);
+                instance.handle.setVolume(volume);
                 instance.volume = volume;
             }
         }
@@ -234,8 +269,8 @@ export class WorldSound {
                     this.specCounts.set(instance.spec, count + 1);
                 }
             }
-            instance.handle.setVolume(volume);
             instance.handle.setPan(pan);
+            instance.handle.setVolume(volume);
             instance.volume = volume;
         }
     }
@@ -279,7 +314,17 @@ export class WorldSound {
         const channel = spec.control.has(SoundControl.Ambient) || spec.name.startsWith("_Amb_")
             ? ChannelType.Ambient
             : ChannelType.Effect;
-        const handle = this.sound.playWithOptions(spec, channel, volume, pan, limit, loops);
+        let handle: PlaybackHandle | undefined;
+        if (loops === Infinity) {
+            const loop = new InfiniteLoopHandle(this.sound, spec, channel, pan);
+            loop.setVolume(volume);
+            if (!loop.isPlaying())
+                return;
+            handle = loop;
+        }
+        else {
+            handle = this.sound.playWithOptions(spec, channel, volume, pan, limit, loops);
+        }
         if (handle) {
             this.soundInstances.push({
                 spec,

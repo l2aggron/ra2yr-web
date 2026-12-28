@@ -33,7 +33,6 @@ export class AudioBagFile {
         const outStream = new DataStream();
         outStream.littleEndian();
         const channels = (idxEntry.flags & 0x01) > 0 ? 2 : 1;
-        let paddingBytes = 0;
         if ((idxEntry.flags & 0x02) > 0) {
             outStream.writeString("RIFF");
             outStream.writeUint32(idxEntry.length + 36);
@@ -52,12 +51,12 @@ export class AudioBagFile {
         else if ((idxEntry.flags & 0x08) > 0) {
             const byteRate = 11100 * channels * Math.floor(idxEntry.sampleRate / 22050);
             const blockAlign = idxEntry.chunkSize;
-            const samplesPerBlock = 1017;
-            const numBlocks = Math.max(2, Math.ceil(idxEntry.length / blockAlign));
-            const totalDataBytesInAdpcm = numBlocks * blockAlign;
-            paddingBytes = totalDataBytesInAdpcm - idxEntry.length;
+            const samplesPerBlock = (blockAlign / channels - 4) * 2 + 1;
+            const fullBlocks = Math.floor(idxEntry.length / blockAlign);
+            const rest = idxEntry.length % blockAlign;
+            const tailSamples = rest > 4 * channels ? (rest / channels - 4) * 2 + 1 : 0;
             outStream.writeString("RIFF");
-            outStream.writeUint32(52 + totalDataBytesInAdpcm);
+            outStream.writeUint32(52 + idxEntry.length);
             outStream.writeString("WAVE");
             outStream.writeString("fmt ");
             outStream.writeUint32(20);
@@ -71,9 +70,9 @@ export class AudioBagFile {
             outStream.writeUint16(samplesPerBlock);
             outStream.writeString("fact");
             outStream.writeUint32(4);
-            outStream.writeUint32(samplesPerBlock * numBlocks);
+            outStream.writeUint32(samplesPerBlock * fullBlocks + tailSamples);
             outStream.writeString("data");
-            outStream.writeUint32(totalDataBytesInAdpcm);
+            outStream.writeUint32(idxEntry.length);
         }
         else {
             console.warn(`AudioBagFile: Unknown flags ${idxEntry.flags} for WAV header generation for entry referencing offset ${idxEntry.offset}.`);
@@ -81,9 +80,6 @@ export class AudioBagFile {
         sourceStream.seek(idxEntry.offset);
         const audioData = sourceStream.readUint8Array(idxEntry.length);
         outStream.writeUint8Array(audioData);
-        for (let i = 0; i < paddingBytes; i++) {
-            outStream.writeUint8(0);
-        }
         outStream.seek(0);
         return outStream;
     }

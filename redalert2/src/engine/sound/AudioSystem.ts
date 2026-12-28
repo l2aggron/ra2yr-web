@@ -99,7 +99,17 @@ export class AudioSystem {
         channelTypes.forEach((channelType) => {
             const channel = this.getChannel(channelType);
             if (channelType === ChannelType.Master) {
-                channel.connect(audioContext.destination);
+                const limiter = audioContext.createDynamicsCompressor();
+                limiter.threshold.value = -3;
+                limiter.knee.value = 0;
+                limiter.ratio.value = 20;
+                limiter.attack.value = 0.001;
+                limiter.release.value = 0.1;
+                // Cancel Blink's automatic makeup gain so quiet sounds keep their level.
+                const compensation = audioContext.createGain();
+                const fullRangeGain = 10 ** (limiter.threshold.value * (1 - 1 / limiter.ratio.value) / 20);
+                compensation.gain.value = fullRangeGain ** 0.6;
+                channel.connect(limiter).connect(compensation).connect(audioContext.destination);
             }
             else if (channelType === ChannelType.Effect) {
                 const compressor = audioContext.createDynamicsCompressor();

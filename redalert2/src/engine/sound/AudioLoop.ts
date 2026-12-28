@@ -108,10 +108,9 @@ export class AudioLoop {
         this.items = this.items.filter((item) => item.startTime + item.duration >= this.audioContext.currentTime);
     }
     private fill(buffers: AudioBuffer[]): void {
-        let timeAhead = this.items.length
-            ? this.timePointer - this.items[0].startTime
-            : 0;
-        while (timeAhead < 0.1 || this.items.length < 3) {
+        const now = this.audioContext.currentTime;
+        this.timePointer = Math.max(this.timePointer, now);
+        while (this.timePointer - now < 0.1 || this.items.length < 3) {
             if (!this.attack || this.bufferPointer !== undefined) {
                 if (this.remainingLoops <= 0)
                     break;
@@ -129,7 +128,6 @@ export class AudioLoop {
             const buffer = buffers[this.bufferPointer];
             const duration = this.queueBuffer(buffer, this.timePointer);
             this.timePointer += duration;
-            timeAhead += duration;
         }
     }
     private queueBuffer(buffer: AudioBuffer, startTime: number): number {

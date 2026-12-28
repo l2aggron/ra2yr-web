@@ -56,6 +56,12 @@ export class WavFile {
         const wav = new WaveFile();
         wav.fromBuffer(data as any);
         if (wav.bitDepth === '4') {
+            // wavefile emits a predictor even if the final block has only a header.
+            const samples: Uint8Array = wav.data.samples;
+            const rest = samples.length % wav.fmt.blockAlign;
+            if (rest > 0 && rest <= 4 * wav.fmt.numChannels) {
+                wav.data.samples = samples.subarray(0, samples.length - rest);
+            }
             wav.fromIMAADPCM();
         }
         return new Uint8Array(wav.toBuffer() as any);
