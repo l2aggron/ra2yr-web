@@ -205,7 +205,7 @@ export class Renderer {
                 // Framebuffer copies finish within the frame. Preserving it forces a
                 // costly per-frame copy on tile-based (iOS) GPUs.
                 preserveDrawingBuffer: false,
-                stencil: false,
+                stencil: true,
                 powerPreference: 'high-performance',
             });
         }
@@ -289,7 +289,9 @@ export class Renderer {
     render(): void {
         if (this.isContextLost)
             return;
-        this.renderer.clear();
+        // Direct draws and the scene pass share this framebuffer. Clear the
+        // previous frame's hull refs before either path can draw the world.
+        this.renderer.clear(true, true, true);
         const ratio = this.pixelRatio;
         const canvasHeight = this.renderer.domElement.height;
         this.scenes.forEach((scene) => {

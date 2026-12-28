@@ -1,5 +1,5 @@
 // SPEC-MAG-90, speed 6. E2E_DISABLE_MAGNETIC_WAVE_ORDER=1 leaves both
-// victims in their ordinary buckets, so the first beam brightens the climber.
+// victims unmarked in the stencil buffer, so the first beam brightens the climber.
 import { ObjectType, spawnCast, revealCast, frameCast, markAction, caption, orFail } from '../lib/game.mjs';
 import { gameSpeedState } from '../lib/browser.mjs';
 import { attackAndSample, bandPixelProbe } from '../lib/magnetron.mjs';
@@ -18,7 +18,7 @@ const crossing = (page) => page.evaluate(async (source) => {
     const deadline = performance.now() + 10000;
     const position = climbing.position.worldPosition;
     const ground = position.y;
-    const key = (point) => point.x + point.z;
+    const key = (point) => Math.round(point.x + point.z);
     while (performance.now() < deadline && game.currentTick - start < 170) {
         await new Promise(requestAnimationFrame);
         if (!climbing.magnetizedTrait.isLifted() || position.y <= ground) continue;
@@ -35,7 +35,7 @@ const crossing = (page) => page.evaluate(async (source) => {
         if (!(along > 0 && along < 1) || body.y < a.y + along * (b.y - a.y)) continue;
 
         // Remove the other beam and the projected ground shadow from the mask.
-        // The first beam keeps its actual depth test and order for the verdict.
+        // The first beam keeps its actual depth and stencil tests for the verdict.
         const other = second.get3DObject();
         const root = debug.renderableManager.getRenderableByGameObject(climbing).get3DObject();
         const shadow = root.getObjectByName('airborne_shadow');
@@ -95,7 +95,7 @@ export async function run({ page, config, expect, table }) {
         'climb', 'height', 'mask', 'covered', 'scaled', 'wideCovered', 'wideScaled']);
     expect(result.held === 1 && result.climb > 0 && result.climb < result.height && result.y < result.plane,
         'the second victim is climbing below the first plane', result);
-    expect(result.bodyKey > result.nearKey, 'the second victim sorts after the first wave', result);
+    expect(result.bodyKey > result.nearKey, 'the second victim has a later Air key than the first wave', result);
     expect(result.covered >= 24 && result.wideCovered >= 24, 'the beam crosses the interior at both mask widths', result);
     expect(result.scaled === 0 && result.wideScaled === 0, 'AC-7: no interior pixel changes', result);
 }

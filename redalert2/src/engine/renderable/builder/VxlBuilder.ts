@@ -1,3 +1,5 @@
+import { LATE_HULL_ORDER } from '../fx/airDrawSlot';
+import { setBucketRenderOrder } from '../entity/unit/bridgeRenderOrder';
 import { Coords } from '@/game/Coords';
 import * as THREE from 'three';
 interface Camera {
@@ -6,6 +8,27 @@ interface Camera {
     };
 }
 export abstract class VxlBuilder {
+    protected waveRef = 0;
+    private waveBucket = 0;
+
+    setWaveStencil(ref: number, bucket: number): void {
+        this.waveBucket = bucket;
+        if (this.waveRef !== ref) {
+            this.waveRef = ref;
+            this.updateWaveMaterial();
+        }
+        this.updateWaveOrder();
+    }
+
+    protected abstract updateWaveMaterial(): void;
+
+    protected updateWaveOrder(): void {
+        this.sections?.forEach(mesh => {
+            const material = mesh.material as THREE.Material;
+            setBucketRenderOrder(mesh, this.waveRef && !material.transparent ? LATE_HULL_ORDER : this.waveBucket);
+        });
+    }
+
     protected camera: Camera;
     protected object?: THREE.Object3D;
     protected sections?: Map<string, THREE.Mesh>;

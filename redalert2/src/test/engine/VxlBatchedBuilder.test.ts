@@ -11,24 +11,27 @@ mock.module('@/engine/gfx/TextureUtils', () => ({
 const { VxlBatchedBuilder } = await import('@/engine/renderable/builder/VxlBatchedBuilder');
 const { MeshInstancingBatch } = await import('@/engine/gfx/batch/MeshInstancingBatch');
 
-test('AC-4/5/6 wave ordering and fading independently select the transparent voxel passes', () => {
+test('AC-12 wave refs isolate shared voxels without changing opacity or render list', () => {
     const { builder, mesh } = build();
     const other = build();
     const opaque = mesh.material;
-    builder.setForceTransparent(true);
-    expect(mesh.material).toMatchObject({ transparent: true, depthWrite: false });
-    expect((other.mesh.material as THREE.Material).transparent).toBe(false);
+    builder.setWaveStencil(1, 2);
+    expect(mesh.material).toMatchObject({ transparent: false, depthWrite: true, stencilRef: 1 });
+    expect(other.mesh.material).toMatchObject({ stencilWrite: false, stencilRef: 0 });
     expect(mesh.opacity).toBe(1);
     builder.setOpacity(0.5);
-    builder.setForceTransparent(false);
     expect(mesh.opacity).toBe(0.5);
-    expect((mesh.material as THREE.Material).transparent).toBe(true);
-    builder.setForceTransparent(true);
+    expect(mesh.renderOrder).toBe(2);
+    const batch = new MeshInstancingBatch(1);
+    batch.create3DObject();
+    batch.setMeshes([mesh]);
+    const colour = batch.get3DObject()!.children[0] as THREE.Mesh;
+    expect(colour.material).toMatchObject({ transparent: true, stencilWrite: true, stencilRef: 1 });
+    expect((colour.children[0] as THREE.Mesh).material).toMatchObject({ stencilWrite: false });
+    builder.setWaveStencil(0, 2);
+    expect(mesh.material).toMatchObject({ transparent: true, stencilWrite: false });
     builder.setOpacity(1);
-    expect((mesh.material as THREE.Material).transparent).toBe(true);
-    builder.setForceTransparent(false);
     expect(mesh.material).toBe(opaque);
-    expect(mesh.material).toMatchObject({ transparent: false, depthWrite: true });
 });
 
 test('AC-31 translucent voxel batches share geometry and clip both passes', () => {

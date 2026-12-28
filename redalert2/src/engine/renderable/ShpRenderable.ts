@@ -1,3 +1,4 @@
+import { LATE_HULL_ORDER } from './fx/airDrawSlot';
 import { ShpBuilder } from "./builder/ShpBuilder";
 import { ShadowRenderable } from "./ShadowRenderable";
 import { Coords } from "@/game/Coords";
@@ -11,6 +12,7 @@ export class ShpRenderable {
     private zShapeFixMesh?: THREE.Object3D;
     private shadowMesh?: THREE.Object3D;
     private bodyRenderOrder?: number;
+    private waveBucket?: number;
     private opacity: number = 1;
     static factory(shpFile: any, palette: any, camera: any, drawOffset: {
         x: number;
@@ -108,18 +110,22 @@ export class ShpRenderable {
         this.bodyRenderOrder = order;
         this.updateBodyRenderOrder();
     }
-    // Unit fades must stay in their wave slot, unlike static bodies at negative orders.
-    setWaveRenderOrder(order: number | undefined, bucket: number): void {
-        this.setForceTransparent(order !== undefined);
-        for (const mesh of [this.shapeMesh, this.zShapeFixMesh]) {
-            if (mesh) mesh.renderOrder = order ?? bucket;
-        }
+    setWaveStencil(ref: number, bucket: number): void {
+        this.builder.setWaveStencil(ref);
+        this.zShapeFixBuilder?.setWaveStencil(ref);
+        this.waveBucket = ref ? bucket : undefined;
+        this.updateBodyRenderOrder(bucket);
     }
-    private updateBodyRenderOrder(): void {
-        if (this.bodyRenderOrder === undefined) return;
+    private updateBodyRenderOrder(restoredBucket?: number): void {
+        const bucket = this.waveBucket ?? restoredBucket;
+        if (bucket === undefined && this.bodyRenderOrder === undefined) return;
         for (const mesh of [this.shapeMesh, this.zShapeFixMesh]) {
-            if (mesh) {
-                mesh.renderOrder = this.opacity < 1 ? 0 : this.bodyRenderOrder;
+            if (!mesh) continue;
+            if (bucket !== undefined) {
+                const material = (mesh as THREE.Mesh).material as THREE.Material;
+                mesh.renderOrder = this.waveBucket !== undefined && !material.transparent ? LATE_HULL_ORDER : bucket;
+            } else {
+                mesh.renderOrder = this.opacity < 1 ? 0 : this.bodyRenderOrder!;
             }
         }
     }

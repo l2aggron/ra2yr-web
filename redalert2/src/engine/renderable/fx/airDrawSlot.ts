@@ -1,11 +1,18 @@
-const FIRST_WAVE = 6;
+import * as THREE from 'three';
+
+/**
+ * Above the ground layers (MapTileLayer -2, MapSurface 5) and below overlay
+ * lines and shroud. SPEC-MAG-90 protects later Air and Top hulls by stencil.
+ * ceiling: animations still rely on the depth plane alone.
+ */
+export const FIRST_WAVE = 6;
 
 interface Band {
     readonly sortingOrigin: { x: number; y: number; z: number };
 }
 
 // Equal keys retain registration order, so each band still has its own rank.
-export function waveDrawSlot(band: Band, waves: Iterable<Band>): number {
+export function waveRank(band: Band, waves: Iterable<Band>): number {
     const near = band.sortingOrigin;
     const key = Math.round(near.x + near.z);
     let rank = 0;
@@ -19,10 +26,10 @@ export function waveDrawSlot(band: Band, waves: Iterable<Band>): number {
         const other = Math.round(x + z);
         if (other < key || (before && other === key)) rank++;
     }
-    return FIRST_WAVE + rank;
+    return rank;
 }
 
-export function airDrawSlot(layer: 'Top' | 'Air', key: number, height: number,
+export function airStencilRef(layer: 'Top' | 'Air', key: number, height: number,
     waves: Iterable<Band>, bias: number): number | undefined {
     let count = 0;
     let exposed = false;
@@ -33,6 +40,18 @@ export function airDrawSlot(layer: 'Top' | 'Air', key: number, height: number,
         if (height < y + bias) exposed = true;
     }
     // Count every preceding band, even those already masked by depth.
-    // Half a slot leaves room for both voxel passes before the body.
-    return exposed ? FIRST_WAVE + count - 0.5 : undefined;
+    return exposed ? count : undefined;
+}
+
+// Draw late opaque hulls after all ordinary depth writers. A nearer object
+// then makes the hull fail depth, leaving that pixel available to the band.
+export const LATE_HULL_ORDER = Number.MAX_SAFE_INTEGER;
+
+// Only for a fresh cache entry or a material private to one hull.
+export function setHullStencil(material: THREE.Material, ref: number): void {
+    material.stencilWrite = ref > 0;
+    material.stencilRef = ref;
+    material.stencilFunc = THREE.AlwaysStencilFunc;
+    material.stencilFail = material.stencilZFail = THREE.KeepStencilOp;
+    material.stencilZPass = ref ? THREE.ReplaceStencilOp : THREE.KeepStencilOp;
 }

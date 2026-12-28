@@ -130,7 +130,7 @@ export class MeshBatchManager extends RenderableContainer {
             ? mesh.geometry.uuid
             : mesh.geometry.attributes.position.count;
         const clippingHash = mesh.getClippingPlanesHash();
-        // Comparing seven scalars is far cheaper than concatenating them into
+        // Comparing cached scalars is far cheaper than concatenating them into
         // a ~90-character string (with two UUIDs) for every batched mesh on
         // every frame — and these inputs almost never change for a live mesh.
         const cached = (mesh as any).__batchKeyCache;
@@ -138,6 +138,7 @@ export class MeshBatchManager extends RenderableContainer {
             cached.mode === mesh.batchMode &&
             cached.geometry === geometryPart &&
             cached.material === material.uuid &&
+            cached.stencilRef === material.stencilRef &&
             cached.castShadow === mesh.castShadow &&
             cached.renderOrder === mesh.renderOrder &&
             cached.receiveShadow === mesh.receiveShadow &&
@@ -150,6 +151,8 @@ export class MeshBatchManager extends RenderableContainer {
             "_" +
             material.uuid +
             "_" +
+            material.stencilRef +
+            "_" +
             Number(mesh.castShadow) +
             "_" +
             mesh.renderOrder +
@@ -161,6 +164,7 @@ export class MeshBatchManager extends RenderableContainer {
             mode: mesh.batchMode,
             geometry: geometryPart,
             material: material.uuid,
+            stencilRef: material.stencilRef,
             castShadow: mesh.castShadow,
             renderOrder: mesh.renderOrder,
             receiveShadow: mesh.receiveShadow,

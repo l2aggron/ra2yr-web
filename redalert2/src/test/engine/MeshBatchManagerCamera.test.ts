@@ -35,3 +35,12 @@ describe("MeshBatchManager passes the scene camera down to the instancing batch"
         }
     });
 });
+
+test("AC-9 a different hull ref invalidates the cached batch key", () => {
+    const manager = new MeshBatchManager(new RenderableContainer(new THREE.Object3D()));
+    const material = new THREE.MeshBasicMaterial({ stencilWrite: true, stencilRef: 1 });
+    const mesh = new BatchedMesh(new THREE.BoxGeometry(), material, BatchMode.Instancing);
+    const first = manager["getBatchKey"](mesh);
+    material.stencilRef = 2;
+    expect(manager["getBatchKey"](mesh)).not.toBe(first);
+});

@@ -1,4 +1,3 @@
-import { magnetronWaves } from './MagnetronWave';
 import { AnimProps } from '@/engine/AnimProps';
 import { ImageUtils } from '@/engine/gfx/ImageUtils';
 import * as THREE from 'three';
@@ -16,7 +15,6 @@ export class DamageSmokeFx {
     private finishRequested: boolean;
     private container?: any;
     private particleGroup?: SPE.Group;
-    private untrackSmoke?: () => void;
     private particleEmitter?: SPE.Emitter;
     private particleMaxAge?: number;
     private lastUpdateMillis?: number;
@@ -91,7 +89,6 @@ export class DamageSmokeFx {
                 }
             });
             this.particleGroup.addEmitter(this.particleEmitter);
-            this.untrackSmoke = magnetronWaves.trackSmoke(this.gameObject, this.particleGroup.mesh);
         }
     }
     computeEmitterPosition() {
@@ -133,8 +130,6 @@ export class DamageSmokeFx {
         this.finishRequested = true;
     }
     dispose() {
-        this.untrackSmoke?.();
-        this.untrackSmoke = undefined;
         this.particleGroup?.mesh.geometry.dispose();
         this.particleGroup?.mesh.material.dispose();
     }

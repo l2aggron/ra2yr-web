@@ -1,3 +1,4 @@
+import { setHullStencil } from '../fx/airDrawSlot';
 import { setTransparent } from '../../gfx/material/setTransparent';
 import * as TextureUtils from "../../gfx/TextureUtils";
 import * as SpriteUtils from "../../gfx/SpriteUtils";
@@ -15,6 +16,7 @@ export class ShpBuilder {
     private batchPalettes!: any[];
     private useMeshBatching!: boolean;
     private opacity!: number;
+    private waveRef = 0;
     private forceTransparent!: boolean;
     private offset!: {
         x: number;
@@ -79,7 +81,7 @@ export class ShpBuilder {
         if (texture.format !== THREE.RedFormat) {
             throw new Error("Texture must have format THREE.RedFormat");
         }
-        this.materialCacheKey = texture.uuid + "_" + palette.uuid + "_" + Number(transparent);
+        this.materialCacheKey = texture.uuid + "_" + palette.uuid + "_" + Number(transparent) + "_" + this.waveRef;
         let cached = ShpBuilder.materialCache.get(this.materialCacheKey);
         let material;
         if (cached) {
@@ -95,6 +97,7 @@ export class ShpBuilder {
                 flatShading: true,
                 transparent: transparent,
             });
+            setHullStencil(material, this.waveRef);
             cached = { material: material, usages: 1 };
             ShpBuilder.materialCache.set(this.materialCacheKey, cached);
         }
@@ -283,6 +286,11 @@ export class ShpBuilder {
             this.updateTransparency();
         }
     }
+    setWaveStencil(ref: number): void {
+        if (ref === this.waveRef) return;
+        this.waveRef = ref;
+        this.updateTransparency();
+    }
     setForceTransparent(forceTransparent) {
         if (forceTransparent !== this.forceTransparent) {
             this.forceTransparent = forceTransparent;
@@ -310,6 +318,7 @@ export class ShpBuilder {
             }
             else {
                 setTransparent(this.mesh.material, transparent);
+                setHullStencil(this.mesh.material, this.waveRef);
             }
         }
     }
@@ -346,6 +355,7 @@ export class ShpBuilder {
                 flatShading: true,
                 transparent: transparent,
             });
+            setHullStencil(material, this.waveRef);
             mesh = new THREE.Mesh(geometry, material);
         }
         mesh.matrixAutoUpdate = false;

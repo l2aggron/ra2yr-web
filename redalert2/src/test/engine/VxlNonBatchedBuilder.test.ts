@@ -16,7 +16,7 @@ import { Vector2 } from '@/game/math/Vector2';
 import { MagnetronWaveRegistry } from '@/engine/renderable/fx/MagnetronWave';
 import { LocomotorType } from '@/game/type/LocomotorType';
 
-test('AC-4/5 both voxel passes follow the wave and restore the latest bucket on disposal', () => {
+test('AC-13 late opaque hull marks only pixels that pass depth after nearer objects', () => {
     const { builder, mesh } = buildTurret();
     const registry = new MagnetronWaveRegistry();
     const body = {
@@ -32,34 +32,33 @@ test('AC-4/5 both voxel passes follow the wave and restore the latest bucket on 
         obj: { isVehicle: () => true }, getWorldCoords: () => new THREE.Vector3(400, 0, 599),
     }, new THREE.Vector3(), { value: 1 })!;
     update();
-    expect(mesh.children[0].renderOrder).toBe(6.5 - 0.125);
-    expect(mesh.renderOrder).toBe(6.5 - 0.0625);
-    expect(mesh.children[0].visible).toBe(true);
+    expect(mesh.renderOrder).toBeGreaterThan(999995);
+    expect(mesh.material).toMatchObject({
+        transparent: false, depthTest: true, stencilWrite: true, stencilRef: 1,
+        stencilFunc: THREE.AlwaysStencilFunc, stencilFail: THREE.KeepStencilOp,
+        stencilZFail: THREE.KeepStencilOp, stencilZPass: THREE.ReplaceStencilOp,
+    });
     fx.dispose();
     update();
     expect(mesh.renderOrder).toBe(2);
-    expect(mesh.children[0].visible).toBe(false);
-    expect((mesh.material as THREE.Material).transparent).toBe(false);
+    expect(mesh.material).toMatchObject({ stencilWrite: false, stencilRef: 0 });
 });
 
-test('AC-4/5/6 wave ordering and fading independently select the transparent voxel passes', () => {
+test('AC-12 cloak keeps ordinary voxel orders and only visible colour marks stencil', () => {
     const { builder, mesh } = buildTurret();
-    const other = buildTurret();
-    const opaque = mesh.material;
-    builder.setForceTransparent(true);
-    expect(mesh.material).toMatchObject({ transparent: true, depthWrite: false });
-    expect((other.mesh.material as THREE.Material).transparent).toBe(false);
-    expect((mesh.material as THREE.Material).opacity).toBe(1);
+    builder.setWaveStencil(1, 2);
     builder.setOpacity(0.5);
-    builder.setForceTransparent(false);
-    expect((mesh.material as THREE.Material).opacity).toBe(0.5);
-    expect((mesh.material as THREE.Material).transparent).toBe(true);
-    builder.setForceTransparent(true);
+    expect(mesh.renderOrder).toBe(2 - 0.0625);
+    expect(mesh.material).toMatchObject({ opacity: 0.5, transparent: true, stencilRef: 1 });
+    const depth = mesh.children[0] as THREE.Mesh;
+    expect(depth.renderOrder).toBe(2 - 0.125);
+    expect(depth.material).toMatchObject({ stencilWrite: false });
+    builder.setWaveStencil(2, 0);
     builder.setOpacity(1);
-    expect((mesh.material as THREE.Material).transparent).toBe(true);
-    builder.setForceTransparent(false);
-    expect(mesh.material).toBe(opaque);
-    expect(mesh.material).toMatchObject({ transparent: false, depthWrite: true });
+    expect(mesh.renderOrder).toBeGreaterThan(999995);
+    builder.setWaveStencil(0, 0);
+    expect(mesh.renderOrder).toBe(0);
+    expect(mesh.material).toMatchObject({ transparent: false, stencilWrite: false });
 });
 
 test('AC-33 SHP vehicles face clockwise from screen up', () => {

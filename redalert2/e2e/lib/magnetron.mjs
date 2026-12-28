@@ -564,17 +564,19 @@ export const bandPixelProbe = ([keys, margin, selectedBand]) => {
         Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) >= 3;
     const savedPlane = plane.value;
     const savedDepthTest = material.depthTest;
+    const savedStencil = material.stencilWrite;
     const savedOrder = band.renderOrder;
     const result = { plane: +savedPlane.toFixed(1), subjects: {} };
     try {
         const full = draw();
-        // Coverage must include bodies drawn after the wave. Force both passes
-        // over them only for the control image, even when depth testing is off.
+        // The coverage control includes hulls normally masked by stencil or depth.
         band.renderOrder = 999994;
         material.depthTest = false;
+        material.stencilWrite = false;
         const cover = draw();
         band.renderOrder = savedOrder;
         material.depthTest = savedDepthTest;
+        material.stencilWrite = savedStencil;
         band.visible = false;
         const bare = draw();
         const masks = new Map();
@@ -655,6 +657,7 @@ export const bandPixelProbe = ([keys, margin, selectedBand]) => {
         band.renderOrder = savedOrder;
         plane.value = savedPlane;
         material.depthTest = savedDepthTest;
+        material.stencilWrite = savedStencil;
         band.visible = true;
         for (const actor of actors) actor.visible = true;
         batches.updateMeshes(worldScene.camera);

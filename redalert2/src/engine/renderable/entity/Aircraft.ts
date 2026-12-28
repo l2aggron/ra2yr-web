@@ -85,7 +85,7 @@ interface VxlBuilderFactory {
 interface VxlBuilder {
     build(): THREE.Object3D;
     setExtraLight(light: THREE.Vector3): void;
-    setForceTransparent(force: boolean): void;
+    setWaveStencil(ref: number, bucket: number): void;
     setOpacity(opacity: number): void;
     setPalette(palette: Palette): void;
     dispose(): void;

@@ -12,6 +12,10 @@ export function addVoxelDepthPass(mesh: THREE.Mesh, material: THREE.Material): T
     const depth = new THREE.Mesh(mesh.geometry, material);
     depth.frustumCulled = mesh.frustumCulled;
     material.transparent = true;
+    // The depth clone inherits the hull stencil. Only the colour pass
+    // should mark pixels after nearest depth across sections is known.
+    material.stencilWrite = false;
+    material.stencilRef = 0;
     material.colorWrite = false;
     material.depthWrite = true;
     depth.userData.casterSlotOffset = -0.125;

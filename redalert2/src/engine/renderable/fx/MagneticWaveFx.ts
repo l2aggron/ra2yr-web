@@ -1,4 +1,4 @@
-import { waveDrawSlot } from './airDrawSlot';
+import { FIRST_WAVE, waveRank } from './airDrawSlot';
 import { Coords } from '@/game/Coords';
 import { GameSpeed } from '@/game/GameSpeed';
 import * as THREE from 'three';
@@ -114,15 +114,6 @@ const WAVE_EC_END = 20;
  * canvas, so the rings keep retail's spacing in a zoomed or HiDPI view.
  */
 const VIEW_UNITS_PER_PIXEL = Coords.COS_ISO_CAMERA_BETA * Coords.ISO_WORLD_SCALE;
-
-/**
- * The band sits above the ground layers (MapTileLayer -2, MapSurface 5) and
- * below the overlay lines and the shroud, so everything it may scale is already
- * in the framebuffer and in the depth buffer when it draws.
- * SPEC-MAG-90 places later Air units and Top units after the band.
- * ceiling: projectiles and animations still rely on the depth plane alone.
- * Give their renderers Air and Top slots to cover those too.
- */
 
 // The camera is orthographic, so the point of the plane under a vertex is an
 // affine function of the vertex and its depth interpolates exactly; so does the
@@ -397,6 +388,12 @@ export class MagneticWaveFx {
             fragmentShader: FRAGMENT_SHADER,
             transparent: true,
             depthWrite: false,
+            // GL compares ref against the stored hull count. Keep it for both draws.
+            stencilWrite: true,
+            stencilFunc: THREE.GreaterEqualStencilFunc,
+            stencilFail: THREE.KeepStencilOp,
+            stencilZFail: THREE.KeepStencilOp,
+            stencilZPass: THREE.KeepStencilOp,
             side: THREE.DoubleSide,
             // dst * s + dst * 1 = dst * (1 + s): retail scales the background it
             // covers rather than laying colour over it.
@@ -410,14 +407,19 @@ export class MagneticWaveFx {
         const group = new THREE.Group();
         // Two draws of the same quad and material: (1 + s) applied twice is the
         // gain retail applies once, without a float render target to square in.
-        const order = waveDrawSlot(this, this.bands);
+        const order = this.updateRank();
         for (let i = 0; i < 2; i++) {
             const mesh = new THREE.Mesh(geometry, material);
             mesh.renderOrder = order;
             group.add(mesh);
         }
-        // Three sorts groupOrder first. Keep it at zero so unit and wave meshes interleave.
         return group;
+    }
+
+    private updateRank(): number {
+        const rank = waveRank(this, this.bands);
+        this.material!.stencilRef = rank;
+        return FIRST_WAVE + rank;
     }
 
     private writeCorners(): void {
@@ -429,7 +431,7 @@ export class MagneticWaveFx {
             this.positions[3 * i + 2] = points[i].z;
         }
         if (this.group) {
-            const order = waveDrawSlot(this, this.bands);
+            const order = this.updateRank();
             for (const mesh of this.group.children) mesh.renderOrder = order;
             const geometry = (this.group.children[0] as THREE.Mesh).geometry;
             (geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;

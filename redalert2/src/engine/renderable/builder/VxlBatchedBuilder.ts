@@ -1,3 +1,4 @@
+import { setHullStencil } from '../fx/airDrawSlot';
 import { TextureUtils } from "@/engine/gfx/TextureUtils";
 import { BatchedMesh } from "@/engine/gfx/batch/BatchedMesh";
 import { VxlBuilder } from "@/engine/renderable/builder/VxlBuilder";
@@ -7,9 +8,8 @@ import { HvaFile } from "@/data/HvaFile";
 import { Palette } from "@/data/Palette";
 import * as THREE from "three";
 export class VxlBatchedBuilder extends VxlBuilder {
-    // Keyed by palette texture, then by transparency: opaque voxels stay in the opaque pass
-    // unless a magnetic wave must draw before them.
-    private static materialCache = new Map<THREE.Texture, Map<boolean, {
+    // Palette texture, then transparency and the number of preceding bands.
+    private static materialCache = new Map<THREE.Texture, Map<string, {
         material: PalettePhongMaterial;
         usages: number;
     }>>();
@@ -19,7 +19,7 @@ export class VxlBatchedBuilder extends VxlBuilder {
     private palette: Palette;
     private vxlGeometryPool: any;
     private clippingPlanes: THREE.Plane[] = [];
-    private forceTransparent = false;
+    private materialVariant!: string;
     private opacity: number = 1;
     private castShadow: boolean = true;
     private materialCacheKey?: THREE.Texture;
@@ -43,7 +43,7 @@ export class VxlBatchedBuilder extends VxlBuilder {
     createVxlMeshes(): Map<string, BatchedMesh> {
         const texture = TextureUtils.textureFromPalettes(this.palettes);
         this.materialCacheKey = texture;
-        this.materialTransparent = this.forceTransparent || this.opacity < 1;
+        this.materialTransparent = this.opacity < 1;
         const material = this.useMaterial(texture, this.materialTransparent);
         const paletteIndex = this.getPaletteIndex(this.palette);
         const sections = this.vxlFile.sections;
@@ -104,12 +104,13 @@ export class VxlBatchedBuilder extends VxlBuilder {
         }
     }
     private useMaterial(texture: THREE.Texture, transparent: boolean): PalettePhongMaterial {
-        let byTransparency = VxlBatchedBuilder.materialCache.get(texture);
-        if (!byTransparency) {
-            byTransparency = new Map();
-            VxlBatchedBuilder.materialCache.set(texture, byTransparency);
+        let variants = VxlBatchedBuilder.materialCache.get(texture);
+        if (!variants) {
+            variants = new Map();
+            VxlBatchedBuilder.materialCache.set(texture, variants);
         }
-        let cached = byTransparency.get(transparent);
+        this.materialVariant = Number(transparent) + "_" + this.waveRef;
+        let cached = variants.get(this.materialVariant);
         let material: PalettePhongMaterial;
         if (cached) {
             material = cached.material;
@@ -128,17 +129,18 @@ export class VxlBatchedBuilder extends VxlBuilder {
             material.userData.voxel = true;
             material.depthWrite = !transparent;
             cached = { material, usages: 1 };
-            byTransparency.set(transparent, cached);
+            setHullStencil(material, this.waveRef);
+            variants.set(this.materialVariant, cached);
         }
         return material;
     }
     private freeMaterial(): void {
-        const byTransparency = VxlBatchedBuilder.materialCache.get(this.materialCacheKey);
-        const cached = byTransparency?.get(this.materialTransparent);
+        const variants = VxlBatchedBuilder.materialCache.get(this.materialCacheKey);
+        const cached = variants?.get(this.materialVariant);
         if (cached) {
             if (cached.usages === 1) {
-                byTransparency.delete(this.materialTransparent);
-                if (byTransparency.size === 0) {
+                variants.delete(this.materialVariant);
+                if (variants.size === 0) {
                     VxlBatchedBuilder.materialCache.delete(this.materialCacheKey);
                 }
                 cached.material.dispose();
@@ -180,20 +182,20 @@ export class VxlBatchedBuilder extends VxlBuilder {
             this.sections.forEach((section: any) => section.setClippingPlanes(planes));
         }
     }
-    setForceTransparent(force: boolean): void {
-        if (this.forceTransparent === force) return;
-        this.forceTransparent = force;
-        this.setOpacity(this.opacity);
+    protected updateWaveMaterial(): void {
+        if (!this.sections) return;
+        this.freeMaterial();
+        const material = this.useMaterial(this.materialCacheKey!, this.materialTransparent);
+        this.sections.forEach(section => { section.material = material; });
     }
     setOpacity(opacity: number): void {
         this.opacity = opacity;
         if (this.object && this.sections) {
-            const transparent = this.forceTransparent || opacity < 1;
+            const transparent = opacity < 1;
             if (transparent !== this.materialTransparent) {
-                this.freeMaterial();
                 this.materialTransparent = transparent;
-                const material = this.useMaterial(this.materialCacheKey!, transparent);
-                this.sections.forEach((section) => { section.material = material; });
+                this.updateWaveMaterial();
+                if (this.waveRef) this.updateWaveOrder();
             }
             this.sections.forEach((section: any) => section.setOpacity(opacity));
         }
