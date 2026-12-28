@@ -17,6 +17,7 @@ function openMix(bytes: Buffer, name: string): Member[] | undefined {
     }
     if (bytes.length < 10) return invalid("short header");
     // Hash-only members have no extension. Require an exact size for flagless probes.
+    // ceiling: a damaged nested MIX is hashed as one plain file; name members from a file list to report it.
     const flags = bytes.readUInt32LE();
     const flagless = !!(flags & ~0x30000);
     let count: number | undefined;
@@ -55,7 +56,7 @@ function openMix(bytes: Buffer, name: string): Member[] | undefined {
 
 function targetMembers(bytes: Buffer, name: string): Iterable<Member> | undefined {
     const prefix = bytes.toString("hex", 0, 7);
-    if (prefix.startsWith("504b0304") || prefix.startsWith("504b0506")) return zipMembers(bytes);
+    if (prefix.startsWith("504b0304") || prefix.startsWith("504b0506") || /\.zip$/i.test(name)) return zipMembers(bytes);
     const format = prefix.startsWith("1f8b") ? "gzip"
         : prefix.startsWith("377abcaf271c") ? "7z"
         : prefix.startsWith("526172211a07") ? "RAR"
@@ -269,7 +270,7 @@ export function main(retail: string, targets: string[], minimumObjects = 1000): 
     }
     let hits = 0;
     for (const target of targets) hits += scan(target);
-    console.log(`symlinks/junctions not followed ${links}, untracked non-ignored files ${untracked}, target objects under 16 bytes ${small}`);
+    console.log(`symlinks/junctions not followed ${links}, untracked files scanned ${untracked}, git-ignored files of a worktree are never scanned, target objects under 16 bytes ${small}`);
     for (const error of errors) console.error(error);
     return hits ? 1 : errors.length ? 2 : 0;
 }

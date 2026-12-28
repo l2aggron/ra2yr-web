@@ -76,6 +76,7 @@ pastEnd.writeUInt32LE(1, 10);
 for (const [file, bytes] of Object.entries({
     "short.mix": mix(planted).subarray(0, 12),
     "offset.mix": pastEnd,
+    "broken.zip": Buffer.from("not an archive, no end record"),
     "duplicate.mix": mix(Buffer.from("clean"), true),
     "archive.tar.gz": gzipSync(planted),
     tar: Buffer.concat([Buffer.alloc(257), Buffer.from("ustar")]),

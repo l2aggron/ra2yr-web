@@ -4,9 +4,9 @@ This repository is a derivative work. Everything below is vendored, bundled, or
 incorporated, with its licence and copyright as published by its author. Where a
 component declares no licence, that is stated plainly rather than guessed at.
 
-Modifications by this project are dated **2 August 2026**. We also changed
-`ra2cd.mix` on **28 December 2026**. All changes are in the commits after `c43e987`; reproduce the exact set with
-`git diff c43e987 HEAD --stat`.
+The base project dates its own modifications **2 August 2026**. This fork's
+modifications are dated **1 September to 28 December 2026**. They are the commits after
+`991945d`; reproduce the exact set with `git diff 991945d HEAD --stat`.
 
 ---
 
