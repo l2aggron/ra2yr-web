@@ -24,6 +24,7 @@
  *                                       6 building, 15 infantry. An offset above 0x6C0 needs it: in
  *                                       another class it is another field, or a pointer of this run
  *   global NAME ADDRESS OFFSET SIZE     *(ADDRESS) + OFFSET, one value of each frame
+ *   cell NAME CX CY OFFSET SIZE        one field of a map cell, one value of each frame
  *   house INDEX                         write this house on each dump: the base nodes [type, x, y, built, attempts]
  *                                       (0x5700), and the fields below
  *   housefield NAME OFFSET SIZE         one more field of every house that `house` names
@@ -57,6 +58,8 @@ typedef struct { int frame; char verb[12], a[32], b[32]; int n[5]; int done; } a
 typedef struct { char name[24]; uint32_t base, offset; int size, class_id; } field_t;
 static action_t g_action[256];
 static field_t g_field[64], g_global[16], g_house_field[32];
+static struct { field_t field; int x, y; } g_cell[64];
+static int g_cells;
 static int g_house[8], g_houses, g_house_fields, g_buildings;
 static struct { char name[32]; uint32_t object, id; } g_named[128];
 static int g_actions, g_fields, g_names, g_from, g_to = -1, g_step = 1, g_end = -1, g_first = -1, g_seeded, g_globals, g_only;
@@ -107,6 +110,12 @@ static void load(void) {
                 if (ok) g_global[g_globals++] = x;
             }
             ok = ok && (x.size == 1 || x.size == 2 || x.size == 4 || x.size == 8);
+        } else if (!strcmp(word, "cell")) {
+            field_t x = {0};
+            int cx, cy;
+            ok = g_cells < 64 && sscanf(line, "%*s %23s %d %d %i %d %n", x.name, &cx, &cy, (int *)&x.offset, &x.size, &n) == 5 &&
+                 (x.size == 1 || x.size == 2 || x.size == 4 || x.size == 8);
+            if (ok) g_cell[g_cells].field = x, g_cell[g_cells].x = cx, g_cell[g_cells++].y = cy;
         } else if (!strcmp(word, "housefield")) {
             field_t x = {0};
             ok = g_house_fields < 32 && sscanf(line, "%*s %23s %i %d %n", x.name, (int *)&x.offset, &x.size, &n) == 3 &&
@@ -277,6 +286,8 @@ static void dump(int frame) {
     /* The picture was drawn before this frame's logic and counter increment, so the draw read clock - 1. */
     fprintf(g_out, "{\"frame\":%d,\"clock\":%u,", frame, M32(FRAME));
     for (int k = 0; k < g_globals; k++) value(&g_global[k], M32(g_global[k].base) + g_global[k].offset), fputc(',', g_out);
+    for (int k = 0; k < g_cells; k++)
+        value(&g_cell[k].field, cell_at(g_cell[k].x, g_cell[k].y, g_cell[k].field.name) + g_cell[k].field.offset), fputc(',', g_out);
     if (g_buildings) {
         g_buildings = 0;
         fputs("\"buildings\":[", g_out);

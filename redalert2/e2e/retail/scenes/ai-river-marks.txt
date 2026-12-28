@@ -1,0 +1,87 @@
+# River Ram around cell 55,95: which base marks (cell +0xDC, one bit per house) stand while the house walls its base?
+seed 12345
+ini Skirmish Slot01 4,8,-2
+ini Skirmish GameSpeed 0
+ini Skirmish SuperWeaponsAllowed yes
+ini Skirmish CratesAppear no
+ini Skirmish ScenIndex 170
+limit 5400
+house 1
+buildings
+housefield difficulty 0x184 4
+housefield mode 0x1E4 4
+housefield aimode 0x250 4
+housefield iq 0x24C 4
+housefield credits 0x30C 4
+housefield enemy 0x5600 4
+housefield triggers 0x1F2 1
+housefield naval 0x1F0 1
+housefield building 0x564C 4
+housefield unit 0x5650 4
+housefield infantry 0x5654 4
+housefield aircraft 0x5658 4
+housefield spawn 0x5490 4
+housefield centre 0x5750 4
+housefield latime 0x54D8 4
+at 1 create keep1 AMCV 0 84 54
+at 1 create keep2 AMCV 0 86 57
+at 2 health keep1 1000000
+at 2 health keep2 1000000
+cell m52_92 52 92 0xDC 4
+cell m53_92 53 92 0xDC 4
+cell m54_92 54 92 0xDC 4
+cell m55_92 55 92 0xDC 4
+cell m56_92 56 92 0xDC 4
+cell m57_92 57 92 0xDC 4
+cell m58_92 58 92 0xDC 4
+cell m59_92 59 92 0xDC 4
+cell m52_93 52 93 0xDC 4
+cell m53_93 53 93 0xDC 4
+cell m54_93 54 93 0xDC 4
+cell m55_93 55 93 0xDC 4
+cell m56_93 56 93 0xDC 4
+cell m57_93 57 93 0xDC 4
+cell m58_93 58 93 0xDC 4
+cell m59_93 59 93 0xDC 4
+cell m52_94 52 94 0xDC 4
+cell m53_94 53 94 0xDC 4
+cell m54_94 54 94 0xDC 4
+cell m55_94 55 94 0xDC 4
+cell m56_94 56 94 0xDC 4
+cell m57_94 57 94 0xDC 4
+cell m58_94 58 94 0xDC 4
+cell m59_94 59 94 0xDC 4
+cell m52_95 52 95 0xDC 4
+cell m53_95 53 95 0xDC 4
+cell m54_95 54 95 0xDC 4
+cell m55_95 55 95 0xDC 4
+cell m56_95 56 95 0xDC 4
+cell m57_95 57 95 0xDC 4
+cell m58_95 58 95 0xDC 4
+cell m59_95 59 95 0xDC 4
+cell m52_96 52 96 0xDC 4
+cell m53_96 53 96 0xDC 4
+cell m54_96 54 96 0xDC 4
+cell m55_96 55 96 0xDC 4
+cell m56_96 56 96 0xDC 4
+cell m57_96 57 96 0xDC 4
+cell m58_96 58 96 0xDC 4
+cell m59_96 59 96 0xDC 4
+cell m52_97 52 97 0xDC 4
+cell m53_97 53 97 0xDC 4
+cell m54_97 54 97 0xDC 4
+cell m55_97 55 97 0xDC 4
+cell m56_97 56 97 0xDC 4
+cell m57_97 57 97 0xDC 4
+cell m58_97 58 97 0xDC 4
+cell m59_97 59 97 0xDC 4
+cell m52_98 52 98 0xDC 4
+cell m53_98 53 98 0xDC 4
+cell m54_98 54 98 0xDC 4
+cell m55_98 55 98 0xDC 4
+cell m56_98 56 98 0xDC 4
+cell m57_98 57 98 0xDC 4
+cell m58_98 58 98 0xDC 4
+cell m59_98 59 98 0xDC 4
+dump 13400 14860 4
+end 14860

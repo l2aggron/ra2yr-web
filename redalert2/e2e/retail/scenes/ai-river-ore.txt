@@ -1,0 +1,57 @@
+# River Ram: is there ore (cell overlay +0x44, density +0x11E) where the house puts its power plant at 14816?
+seed 12345
+ini Skirmish Slot01 4,8,-2
+ini Skirmish GameSpeed 0
+ini Skirmish SuperWeaponsAllowed yes
+ini Skirmish CratesAppear no
+ini Skirmish ScenIndex 170
+limit 5400
+house 1
+buildings
+housefield difficulty 0x184 4
+housefield mode 0x1E4 4
+housefield aimode 0x250 4
+housefield iq 0x24C 4
+housefield credits 0x30C 4
+housefield enemy 0x5600 4
+housefield triggers 0x1F2 1
+housefield naval 0x1F0 1
+housefield building 0x564C 4
+housefield unit 0x5650 4
+housefield infantry 0x5654 4
+housefield aircraft 0x5658 4
+housefield spawn 0x5490 4
+housefield centre 0x5750 4
+housefield latime 0x54D8 4
+at 1 create keep1 AMCV 0 84 54
+at 1 create keep2 AMCV 0 86 57
+at 2 health keep1 1000000
+at 2 health keep2 1000000
+cell o52_95 52 95 0x44 4
+cell o53_95 53 95 0x44 4
+cell o54_95 54 95 0x44 4
+cell o55_95 55 95 0x44 4
+cell o56_95 56 95 0x44 4
+cell o52_96 52 96 0x44 4
+cell o53_96 53 96 0x44 4
+cell o54_96 54 96 0x44 4
+cell o55_96 55 96 0x44 4
+cell o56_96 56 96 0x44 4
+cell o52_97 52 97 0x44 4
+cell o53_97 53 97 0x44 4
+cell o54_97 54 97 0x44 4
+cell o55_97 55 97 0x44 4
+cell o56_97 56 97 0x44 4
+cell o52_98 52 98 0x44 4
+cell o53_98 53 98 0x44 4
+cell o54_98 54 98 0x44 4
+cell o55_98 55 98 0x44 4
+cell o56_98 56 98 0x44 4
+cell d53_96 53 96 0x11E 1
+cell d54_96 54 96 0x11E 1
+cell d55_96 55 96 0x11E 1
+cell d53_97 53 97 0x11E 1
+cell d54_97 54 97 0x11E 1
+cell d55_97 55 97 0x11E 1
+dump 0 14860 20
+end 14860

@@ -8,6 +8,7 @@ import { NO_TEAM_ID } from '@/game/gameopts/constants';
 import { findSite } from '@/game/house/baseSite';
 import { generatePlan } from '@/game/house/basePlan';
 import { resolveDefence } from '@/game/house/baseDefencePlan';
+import { ObjectType } from '@/engine/type/ObjectType';
 import oracle from './retailBaseOracle.json';
 
 const MAP = 'xmp29u2.map';
@@ -53,13 +54,13 @@ function retailRange(words: number[], at: number) {
     };
 }
 
-async function setup(country: string) {
-    const mapFile = loadMapFile(await loadHeadlessEngine(locateGameRes().dir!), MAP);
+async function setup(country: string, map = MAP) {
+    const mapFile = loadMapFile(await loadHeadlessEngine(locateGameRes().dir!), map);
     const names = new Rules(Engine.rules!).getMultiplayerCountries().map(c => c.name);
     const game = await createHeadlessGame({ mapFile, gameId: country, timestamp: 1765670400000, localPlayerName: 'Human', gameOpts: {
         gameMode: 1, gameSpeed: 6, credits: 10000, unitCount: 0, shortGame: true, superWeapons: true,
         buildOffAlly: false, mcvRepacks: true, cratesAppear: false, destroyableBridges: true, multiEngineer: false,
-        noDogEngiKills: false, mapName: MAP, mapTitle: MAP, mapDigest: '', mapSizeBytes: 0, maxSlots: 2, mapOfficial: true,
+        noDogEngiKills: false, mapName: map, mapTitle: map, mapDigest: '', mapSizeBytes: 0, maxSlots: 2, mapOfficial: true,
         humanPlayers: [{ name: 'Human', countryId: names.indexOf('Germans'), colorId: 0, startPos: 0, teamId: NO_TEAM_ID }],
         aiPlayers: [{ difficulty: AiDifficulty.Brutal, countryId: names.indexOf(country), colorId: 1, startPos: 1, teamId: NO_TEAM_ID }, undefined, undefined],
     } });
@@ -81,20 +82,40 @@ for (const { country, seen, offset } of cases) test(`AC-2 ${country}: the plan o
     game.dispose();
 }, 120000);
 
-for (const { country, seen, planned } of cases) test(`AC-3 ${country}: the cell of every planned building`, async () => {
-    const { game, ai } = await setup(country);
+type Cells = readonly (readonly [number, number])[];
+/** What the retail run had on the map by the frame of a building: ore that its miners took, units that stood in the way. */
+type Scene = { mined?: Record<number, Cells>; units?: Record<number, Cells> };
+
+const sites: { name: string; country: string; map?: string; events: unknown; planned: number; scene?: Scene }[] = [
+    ...cases.map(({ country, seen, planned }) => ({ name: country, country, events: seen.events, planned })),
+    { name: 'Russians on River Ram', country: 'Russians', map: 'riverram.map', events: oracle['ai-riverram'].events, planned: 25, scene: {
+        mined: { 14840: [[53, 96], [54, 96], [55, 96], [53, 97], [54, 97], [55, 97]] },
+        units: { 13560: [[67, 84], [66, 83], [67, 82], [68, 84], [66, 82], [67, 83], [65, 82], [68, 83]] },
+    } },
+];
+
+for (const { name, country, map, events, planned, scene } of sites) test(`AC-3 ${name}: the cell of every planned building`, async () => {
+    const { game, ai } = await setup(country, map);
     for (const unit of [...ai.getOwnedObjects()]) game.unspawnObject(unit);
     ai.enemyHouse = game.getCombatants().find(p => !p.isAi);
     const hp = game.houseProduction!;
     const at = (x: number, y: number) => game.map.tiles.getByMapCoords(x, y)!;
     const defences = game.rules.ai.baseDefenses.flat();
     let checked = 0;
-    for (const [frame, sign, type, x, y] of seen.events as [number, string, string, number, number][]) {
+    for (const [frame, sign, type, x, y] of events as [number, string, string, number, number][]) {
         if (sign === '-') {
             const lost = [...ai.buildings].find(b => b.name === type && b.tile.rx === x && b.tile.ry === y);
             if (lost) game.unspawnObject(lost);
             continue;
         }
+        for (const [rx, ry] of scene?.mined?.[frame] ?? []) {
+            for (const o of [...game.map.getGroundObjectsOnTile(at(rx, ry))]) if (o.isOverlay()) game.unspawnObject(o);
+        }
+        const squad = (scene?.units?.[frame] ?? []).map(([rx, ry]) => {
+            const unit = game.createUnitForPlayer(game.rules.getObject('E2', ObjectType.Infantry), ai);
+            game.spawnObject(unit, at(rx, ry));
+            return unit;
+        });
         const rules = game.rules.getBuilding(type);
         const label = (name: string, rx?: number, ry?: number) => `${frame} ${name} ${rx},${ry}`;
         // A captured tech building was never planned. It changes hands and gets no spacer marks of the new house.
@@ -125,6 +146,7 @@ for (const { country, seen, planned } of cases) test(`AC-3 ${country}: the cell 
             expect(label(type, tile?.rx, tile?.ry)).toBe(label(type, x, y));
             checked++;
         }
+        for (const unit of squad) game.unspawnObject(unit);
         const owner = captured ? game.getAllPlayers().find(p => p.isNeutral)! : ai;
         const building = game.getConstructionWorker(owner).placeAt(type, at(x, y), true)[0];
         if (captured) game.changeObjectOwner(building, ai);

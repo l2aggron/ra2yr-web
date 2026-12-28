@@ -47,7 +47,8 @@ The `ai-*` scenes let house 1 play. Lines `ini Skirmish SlotNN LEVEL,COUNTRY,COL
 Easy and 1 is closed; country 0 is America, 8 is Russia and 9 is Yuri. `ScenIndex` picks the map from the list of the
 installed maps, and `GameMode` the number of the mode in `mpmodesmd.ini`. `limit` is the watchdog in seconds. `house N` with
 `housefield NAME OFFSET SIZE` writes fields of a house and its base nodes. `global NAME POINTER OFFSET SIZE` writes a field of
-a global object.
+a global object. `cell NAME CX CY OFFSET SIZE` writes a field of a map cell: 0x44 is the overlay, 0xDC the base marks, one bit
+for each house.
 
 ## Build it again
 
