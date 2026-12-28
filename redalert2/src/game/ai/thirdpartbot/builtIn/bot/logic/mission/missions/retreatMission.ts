@@ -17,6 +17,14 @@ export class RetreatMission extends Mission {
         super(uniqueName, logger);
     }
 
+    public getRequestedUnitIds(tick: number): readonly number[] {
+        return this.getUnitIds().length || this.hasExpired(tick) ? [] : this.withUnitIds;
+    }
+
+    private hasExpired(tick: number): boolean {
+        return !!this.createdAt && tick > this.createdAt + 240;
+    }
+
     public _onAiUpdate(context: MissionContext): MissionAction {
         const { game } = context;
         const actionsApi = context.player.actions;
@@ -33,7 +41,7 @@ export class RetreatMission extends Mission {
             );
             return disbandMission();
         }
-        if (this.createdAt && game.getCurrentTick() > this.createdAt + 240) {
+        if (this.hasExpired(game.getCurrentTick())) {
             // Disband automatically after 240 ticks in case we couldn't actually claim any units.
             return disbandMission();
         } else {

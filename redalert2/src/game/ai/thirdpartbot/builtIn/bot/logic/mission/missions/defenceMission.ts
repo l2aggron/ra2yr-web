@@ -165,7 +165,7 @@ function getHostilesAtBase(context: SupabotContext, point: Vector2, radius: numb
 export function isBaseUnderAttack(context: SupabotContext): boolean {
     const radius = getDefenceRadius(context.game);
     return getDefendablePoints(context).some((point) => getHostilesAtBase(context, point, radius).some(
-        (unit) => unit.rules.engineer || (!unit.rules.harvester && !!(unit.primaryWeapon || unit.secondaryWeapon)),
+        (unit) => unit.rules.engineer || (!unit.rules.harvester && !unit.rules.enslaves && !!(unit.primaryWeapon || unit.secondaryWeapon)),
     ));
 }
 

@@ -4,6 +4,7 @@ import { ArmorType } from '@/game/type/ArmorType';
 import { MovementZone, ObjectType, OrderType, Vector2, QueueType, StanceType, ZoneType } from '@/game/ai/thirdpartbot/builtIn/game-api';
 import { Harvester } from '@/game/ai/thirdpartbot/builtIn/bot/logic/building/harvester';
 import { AttackMission, AttackMissionFactory } from '@/game/ai/thirdpartbot/builtIn/bot/logic/mission/missions/attackMission';
+import { RetreatMission } from '@/game/ai/thirdpartbot/builtIn/bot/logic/mission/missions/retreatMission';
 import { MissionController } from '@/game/ai/thirdpartbot/builtIn/bot/logic/mission/missionController';
 import { DefenceMissionFactory, isBaseUnderAttack } from '@/game/ai/thirdpartbot/builtIn/bot/logic/mission/missions/defenceMission';
 import { BaseBuildingMission } from '@/game/ai/thirdpartbot/builtIn/bot/logic/mission/missions/baseBuildingMission';
@@ -227,16 +228,21 @@ test('AC-3: Psychic Towers count as guns and Yuri needs no factory miners', () =
     expect(priority('YAPSYT', 2, 9, 'easy', 1500, 1, { ...yuri, land: 30 })).toBeLessThan(0);
 });
 
-test('AC-9: a nearby armed miner starts defence but does not block a wave', () => {
-    const s = scene();
-    s.add('GACNST', ObjectType.Building, { constructionYard: true });
-    s.add('GAREFN', ObjectType.Building, { refinery: true }, 'Bot', 20);
-    const miner = s.add('HARV', ObjectType.Vehicle, { harvester: true }, 'Enemy', 27);
-    Object.assign(s.context.game.getUnitData(miner), { primaryWeapon: m60 });
-    new DefenceMissionFactory().maybeCreateMissions(s.context, s.controller, () => {});
-    expect(s.missions.length).toBe(1);
-    expect(isBaseUnderAttack(s.context)).toBe(false);
-});
+for (const [name, type, rules] of [
+    ['HARV', ObjectType.Vehicle, { harvester: true }],
+    ['YAREFN', ObjectType.Building, { enslaves: 'SLAV' }],
+] as const) {
+    test('AC-9: armed ' + name + ' starts defence but does not block a wave', () => {
+        const s = scene();
+        s.add('GACNST', ObjectType.Building, { constructionYard: true });
+        s.add('GAREFN', ObjectType.Building, { refinery: true }, 'Bot', 20);
+        const miner = s.add(name, type, rules, 'Enemy', 27);
+        Object.assign(s.context.game.getUnitData(miner), { primaryWeapon: m60 });
+        new DefenceMissionFactory().maybeCreateMissions(s.context, s.controller, () => {});
+        expect(s.missions.length).toBe(1);
+        expect(isBaseUnderAttack(s.context)).toBe(false);
+    });
+}
 
 test('AC-11: enemy Psychic Towers contribute to army strength', () => {
     const s = scene();
@@ -264,10 +270,34 @@ for (const departed of [false, true]) {
             tanks.forEach(id => first.addUnit(id));
             first._onAiUpdate = () => ({ type: 'noop' } as any);
         }
-        controller.onAiUpdate(s.context);
+        const { unassignedUnitIds, ...context } = s.context;
+        const update = first._onAiUpdate.bind(first);
+        first._onAiUpdate = ctx => {
+            expect([...ctx.unassignedUnitIds]).toEqual(departed ? [] : tanks);
+            return update(ctx);
+        };
+        controller.onAiUpdate(context);
         expect(first.isUnitsLocked()).toBe(true);
         expect(second.isUnitsLocked()).toBe(false);
         expect(first.getUnitIds()).toEqual([0, ...tanks]);
         expect(second.getUnitIds()).toEqual([1]);
     });
 }
+
+test('AC-11: a preparing wave cannot count tanks claimed by a retreat this pass', () => {
+    const s = scene();
+    s.context.player.actions = { setUnitDebugText: () => {} };
+    const tanks = Array.from({ length: 5 }, () => s.add('MTNK', ObjectType.Vehicle, { cost: 1000 }));
+    const retreat = new RetreatMission('retreat', rally, tanks, () => {});
+    const second = wave('E1', 10, 'second');
+    const gi = s.add('E1', ObjectType.Infantry, { cost: 200 });
+    second.addUnit(gi);
+    s.add('HTNK', ObjectType.Vehicle, { cost: 3000 }, 'Enemy');
+    const controller = new MissionController(() => {});
+    controller.addMission(retreat);
+    controller.addMission(second);
+    controller.onAiUpdate(s.context);
+    expect(retreat.getUnitIds()).toEqual(tanks);
+    expect(second.isUnitsLocked()).toBe(false);
+    expect(second.getUnitIds()).toEqual([gi]);
+});

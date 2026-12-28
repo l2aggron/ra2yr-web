@@ -14,6 +14,7 @@ import {
     isRequestSpecificUnits,
     isRequestUnits,
 } from "./mission";
+import { RetreatMission } from "./missions/retreatMission";
 import { ActionBatcher } from "./actionBatcher";
 import { countBy, isSelectableCombatant } from "../common/utils";
 import { MissionContext, SupabotContext } from "../common/context";
@@ -83,9 +84,18 @@ export class MissionController {
         const actionBatcher = new ActionBatcher();
 
         const unitIds = context.game.getVisibleUnits(context.player.name, "self");
+        const unassignedUnitIds = new Set(unitIds.filter((id) => !this.unitIdToMission.has(id)));
+        // Retreat requests win at priority 1000.
+        for (const mission of this.missions) {
+            if (mission instanceof RetreatMission) {
+                for (const id of mission.getRequestedUnitIds(context.game.getCurrentTick())) {
+                    unassignedUnitIds.delete(id);
+                }
+            }
+        }
         const missionContext = {
-            unassignedUnitIds: new Set(unitIds.filter((id) => !this.unitIdToMission.has(id))),
             ...context,
+            unassignedUnitIds,
             actionBatcher,
         } satisfies MissionContext;
 
