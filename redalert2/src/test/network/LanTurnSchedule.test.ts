@@ -3,7 +3,7 @@ import { LanMeshSession } from '@/network/lan/LanMeshSession';
 import { LanRoomSession } from '@/network/lan/LanRoomSession';
 import { computeInputDelayTicks, decideLanTurnSchedule, isValidTurnSchedule, LAN_TURN_TICKS } from '@/network/lan/LanTurnSchedule';
 import { createNetIdentity } from '@/network/lan/NetIdentity';
-import { OBS_COUNTRY_ID } from '@/game/gameopts/constants';
+import { NO_TEAM_ID, OBS_COUNTRY_ID } from '@/game/gameopts/constants';
 
 // Task input-delay (yr-port 8.3b): the host measures the round trip of its own
 // links (AC-2) and decides the turn schedule of the match from the worst one
@@ -199,9 +199,9 @@ describe('the host decides the schedule (input-delay AC-1)', () => {
                     countryId: seats.observers?.includes(ids[i - 1]) ? OBS_COUNTRY_ID : 0,
                     colorId: 0,
                     startPos: 0,
-                    teamId: 0,
+                    teamId: NO_TEAM_ID,
                 })),
-                aiPlayers: [undefined, ...Array.from({ length: seats.ai ?? 0 }, () => ({ difficulty: 0, countryId: 0, colorId: 0, startPos: 0, teamId: 0 }))],
+                aiPlayers: [undefined, ...Array.from({ length: seats.ai ?? 0 }, () => ({ difficulty: 0, countryId: 0, colorId: 0, startPos: 0, teamId: NO_TEAM_ID }))],
             },
             slotsInfo: [],
             readyStateByPeerId: {},
