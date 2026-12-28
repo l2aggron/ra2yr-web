@@ -187,12 +187,19 @@ export class AttackMission extends Mission<AttackFailReason> {
      * SPEC-BOT-33: background production fills the base with tanks that no
      * roster names, and they stood there while infantry attacked alone. They
      * leave with the wave, unless the base needs them now. The controller
-     * grants only units that belong to no mission.
+     * grants only units that belong to no mission. An air or naval team goes
+     * alone: a ground unit would lead it (CombatSquad) and hold it at the shore.
      */
     private launchWithFreeFighters(context: MissionContext): MissionAction {
         const { game, player, matchAwareness } = context;
         this.launch(game.getCurrentTick());
-        if (!this.takesFreeFighters || isBaseUnderAttack(context)) {
+        const onGround = (r: { naval: boolean; movementZone: MovementZone }) =>
+            !r.naval && r.movementZone !== MovementZone.Fly;
+        const hasGroundUnit = this.getUnitIds().some((id) => {
+            const rules = game.getUnitData(id)?.rules;
+            return !!rules && onGround(rules);
+        });
+        if (!this.takesFreeFighters || !hasGroundUnit || isBaseUnderAttack(context)) {
             return noop();
         }
         const rally = matchAwareness.getMainRallyPoint();
@@ -200,7 +207,7 @@ export class AttackMission extends Mission<AttackFailReason> {
             .getVisibleUnits(
                 player.name,
                 "self",
-                (r) => r.isSelectableCombatant && !r.harvester && !r.naval && r.movementZone !== MovementZone.Fly,
+                (r) => r.isSelectableCombatant && !r.harvester && onGround(r),
             )
             .filter((id) => {
                 const tile = game.getGameObjectData(id)?.tile;

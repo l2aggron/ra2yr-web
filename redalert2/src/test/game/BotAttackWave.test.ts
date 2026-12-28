@@ -54,7 +54,9 @@ function scene(takesFreeFighters = true) {
     };
     return {
         mission, hostiles, units,
-        join: (name: string, count: number) => { for (let i = 0; i < count; i++) mission.addUnit(add(name)); },
+        join: (name: string, count: number, rules = {}) => {
+            for (let i = 0; i < count; i++) mission.addUnit(add(name, 20, rules));
+        },
         add,
         at: (t: number) => { tick = t; return mission._onAiUpdate(context) as any; },
         attacking: () => mission.isUnitsLocked(),
@@ -126,6 +128,16 @@ describe('the attack wave of the built-in bot', () => {
             s.hostiles.push({ unitId: 99 });
             expect(s.at(0).type).toBe('noop');
             expect(s.attacking()).toBe(true);
+        });
+        test('an air or a naval team goes alone', () => {
+            for (const rules of [{ movementZone: MovementZone.Fly }, { naval: true }]) {
+                const s = scene();
+                s.join('GGI', 4, rules);
+                s.join('E1', 4, rules);
+                s.add('MTNK');
+                expect(s.at(0).type).toBe('noop');
+                expect(s.attacking()).toBe(true);
+            }
         });
         test('an easy bot leaves them at home', () => {
             const s = ready(false);
