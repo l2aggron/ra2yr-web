@@ -47,8 +47,10 @@ export class AudioLoop {
         this.playBuffer = playBuffer;
         this.remainingLoops = loops;
     }
-    private handleSoundEnded = (): void => {
+    private handleSoundEnded = (ended: AudioItem): void => {
         if (this.playing) {
+            // A source can end before its time: AudioSystem ends them all while the context is suspended.
+            this.items = this.items.filter((item) => item !== ended);
             this.removeCompleted();
             this.fill(this.buffers!);
             if (!this.remainingLoops && !this.items.length) {
@@ -109,7 +111,7 @@ export class AudioLoop {
     }
     private fill(buffers: AudioBuffer[]): void {
         const now = this.audioContext.currentTime;
-        this.timePointer = Math.max(this.timePointer, now);
+        this.timePointer = this.items.length ? Math.max(this.timePointer, now) : now;
         while (this.timePointer - now < 0.1 || this.items.length < 3) {
             if (!this.attack || this.bufferPointer !== undefined) {
                 if (this.remainingLoops <= 0)
@@ -137,8 +139,9 @@ export class AudioLoop {
         const actualStartTime = startTime + delay;
         const duration = buffer.duration / this.rate;
         const { handle, source } = this.playBuffer(buffer, actualStartTime, this.volume, this.pan, this.rate);
-        source.addEventListener("ended", this.handleSoundEnded);
-        this.add({ startTime: actualStartTime, duration, handle });
+        const item = { startTime: actualStartTime, duration, handle };
+        source.addEventListener("ended", () => this.handleSoundEnded(item));
+        this.add(item);
         return duration + delay;
     }
 }

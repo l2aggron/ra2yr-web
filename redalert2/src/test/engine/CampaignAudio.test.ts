@@ -7,6 +7,7 @@ import { InternalPlaybackHandle } from "../../engine/sound/InternalPlaybackHandl
 import { AudioBagFile } from "../../data/AudioBagFile";
 import { IdxFile } from "../../data/IdxFile";
 import { VirtualFile } from "../../data/vfs/VirtualFile";
+import { MoveSoundFxPlugin } from "../../engine/renderable/entity/plugin/MoveSoundFxPlugin";
 import { WavFile } from "../../data/WavFile";
 
 function playback() {
@@ -33,6 +34,37 @@ test("AC-6 repeats stay seamless and skip missed starts after a stall", () => {
     ended();
     expect(starts.slice(before).filter(t => t <= clock.currentTime)).toEqual([clock.currentTime]);
     expect(starts[before + 1]).toBeCloseTo(1.21);
+});
+
+test("a loop goes on after the audio system ended its sources early", () => {
+    const ended: (() => void)[] = [];
+    const starts: number[] = [];
+    const loop = new AudioLoop({ currentTime: 0 } as AudioContext, 1, 0, 1, undefined, false, false, Infinity, (_, start) => {
+        starts.push(start);
+        const source = { addEventListener: (_: string, fn: () => void) => ended.push(fn) };
+        return { source: source as unknown as AudioBufferSourceNode, handle: playback() };
+    });
+    loop.setBuffers([{ duration: 10 } as AudioBuffer]);
+    loop.start(0);
+    expect(starts).toEqual([0, 10, 20]);
+    for (const end of ended.slice()) end();
+    expect(starts.length).toBeGreaterThan(5);
+});
+
+test("a unit that halts stops its engine loop", () => {
+    const { world, spec, handles } = scene();
+    spec.volume = 100;
+    let idle = false;
+    const unit = { position: { worldPosition: { x: 0, y: 0, z: 0 } }, owner: {}, rules: {}, warpedOutTrait: { isActive: () => false },
+        moveTrait: { isIdle: () => idle, isWaiting: () => false } };
+    world["localPlayer"] = unit.owner;
+    const plugin = new MoveSoundFxPlugin(unit, "test", world);
+    plugin.update();
+    expect(handles).toHaveLength(1);
+    expect(handles[0].stop).not.toHaveBeenCalled();
+    idle = true;
+    plugin.update();
+    expect(handles[0].stop).toHaveBeenCalledTimes(1);
 });
 
 function scene(missing = false) {

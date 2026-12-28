@@ -7,7 +7,8 @@
 // up on the next one, and samples of the final mix above full scale. The page stays muted (Playwright's
 // --mute-audio), so the probe sees the mix and the speakers get nothing.
 //
-// Env: E2E_CAC_SECONDS (default 45) is the play time, E2E_CAC_MASTER=1 puts every slider at its top.
+// Env: E2E_CAC_BUILT=1 runs against a served `dist` instead of the dev server;
+// E2E_CAC_SECONDS (default 45) is the play time, E2E_CAC_MASTER=1 puts every slider at its top.
 import { markAction, caption, revealCast, frameCast } from '../lib/game.mjs';
 
 export const description = 'a campaign mission at speed 6: no jump, cut, pile-up or clipping in the mix';
@@ -105,16 +106,21 @@ export async function run({ page, config, expect, section, log }) {
         const at = window.__ra2debug.game.map.getStartViewLocation();
         return at ? { rx: at.x, ry: at.y } : null;
     });
-    await revealCast(page, [], { extraTiles: [home] });
-    await frameCast(page, [], { extraTiles: [home] });
+    // The framing helpers import source modules, which the built game does not serve.
+    if (!process.env.E2E_CAC_BUILT) {
+        await revealCast(page, [], { extraTiles: [home] });
+        await frameCast(page, [], { extraTiles: [home] });
+    }
     await markAction(page, { caption: `campaign-audio-clean: ${mission} at speed ${config.gameSpeed}\nthe mission's own sounds` });
     if (process.env.E2E_CAC_MASTER) {
-        await page.evaluate(() => { const m = window.__ra2debug.sound.audioSystem.mixer; for (let c = 0; c < 7; c++) m.setVolume(c, 1); });
+        await page.evaluate(() => { const m = window.__ra2debug.gameScreen.mixer; for (let c = 0; c < 7; c++) m.setVolume(c, 1); });
     }
     section(`${SECONDS} s of play, the camera scrolls to both sides`);
     await page.mouse.click(400, 300);
     await page.evaluate(async () => {
-        const { WorldSound } = await import('/src/engine/sound/WorldSound.ts');
+        // The built game has no source modules: there the list of held sounds stays empty.
+        const { WorldSound } = await import('/src/engine/sound/WorldSound.ts').catch(() => ({}));
+        if (!WorldSound) return;
         const clean = WorldSound.prototype.cleanOldInstances;
         WorldSound.prototype.cleanOldInstances = function () { window.__worldSound = this; return clean.call(this); };
     });

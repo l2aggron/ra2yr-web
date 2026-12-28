@@ -92,7 +92,15 @@ interface SoundInstance {
     volume: number;
     loop: boolean;
 }
+/**
+ * An infinite loop that holds audio sources only while it can be heard: the first campaign mission has
+ * about 190 burning buildings, and their silent loops kept 670 sources running and starved the audio thread.
+ * ceiling: a loop with a Delay waits a whole new delay each time it becomes audible again; keep the next
+ * start time across the restart if that is ever noticed.
+ */
 class InfiniteLoopHandle implements PlaybackHandle {
+    // Anim, Building and MoveSoundFxPlugin stop a sound with its owner only when this is set.
+    readonly isLoop = true;
     private handle?: PlaybackHandle;
     private playing = true;
     constructor(private sound: Sound, private spec: SoundSpec, private channel: ChannelType, private pan: number) {}
