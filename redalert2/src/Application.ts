@@ -17,7 +17,7 @@ import { GameRes } from './engine/gameRes/GameRes';
 import { GameResConfig } from './engine/gameRes/GameResConfig';
 import { GameResSource } from './engine/gameRes/GameResSource';
 import { LocalPrefs, StorageKey } from './LocalPrefs';
-import { computeDesktopLayout, DEFAULT_UI_SCALE, deviceGridShift, MIN_DESKTOP_VIEWPORT, normalizeViewportDimension, PixelScaleMode, rootTransform, stepUiScale, type Viewport, type ViewportRect } from './gui/Viewport';
+import { exactZoomFor, computeDesktopLayout, DEFAULT_UI_SCALE, deviceGridShift, MIN_DESKTOP_VIEWPORT, normalizeViewportDimension, PixelScaleMode, rootTransform, stepUiScale, type Viewport, type ViewportRect } from './gui/Viewport';
 import { Gui } from './Gui';
 import { BasicErrorBoxApi } from './gui/component/BasicErrorBoxApi';
 import { Engine } from './engine/Engine';
@@ -455,6 +455,7 @@ export class Application {
             displayHeight: Math.max(1, Math.round(logicalSize.height * scale)),
             scale,
             pixelRatio,
+            exactZoom: exactZoomFor(mobileLayout, this.generalOptions.graphics.pixelScale.value),
             isMobileLayout: mobileLayout,
             isPortrait: availableSize.height > availableSize.width,
         };

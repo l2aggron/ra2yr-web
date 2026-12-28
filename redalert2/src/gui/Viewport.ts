@@ -14,6 +14,7 @@ export interface ViewportRect {
      * canvas backing store one row short of the device size (SPEC-PX-1).
      */
     pixelRatio?: number;
+    exactZoom?: boolean;
     isMobileLayout?: boolean;
     isPortrait?: boolean;
 }
@@ -278,4 +279,8 @@ export function rootTransform(scale: number | undefined, shift: DeviceGridShift)
         parts.push(`scale(${scale})`);
     }
     return parts.join(' ');
+}
+
+export function exactZoomFor(mobile: boolean, mode: PixelScaleMode): boolean {
+    return !mobile && mode === PixelScaleMode.Scaled;
 }

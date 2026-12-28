@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { copyFrame } from '../../gfx/copyFrame';
 import { Coords } from '@/game/Coords';
 import { AMPLITUDE, BIAS, FALLOFF, FREQUENCY, PHASE, LIFETIME, innerRadius, outerRadius } from './ionBlastWave';
 
@@ -60,7 +61,7 @@ export class IonBlastFx {
                 u.frame.value = new THREE.FramebufferTexture(width, height);
             }
             u.pixel.value = (camera as THREE.OrthographicCamera).zoom * renderer.getPixelRatio();
-            renderer.copyFramebufferToTexture(u.frame.value, u.origin.value.set(x, y));
+            copyFrame(renderer, u.frame.value, u.origin.value.set(x, y));
         };
     }
 

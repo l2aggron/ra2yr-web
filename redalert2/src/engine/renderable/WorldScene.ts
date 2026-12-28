@@ -89,6 +89,7 @@ const shadowBack = new THREE.Vector3();
 let shadowBasisReady = false;
 export class WorldScene extends RenderableContainer {
     public scene: THREE.Scene;
+    readonly drawnPan = { x: 0, y: 0 };
     public camera: THREE.OrthographicCamera;
     public viewport: {
         x: number;
@@ -233,6 +234,8 @@ export class WorldScene extends RenderableContainer {
         // Pan is expressed in zoom-1 screen pixels (matching the pan limits from
         // MapPanningHelper), so the translation must not depend on camera.zoom.
         const { x: panX, y: panY } = snapPanToDevicePixels(pan, zoom, this.viewport);
+        this.drawnPan.x = panX;
+        this.drawnPan.y = panY;
         translation.set(elements[0], elements[1], elements[2]);
         translation.multiplyScalar((panX * (camera.right - camera.left)) / this.viewport.width);
         camera.position.add(translation);

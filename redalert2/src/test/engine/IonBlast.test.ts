@@ -47,6 +47,7 @@ test('AC-1 AC-3 ground centre, pause and tick 80 disposal', () => {
     const viewport = new THREE.Vector4(20, 30, 400, 240);
     const copies: any[] = [];
     const renderer = {
+        getRenderTarget: () => null,
         getCurrentViewport: () => viewport,
         getPixelRatio: () => 2,
         copyFramebufferToTexture: (texture: THREE.FramebufferTexture, origin: THREE.Vector2) =>

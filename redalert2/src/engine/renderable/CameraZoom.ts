@@ -68,6 +68,7 @@ export class CameraZoom {
     static readonly MAX_ZOOM = 2;
     private freeCamera: BoxedVar<boolean>;
     private zoom: number;
+    private requested = 1;
     // Lower bound so zooming out never reveals space beyond the map edges.
     // Owners of the map/viewport (WorldView) keep this up to date.
     private minZoom: number;
@@ -91,7 +92,12 @@ export class CameraZoom {
     }
     setZoom(zoom: number): void {
         const free = this.freeCamera.value;
-        const next = zoomOnDeviceGrid(zoom, Renderer.activePixelRatio, free ? 0.1 : this.minZoom, free ? Number.POSITIVE_INFINITY : CameraZoom.MAX_ZOOM);
+        const min = free ? 0.1 : this.minZoom;
+        const max = free ? Infinity : CameraZoom.MAX_ZOOM;
+        this.requested = Math.min(max, Math.max(min, zoom));
+        const next = Renderer.exactZoom
+            ? Math.min(max, Math.max(min, Math.round(this.requested * 1e9) / 1e9))
+            : zoomOnDeviceGrid(this.requested, Renderer.activePixelRatio, min, max);
         if (next !== this.zoom) {
             this.zoom = next;
             this._onChange.dispatch(this, next);
@@ -100,17 +106,9 @@ export class CameraZoom {
     applyStep(step: number): void {
         this.setZoom(this.zoom + step);
     }
-    /**
-     * Re-snaps the current zoom onto the device grid. The grid is a function of
-     * the pixel ratio, so a ratio change -- the window moving to a display at
-     * another scale, or Chromium's own Ctrl +/- page zoom, which is the easiest
-     * way to land on a fractional ratio -- leaves the zoom quantised to the grid
-     * of a ratio that is gone. Nothing else puts it back until the player
-     * touches the wheel, and until then the tile lattice is off whole device
-     * pixels again.
-     */
+    // Reapply the original request after a ratio or mode change.
     refresh(): void {
-        this.setZoom(this.zoom);
+        this.setZoom(this.requested);
     }
     reset(): void {
         this.minZoom = 1;

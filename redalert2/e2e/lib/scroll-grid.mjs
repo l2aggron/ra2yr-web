@@ -61,12 +61,12 @@ export const restoreShroud = async (page) => {
 
 /**
  * Set the camera zoom. `E2E_PX_FORCE_ZOOM` writes the private field instead of
- * going through `setZoom`, which is the ONLY way to get a zoom off the device
+ * going through `setZoom`, which lets Native run off the device
  * grid -- that is what makes this scenario able to go red on demand.
  */
 export const setZoom = (page, wanted, force) => page.evaluate(([value, forced]) => {
     const cameraZoom = window.__ra2debug.worldScene.cameraZoom;
-    if (forced === null) {
+    if (forced === null || window.__ra2debug.generalOptions.graphics.pixelScale.value === 1) {
         cameraZoom.setZoom(value);
     } else {
         cameraZoom.zoom = forced;

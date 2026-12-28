@@ -52,19 +52,17 @@ export function worldProbe(options, picture) {
      * unscoped `clear()` here wipes the HUD's last frame and the recording
      * flickers.
      */
-    const renderRect = (read = true, target = null) => {
+    const renderRect = (read = true) => {
         scene.updateMatrixWorld(false);
         worldScene.meshBatchManager?.updateMeshes();
-        if (target) three.setRenderTarget(target);
-        else {
-            three.setViewport(rect.x / ratio, rect.y / ratio, rect.width / ratio, rect.height / ratio);
-            three.setScissor(rect.x / ratio, rect.y / ratio, rect.width / ratio, rect.height / ratio);
-            three.setScissorTest(true);
+        three.setScissor(rect.x / ratio, rect.y / ratio, rect.width / ratio, rect.height / ratio);
+        three.setScissorTest(true);
+        try {
+            three.clear();
+        } finally {
+            three.setScissorTest(false);
         }
-        three.clear();
-        three.render(scene, camera);
-        if (target) three.setRenderTarget(null);
-        else three.setScissorTest(false);
+        debug.renderer.renderScene(worldScene);
         if (read) return readRect();
     };
     const readRect = () => {

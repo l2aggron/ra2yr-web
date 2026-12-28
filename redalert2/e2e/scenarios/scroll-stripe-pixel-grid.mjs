@@ -230,6 +230,7 @@ export async function run({ page, config, expect: expectOne, table, section, log
     for (const { label, ui, mode } of configs) {
         section(`configuration: ${label}`);
         const zoomAtOne = await configureGrid(page, mode, ui, centreTile, FORCE_ZOOM);
+        if (mode === 1) expect(zoomAtOne === 1, 'AC-11 Scaled starts at exactly 1', { zoomAtOne });
 
         // --- AC-1 ----------------------------------------------------------
         await caption(page, `AC-1: the backing store IS the displayed device size\n${label}`);
@@ -360,7 +361,7 @@ export async function run({ page, config, expect: expectOne, table, section, log
                 await page.mouse.wheel(0, -120);
                 await page.waitForTimeout(400);
             }
-            if (notches && FORCE_ZOOM !== null) {
+            if (mode === 0 && notches && FORCE_ZOOM !== null) {
                 // The wheel goes through setZoom, which would put the forced
                 // zoom back on the grid and hide the defect this run is showing.
                 await setZoom(page, 1, FORCE_ZOOM * 1.1);

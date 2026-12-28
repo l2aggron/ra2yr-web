@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { TextureAtlas } from './TextureAtlas';
+import { ExactZoomPass } from './ExactZoomPass';
 import Stats from 'stats.js';
 import { EventDispatcher } from '../../util/event';
 import { RendererError } from './RendererError';
@@ -118,6 +119,9 @@ export class Renderer {
     private height: number;
     private renderer!: THREE.WebGLRenderer;
     private pixelRatio: number = 1;
+    private exactPass?: ExactZoomPass;
+    // Desktop Scaled: the zoom is exact and ExactZoomPass keeps the tiles on whole pixels (SPEC-PX-27).
+    static exactZoom = false;
     // The ratio currently applied to the main canvas, readable by code with no
     // renderer reference (e.g. WorldScene's device-pixel pan snapping).
     static activePixelRatio: number = 1;
@@ -234,7 +238,8 @@ export class Renderer {
      * from CSS-upscaling a small canvas. See computeCanvasSize for the rounding
      * that makes the mapping exact rather than approximately right.
      */
-    setPixelRatio(ratio: number): void {
+    setPixelRatio(ratio: number, exactZoom = false): void {
+        Renderer.exactZoom = exactZoom;
         const clamped = clampPixelRatio(ratio);
         // Written unconditionally, not only when the value changes: this static
         // is read by code with no renderer reference (WorldScene's pan snap), so
@@ -292,27 +297,33 @@ export class Renderer {
         // Direct draws and the scene pass share this framebuffer. Clear the
         // previous frame's hull refs before either path can draw the world.
         this.renderer.clear(true, true, true);
+        this.scenes.forEach(scene => this.renderScene(scene));
+    }
+    renderScene(scene: any): void {
+        const gl = this.renderer;
         const ratio = this.pixelRatio;
-        const canvasHeight = this.renderer.domElement.height;
-        this.scenes.forEach((scene) => {
-            this.renderer.clearDepth();
-            // Device pixels, then back to logical: three multiplies by the ratio
-            // and rounds, so handing it an already-snapped rect reproduces these
-            // integers exactly.
-            const rect = computeSceneViewport(scene.viewport, ratio, canvasHeight);
-            this.renderer.setViewport(rect.x / ratio, rect.y / ratio, rect.width / ratio, rect.height / ratio);
-            const entry = this.scenePass;
-            if (entry && entry.scene === scene) {
-                entry.pass.render(this.renderer, rect, () => this.renderer.render(scene.scene, scene.camera));
+        // Device pixels, then back to logical: three multiplies by the ratio and
+        // rounds, so an already-snapped rect comes back as these integers exactly.
+        const rect = computeSceneViewport(scene.viewport, ratio, gl.domElement.height);
+        gl.clearDepth();
+        gl.setViewport(rect.x / ratio, rect.y / ratio, rect.width / ratio, rect.height / ratio);
+        const draw = () => {
+            if (Renderer.exactZoom && scene.drawnPan) {
+                this.exactPass ??= new ExactZoomPass();
+                this.exactPass.render(gl, rect, scene.scene, scene.camera, scene.drawnPan, ratio);
             } else {
-                this.renderer.render(scene.scene, scene.camera);
+                gl.render(scene.scene, scene.camera);
             }
-        });
+        };
+        const entry = this.scenePass;
+        if (entry && entry.scene === scene) entry.pass.render(gl, rect, draw);
+        else draw();
     }
     flush(): void {
         this.renderer.renderLists.dispose();
     }
     dispose(): void {
+        this.exactPass?.dispose();
         this.renderer.domElement.remove();
         this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
         this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
@@ -326,6 +337,8 @@ export class Renderer {
     private handleContextRestored = (): void => {
         const canvas = this.renderer.domElement;
         this.renderer.dispose();
+        this.exactPass?.dispose();
+        this.exactPass = undefined;
         this.scenePass?.pass.reset();
         this.renderer = this.createGlRenderer(canvas);
         this.applySize();
