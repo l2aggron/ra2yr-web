@@ -3,7 +3,7 @@ import '@/game/gameobject/trait/HarvesterTrait';
 import { IniFile } from '@/data/IniFile';
 import { GateTrait } from '@/game/gameobject/trait/GateTrait';
 
-const { AnimationState } = await import('@/engine/Animation');
+const { BuildStatus } = await import('@/game/gameobject/BuildStatus');
 const { Building } = await import('@/engine/renderable/entity/Building');
 const { ObjectArt } = await import('@/game/art/ObjectArt');
 const { AnimationType } = await import('@/engine/renderable/entity/building/AnimationType');
@@ -100,9 +100,11 @@ for (const [type, expected] of [
     });
 }
 
-test('update finishes GAGATE buildup, enters IDLE and follows currentTick', () => {
+test('the GAGATE strip follows the build-up ticks, gives way to IDLE at Ready, then follows currentTick', () => {
     const { building, animation, slots, sprite, setTick, frame } = gateAnimation(AnimationType.BUILDUP, 9);
+    let elapsed = 0;
     Object.assign(building.gameObject, {
+        buildStatus: BuildStatus.BuildUp, getBuildupElapsed: () => elapsed,
         owner: {}, healthTrait: { health: 100 }, warpedOutTrait: { isActive: () => false },
     });
     Object.assign(building, {
@@ -114,9 +116,14 @@ test('update finishes GAGATE buildup, enters IDLE and follows currentTick', () =
         animObjects: new Map<number, unknown[]>([[AnimationType.BUILDUP, [sprite]], [AnimationType.IDLE, []]]),
     });
     expect(animation.props.rate).toBe(15 / 5);
-    building.update(0);
-    building.update(Math.ceil(50 * 1000 / 15));
-    expect(animation.getState()).toBe(AnimationState.STOPPED);
+    // Ten frames of 5 ticks. The wall clock runs ahead of the game and has no say.
+    expect([0, 4, 5, 22, 44, 45, 60].map((ticks) => {
+        elapsed = ticks;
+        building.update(3000 + ticks);
+        return animation.getCurrentFrame();
+    })).toEqual([9, 9, 8, 5, 1, 0, 0]);
+    expect(building.currentAnimType).toBe(AnimationType.BUILDUP);
+    building.gameObject.buildStatus = BuildStatus.Ready;
     building.update(3400);
     expect(building.currentAnimType).toBe(AnimationType.IDLE);
     Object.assign(building.gameObject.gateTrait, { doorMoving: true, doorOpen: true, doorDuration: 39, doorTimeLeft: 39 });

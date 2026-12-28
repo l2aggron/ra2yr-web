@@ -267,7 +267,7 @@ function makeUpdatableBuilding(options: Parameters<typeof makeBuilding>[0] & {
     };
     Object.assign(building.gameObject, {
         isDestroyed: false,
-        buildStatus: options.currentAnimType === AnimationType.BUILDUP ? BuildStatus.BuildUp : BuildStatus.Ready,
+        buildStatus: BuildStatus.Ready,
         // The object tint (ObjectTint.ts) reads the class and the curtain.
         isBuilding: () => true,
         isVehicle: () => false,

@@ -614,7 +614,9 @@ export class Building {
                         (this.repairStartRequested = false)),
                 this.muzzleAnims && this.updateMuzzleAnims(i),
                 n ||
-                    (this.animations.forEach((e, t) => {
+                    (this.updateBuildupStrip(),
+                        this.animations.forEach((e, t) => {
+                        if (this.isSimulatedBuildup(t)) return;
                         switch (e.getState()) {
                             case f.AnimationState.STOPPED:
                                 return;
@@ -816,10 +818,26 @@ export class Building {
             return;
         }
         // Retail ends the build-up look with the mission, on the first tick of the last frame (c:63494).
-        if (this.currentAnimType === A.AnimationType.BUILDUP
+        // The building viewer runs no simulation: there the strip ends by itself.
+        if (this.currentTick && this.currentAnimType === A.AnimationType.BUILDUP
             ? this.gameObject.buildStatus !== m.BuildStatus.BuildUp
             : this.hasObjectWithStoppedAnimation(this.currentAnimType)) {
             this.setAnimation(j.get(this.currentAnimType), deltaTime);
+        }
+    }
+    private isSimulatedBuildup(object): boolean {
+        return !!this.currentTick && this.currentAnimType === A.AnimationType.BUILDUP &&
+            this.animObjects.get(A.AnimationType.BUILDUP).includes(object);
+    }
+    /** The build-up strip shows the frame of the simulation's tick, whenever its first picture came. */
+    private updateBuildupStrip(): void {
+        if (!this.currentTick || this.currentAnimType !== A.AnimationType.BUILDUP) return;
+        const { buildupTime } = this.rules.general;
+        const elapsed = this.gameObject.getBuildupElapsed(buildupTime);
+        for (const object of this.animObjects.get(A.AnimationType.BUILDUP)) {
+            const animation = this.animations.get(object);
+            animation.seek(Math.floor(elapsed / buildupTicksPerFrame(animation.props.frameCount, buildupTime)));
+            object.setFrame(animation.getCurrentFrame());
         }
     }
     hasObjectWithStoppedAnimation(t) {

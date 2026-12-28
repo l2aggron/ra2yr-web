@@ -30,6 +30,7 @@ import { C4ChargeTrait } from "@/game/gameobject/trait/C4ChargeTrait";
 import { HelipadTrait } from "@/game/gameobject/trait/HelipadTrait";
 import { UnitReloadTrait } from "@/game/gameobject/trait/UnitReloadTrait";
 import { WaitForBuildUpTask } from "@/game/gameobject/task/WaitForBuildUpTask";
+import { WaitTicksTask } from "@/game/gameobject/task/system/WaitTicksTask";
 import { SuperWeaponTrait } from "@/game/gameobject/trait/SuperWeaponTrait";
 import { GapGeneratorTrait } from "@/game/gameobject/trait/GapGeneratorTrait";
 import { PsychicDetectorTrait } from "@/game/gameobject/trait/PsychicDetectorTrait";
@@ -273,6 +274,12 @@ export class Building extends Techno {
     }
     getBuildupTicks(buildupTimeMinutes: number): number {
         return buildupTicks(buildupFrames(this.art, !!this.gateTrait), buildupTimeMinutes);
+    }
+    /** Ticks of the build-up already run; the strip on the screen follows it. */
+    getBuildupElapsed(buildupTimeMinutes: number): number {
+        const task = this.unitOrderTrait.getCurrentTask();
+        const wait = task instanceof WaitForBuildUpTask ? task.children[0] : undefined;
+        return wait instanceof WaitTicksTask ? this.getBuildupTicks(buildupTimeMinutes) - 1 - wait.ticksLeft : 0;
     }
     /** A sold yard leaves at stage 23 of its strip (UndeploysInto and no archive target, gamemd.exe.c:68858). */
     getSaleTicks(buildupTimeMinutes: number): number {

@@ -5,6 +5,9 @@ export class WaitTicksTask extends Task {
         super();
         this.ticks = ticks;
     }
+    get ticksLeft(): number {
+        return Math.max(0, this.ticks);
+    }
     onTick(): boolean {
         return this.isCancelling() || !(this.ticks-- > 0);
     }

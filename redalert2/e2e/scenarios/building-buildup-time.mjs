@@ -4,9 +4,8 @@
 // Six types whose strips differ in length are placed on one game tick, side by side. Every game update is
 // counted, and every browser frame reads the strip that is on the screen.
 //   AC-3  each type is Ready after the ticks that retail showed (oracle scene buildup-time, 2026-12-28)
-//   AC-5  the strip on the screen runs at the simulation's rate, and gives way to the finished building
-//         when the building becomes Ready. A strip starts with the first picture after the placement, so
-//         it may trail the game by the longest pause between two pictures, and by that much only.
+//   AC-5  every picture of the strip shows the frame of the simulation's tick, up to the last tick
+//         before Ready, and the finished building stands there from the first picture after it
 //
 //   python scripts/e2e/e2e-laptop.py building-buildup-time -- bun run e2e building-buildup-time
 import { AnimationType, ObjectType, sample, orFail, caption, markAction, revealCast, frameCast, frameOn, muteBots } from '../lib/game.mjs';
@@ -86,33 +85,35 @@ const placeAndWatch = (page, sites) => page.evaluate(([list, buildup, ready]) =>
         watch.rows[name] = { readyAfter: null, frameCount: null, hiddenAt: null, seen: [] };
         return building;
     });
+    // Read right after the building is drawn, so the tick and the frame belong to one picture.
+    const hook = (building) => {
+        const renderable = debug.renderableManager.getRenderableByGameObject(building);
+        if (!renderable || Object.hasOwn(renderable, 'update')) return;
+        const row = watch.rows[building.name];
+        const draw = renderable.update;
+        renderable.update = function (...args) {
+            const result = draw.apply(this, args);
+            const object = this.animObjects?.get(buildup)?.[0];
+            const animation = object && this.animations.get(object);
+            if (!animation) return result;
+            if (object.get3DObject()?.visible) {
+                row.frameCount = animation.props.frameCount;
+                row.seen.push([watch.updates, animation.getCurrentFrame()]);
+            } else row.hiddenAt ??= watch.updates;
+            return result;
+        };
+    };
+    buildings.forEach(hook);
     const update = game.update;
     game.update = function (...args) {
         const result = update.apply(this, args);
         watch.updates++;
         for (const building of buildings) {
+            hook(building);
             if (building.buildStatus === ready) watch.rows[building.name].readyAfter ??= watch.updates;
         }
         return result;
     };
-    const read = () => {
-        for (const building of buildings) {
-            const row = watch.rows[building.name];
-            const renderable = debug.renderableManager.getRenderableByGameObject(building);
-            const object = renderable?.animObjects?.get(buildup)?.[0];
-            const animation = object && renderable.animations.get(object);
-            if (!animation) continue;
-            if (!object.get3DObject()?.visible) {
-                if (row.seen.length) row.hiddenAt ??= watch.updates;
-                continue;
-            }
-            if (row.readyAfter !== null) continue;
-            row.frameCount = animation.props.frameCount;
-            row.seen.push([watch.updates, animation.getCurrentFrame()]);
-        }
-        requestAnimationFrame(read);
-    };
-    requestAnimationFrame(read);
 }, [sites, AnimationType.BUILDUP, BuildStatus.Ready]);
 
 export async function run(ctx) {
@@ -137,25 +138,22 @@ export async function run(ctx) {
         const [frames, ticks] = OBSERVED[name];
         const { readyAfter, frameCount, hiddenAt, seen } = rows[name];
         const perFrame = ticks / (frames - 1);
-        // Positive: the strip is ahead of the game. A strip that already waits on its last frame says nothing.
-        const leads = seen.filter(([, frame]) => frame < frames - 1).map(([updates, frame]) => frame - updates / perFrame);
-        const pause = Math.max(...seen.slice(1).map(([updates], index) => updates - seen[index][0]));
-        const round = (value) => Number(value.toFixed(2));
+        const wrong = seen.filter(([updates, frame]) => frame !== Math.floor(updates / perFrame));
         return {
-            name, expected: ticks, readyAfter, hiddenAt, frames: frameCount, reads: seen.length, last: seen.at(-1)?.[1],
-            spread: round(Math.max(...leads) - Math.min(...leads)), leadTicks: round(leads.at(-1) * perFrame), pause,
+            name, expected: ticks, readyAfter, hiddenAt, frames: frameCount, reads: seen.length,
+            lastTick: seen.at(-1)?.[0], lastFrame: seen.at(-1)?.[1], wrong: wrong.length,
         };
     });
-    table('  build-up', lines, ['name', 'expected', 'readyAfter', 'hiddenAt', 'frames', 'reads', 'last', 'spread', 'leadTicks', 'pause']);
+    table('  build-up', lines, ['name', 'expected', 'readyAfter', 'hiddenAt', 'frames', 'reads', 'lastTick', 'lastFrame', 'wrong']);
     for (const name of names) log(`  ${name} [update, frame]: ${rows[name].seen.map((read) => read.join(':')).join(' ')}`);
     for (const line of lines) {
         const [frames] = OBSERVED[line.name];
         expect(line.readyAfter === line.expected, `AC-3 ${line.name} is Ready after ${line.expected} ticks`, line);
         expect(line.frames === frames && line.reads >= 6, `AC-5 ${line.name} plays its strip of ${frames} frames`, line);
-        // 1 for the whole-frame steps, and a quarter for the rounding of the update count.
-        expect(line.spread <= 1.25, `AC-5 ${line.name}: the strip runs at the rate of the build-up`, line);
-        expect(Math.abs(line.leadTicks) <= line.pause + line.expected / (frames - 1), `AC-5 ${line.name}: the strip is in step with the game`, line);
-        expect(line.hiddenAt >= line.expected && line.hiddenAt <= line.expected + line.pause, `AC-5 ${line.name}: the strip gives way when the building is Ready`, line);
+        expect(line.wrong === 0, `AC-5 ${line.name}: every picture shows the frame of its tick`, line);
+        // 5 ticks are 83 ms. A longer pause between two pictures leaves the end of the strip unseen: no verdict.
+        expect(line.lastTick < line.expected && line.lastTick >= line.expected - 5, `AC-5 ${line.name}: the strip is seen up to Ready, and not after it`, line);
+        expect(line.hiddenAt >= line.expected && line.hiddenAt <= line.expected + 5, `AC-5 ${line.name}: the finished building follows at Ready`, line);
     }
     await caption(page, `building-buildup-time - AC-3, AC-5\n${lines.map((line) => `${line.name} ${line.readyAfter}`).join('  ')} ticks`);
     log(`  updates watched: ${WATCH_UPDATES}`);

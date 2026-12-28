@@ -70,6 +70,12 @@ export class Animation {
             this.state = AnimationState.STOPPED;
         }
     }
+    /** Show the frame `frames` steps into the strip. For a strip that the simulation's clock drives. */
+    seek(frames: number): void {
+        const { start, end, reverse } = this.props;
+        const step = Math.min(Math.max(0, frames), end - start);
+        this.frameNo = reverse ? end - step : start + step;
+    }
     endLoop(): void {
         this.endLoopFlag = true;
     }

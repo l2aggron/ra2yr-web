@@ -87,7 +87,14 @@ describe('build-up time', () => {
         const built: Record<string, number> = {}, gone: Record<string, number> = {}, sold: Record<string, number> = {}, expected: Record<string, number> = {};
         for (const [name, [, ticks]] of Object.entries(OBSERVED)) {
             const [building] = worker.placeAt(name, game.map.tiles.getByMapCoords(51, 96), true);
-            built[name] = ticksUntil(() => building.buildStatus === BuildStatus.Ready);
+            const elapsed: number[] = [];
+            built[name] = ticksUntil(() => {
+                if (building.buildStatus === BuildStatus.Ready) return true;
+                elapsed.push(building.getBuildupElapsed(BUILDUP_TIME));
+                return false;
+            });
+            // AC-5: the clock of the strip on the screen counts every tick up to Ready.
+            expect(elapsed).toEqual(Array.from({ length: ticks }, (_, tick) => tick));
             game.sellTrait.sell(building);
             if (name !== 'CAHOSP') {
                 sold[name] = ticksUntil(() => !building.isSpawned);
@@ -105,7 +112,7 @@ describe('build-up time', () => {
         let yard: any;
         const yardOf = () => yard = human.getOwnedObjects().find((object: any) => object.isBuilding() && object.rules.constructionYard);
         for (let tick = 0; tick < 200 && !yardOf(); tick++) game.update();
-// SPEC-BUILDUP-2: one tick short of retail's 31, cause not read.
+        // SPEC-BUILDUP-2: one tick short of retail's 31, cause not read.
         expect([yard.name, ticksUntil(() => yard.buildStatus === BuildStatus.Ready)]).toEqual(['NACNST', 30]);
     }, 60000);
 });
