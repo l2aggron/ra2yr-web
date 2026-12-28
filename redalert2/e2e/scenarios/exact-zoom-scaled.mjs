@@ -2,7 +2,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Coords } from '../../src/game/Coords.ts';
-import { ObjectType, spawnCast, revealCast, frameCast, markAction, caption } from '../lib/game.mjs';
+import { ObjectType, spawnCast, revealCast, frameCast, markAction, caption, panTo } from '../lib/game.mjs';
 import { setUiScale } from '../lib/layout.mjs';
 import { probe, castInRect, coverMap, setZoom, canvasCentre, configureGrid } from '../lib/scroll-grid.mjs';
 
@@ -87,6 +87,8 @@ export async function run({ page, config, expect, log }) {
                 expect(Math.abs(pixels.zoom - wanted) < 1e-6 && !pixels.nonBlack, 'AC-13 black shroud below 1', { wanted, pixels });
             }
             await setZoom(page, 1);
+            // The whole-map zoom clamps the pan to the map centre, so go back to the cast.
+            await panTo(page, centre);
         } finally {
             await page.evaluate(() => {
                 const d = window.__ra2debug;
