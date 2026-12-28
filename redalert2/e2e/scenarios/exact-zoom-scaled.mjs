@@ -154,7 +154,7 @@ export async function run({ page, config, expect, log }) {
         await page.mouse.move(pointer.x, pointer.y);
         for (let i = 1; i <= 12; i++) {
             const wanted = (i <= 6 ? 10 + i : 22 - i) / 10;
-            await page.mouse.wheel(0, i <= 6 ? 120 : -120);
+            await page.mouse.wheel(0, i <= 6 ? -120 : 120);
             await page.waitForFunction(z => window.__ra2debug.worldScene.cameraZoom.getZoom() === z, wanted);
             await page.waitForTimeout(350);
         }
