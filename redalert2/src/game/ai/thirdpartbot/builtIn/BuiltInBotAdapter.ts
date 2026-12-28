@@ -1,7 +1,6 @@
 import { Bot } from '../../../bot/Bot';
 import { BuiltInBot } from './bot/bot';
 import { BotProfile, NORMAL_BOT_PROFILE } from './botProfiles';
-import { BotRegistry } from '../BotRegistry';
 import { Countries, isRefineryBuilding } from './bot/logic/common/utils';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { QueueType, QueueStatus } from '@/game/player/production/ProductionQueue';
@@ -315,31 +314,4 @@ export class BuiltInBotAdapter extends Bot {
         const c = (countryName || '').toLowerCase();
         return BuiltInBotAdapter.ALLIED_COUNTRIES.some((name) => name.toLowerCase() === c);
     }
-}
-
-/**
- * Register BuiltInBot as a built-in third-party bot.
- */
-export function registerBuiltInBot(): void {
-    BotRegistry.getInstance().register({
-        id: 'builtIn-bot',
-        displayName: 'AI-Normal (BuiltIn)',
-        version: '0.6.1',
-        author: 'BuiltIn',
-        description: 'Normal difficulty AI. Full strategy system with missions, threat analysis, and build prioritization.',
-        factory: (name: string, country: string) => {
-            const bot = new BuiltInBotAdapter(name, country);
-            return {
-                id: 'builtIn-bot',
-                displayName: 'AI-Normal (BuiltIn)',
-                version: '0.6.1',
-                author: 'BuiltIn',
-                description: 'Normal difficulty AI',
-                onGameStart: (gameApi: any) => bot.onGameStart(gameApi),
-                onGameTick: (gameApi: any) => bot.onGameTick(gameApi),
-                onGameEvent: (event: any, _data: any) => bot.onGameEvent(event),
-            };
-        },
-        builtIn: true,
-    });
 }

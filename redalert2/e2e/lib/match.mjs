@@ -32,7 +32,7 @@ export const matchTick = (page) => page.evaluate(() =>
  * insensitive) or a countryId number; `difficulty` is an `AiDifficulty` value.
  */
 export async function toMatch(page, log, {
-    map = null, player = 0, bot = 1, difficulty, playerStart = 0, botStart = 1, seed = null,
+    map = null, player = 0, bot = 1, difficulty, playerStart = 0, botStart = 1, seed = null, customBotId,
 } = {}) {
     await openSkirmish(page);
     await page.waitForFunction(() => !!window.__ra2debug?.skirmishLobby, null, { timeout: 120_000 });
@@ -53,7 +53,7 @@ export async function toMatch(page, log, {
         localStorage.setItem('_r_lastCountry', String(p));
         localStorage.setItem('_r_lastStartPos', String(ps));
         localStorage.setItem('_r_lastBots', bots);
-    }, [playerId, playerStart, JSON.stringify([null, { d: difficulty, c: botId, s: botStart, t: NO_TEAM_ID }])]);
+    }, [playerId, playerStart, JSON.stringify([null, { d: difficulty, b: customBotId, c: botId, s: botStart, t: NO_TEAM_ID }])]);
     await toMenu(page);
     if (seed) await page.evaluate((values) => {
         const url = new URL(location.href);

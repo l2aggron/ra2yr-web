@@ -56,7 +56,8 @@ export class BotManager {
         this.botDebugIndex.onChange.subscribe(debugIndexHandler);
         this.disposables.add(() => this.botDebugIndex.onChange.unsubscribe(debugIndexHandler));
         eventsApi.subscribe((event: any) => {
-            this.bots.forEach(bot => {
+            this.bots.forEach((bot, house) => {
+                if (house.quietAi) return;
                 try {
                     bot.onGameEvent(event, this.gameApi);
                 } catch (e) {
@@ -103,7 +104,7 @@ export class BotManager {
         }
         for (const combatant of gameState.getCombatants().filter((c: any) => c.isAi)) {
             const bot = this.bots.get(combatant);
-            if (!bot) {
+            if (!bot || combatant.quietAi) {
                 continue;
             }
             try {

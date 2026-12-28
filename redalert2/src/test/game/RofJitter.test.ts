@@ -1,9 +1,11 @@
 import { expect, test } from 'bun:test';
 import '@/game/gameobject/trait/HarvesterTrait';
+import { ObjectType } from '@/engine/type/ObjectType';
 import { Weapon } from '@/game/Weapon';
 import { WeaponType } from '@/game/WeaponType';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 import { ParasiteableTrait } from '@/game/gameobject/trait/ParasiteableTrait';
+import { calculateGlobalThreat } from '@/game/ai/thirdpartbot/builtIn/bot/logic/threat/threatCalculator';
 
 // Stop at the map boundary after arming the timer, as in BerserkFireGates.
 function setup(draw: number, burst = 1) {
@@ -65,6 +67,24 @@ test('AC-3: only missing BurstDelay draws inside a burst and sonic skips jitter'
     expect(sonic.draws).toEqual([]);
     expect(s.shot()).toBe(11);
     expect(s.draws).toEqual([[3, 5], [0, 2]]);
+});
+
+test('AC-4: bot threat reads the base rate without consuming the next shot draw', () => {
+    const { game, draws, weapon, shot } = setup(2);
+    const rules = { type: ObjectType.Vehicle, primary: 'Gun' };
+    game.getVisibleUnits = (_name: string, side: string) => side === 'enemy' ? [1] : [];
+    game.getGameObjectData = () => ({ id: 1, name: 'Tank', rules, hitPoints: 1, maxHitPoints: 1 });
+    game.rulesApi = {
+        aircraftRules: new Map(), buildingRules: new Map(), infantryRules: new Map(),
+        vehicleRules: new Map([['Tank', rules]]),
+        getWeapon: () => weapon, getProjectile: () => null,
+    };
+    const threat = () => calculateGlobalThreat(game, { name: 'Bot' } as any, 1).totalOffensiveLandThreat;
+    expect(threat()).toBe(2);
+    expect(draws).toEqual([]);
+    expect(shot()).toBe(12);
+    expect(threat()).toBe(2);
+    expect(draws).toEqual([[0, 2]]);
 });
 
 test('a spark weapon reloads in its raw ROF and a spawner shot takes no draw', () => {

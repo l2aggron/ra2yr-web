@@ -76,6 +76,7 @@ import { campaignStorage, canSave, recordGame, tryAutoSave } from '@/gui/save/Sa
 import { readHeader, writeSave } from '@/gui/save/SaveFile';
 import { STATE_VERSION } from '@/game/snapshot/stateVersion';
 import { encode, type Snapshot } from '@/game/snapshot';
+import { SUPALOSA_BOTS } from '@/game/ai/thirdpartbot/builtIn/botProfiles';
 import { canSnapshot } from '@/game/snapshot/hooks';
 import { pauseForSave, resumeSnapshot, resumeCampaign, type CampaignSave } from '@/game/snapshot/loadCampaign';
 import { createCampaignGameOpts, startMission, type MissionEntry } from '@/game/gameopts/CampaignGameOpts';
@@ -941,7 +942,8 @@ export class GameScreen extends RootScreen {
         debugRoot.game = game;
         debugRoot.quietAi = (names?: string[], quiet = true) => {
             if (game.isCampaign) return 0;
-            const houses = game.getCombatants().filter(p => p.isAi && !game.botManager.bots.has(p)
+            const houses = game.getCombatants().filter(p => p.isAi
+                && (!game.botManager.bots.has(p) || (p.customBotId && SUPALOSA_BOTS.has(p.customBotId)))
                 && (!names || names.includes(p.name)));
             for (const house of houses) house.quietAi = quiet;
             return houses.length;

@@ -24,6 +24,7 @@ import { findIndexReverse } from '@/util/array';
 import { PreferredHostOpts } from '@/gui/screen/mainMenu/lobby/PreferredHostOpts';
 import { Parser } from '@/network/gameopt/Parser';
 import { Serializer } from '@/network/gameopt/Serializer';
+import { SUPALOSA_BOTS } from '@/game/ai/thirdpartbot/builtIn/botProfiles';
 import { BotRegistry } from '@/game/ai/thirdpartbot/BotRegistry';
 import { engineersToCapture } from '@/game/rules/engineerCapture';
 
@@ -316,6 +317,7 @@ export class PregameController {
         } else {
             names.set('Custom', aiUiNames.get(AiDifficulty.Custom)!);
         }
+        for (const [id, bot] of SUPALOSA_BOTS) names.set(`Custom:${id}`, bot.displayName);
         return names;
     }
 

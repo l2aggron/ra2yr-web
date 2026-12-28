@@ -22,6 +22,7 @@ export function isScreenEvent(owner: any, key: string, value: unknown) {
 }
 
 export function canSnapshot(game: any): boolean {
+    // ceiling: built-in Supalosa uses replay saves. Its snapshot code is in e116472d7^.
     // A Custom slot can resolve to a different adapter after an upload.
     for (const ai of game.gameOpts?.aiPlayers ?? []) {
         if (ai?.difficulty === AiDifficulty.Custom) return false;

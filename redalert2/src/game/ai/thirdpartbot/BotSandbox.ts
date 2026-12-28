@@ -1,5 +1,5 @@
 import { ThirdPartyBotInterface, ThirdPartyBotMeta } from './ThirdPartyBotInterface';
-import { BotRegistry } from './BotRegistry';
+import { BotRegistry, ReservedBotIdError } from './BotRegistry';
 
 /**
  * Allowed file extensions for bot scripts inside the zip.
@@ -357,6 +357,7 @@ export class BotSandbox {
             BotRegistry.getInstance().registerWithSource(meta, mainScript, sourceFileName);
             return meta;
         } catch (e) {
+            if (e instanceof ReservedBotIdError) throw e;
             console.error('[BotSandbox] Failed to load bot:', e);
             return null;
         }

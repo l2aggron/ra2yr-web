@@ -7,6 +7,8 @@ import { TiberiumType } from '@/engine/type/TiberiumType';
 import { IniFile } from '@/data/IniFile';
 import { TechnoRules } from '@/game/rules/TechnoRules';
 import { ObjectType } from '@/engine/type/ObjectType';
+import { isRefineryBuilding } from '@/game/ai/thirdpartbot/builtIn/bot/logic/common/utils';
+import { Harvester } from '@/game/ai/thirdpartbot/builtIn/bot/logic/building/harvester';
 
 // Task bot-full-game (yr-port 5.6a), zone C: the bot's map API and its
 // refinery count. AC-17, AC-18, AC-19 of the task doc.
@@ -90,7 +92,10 @@ describe('MapApi ore count (AC-18)', () => {
 });
 
 describe("the bot's refinery count holds a Yuri Slave Miner (AC-19)", () => {
-    // Neither form of the Slave Miner has Refinery=, but both carry Enslaves=SLAV (rulesmd.ini [SMIN] and [YAREFN]),
+    // The bot counts refineries as `rules.refinery` where it sizes its economy
+    // (harvester.ts:27, expansionMission.ts:359, BuiltInBotAdapter.ts:185,
+    // bot.ts:275). Retail carries no Refinery= key on either form of the Slave
+    // Miner, but both carry Enslaves=SLAV (rulesmd.ini [SMIN] and [YAREFN]),
     // and TechnoRules derives the flag from Enslaves= (TechnoRules.ts:824-830).
     const ini = new IniFile([
         '[YAREFN]', 'Enslaves=SLAV', 'UndeploysInto=SMIN', 'ResourceGatherer=yes', 'ResourceDestination=yes', 'Storage=200',
@@ -124,6 +129,43 @@ describe("the bot's refinery count holds a Yuri Slave Miner (AC-19)", () => {
         // The difficulty cap counts deployed miners by name only
         // (baseBuildingMission.ts:213), so the mobile one is outside it.
         expect(api.getVisibleUnits('yuri', 'self', (r) => r.name === 'YAREFN')).toEqual([2]);
+    });
+});
+
+describe("the bot's refinery predicate excludes the mobile Slave Miner (SPEC-BOT-13, AC-1, AC-2)", () => {
+    const ini = new IniFile([
+        '[YAREFN]', 'Enslaves=SLAV', 'ResourceGatherer=yes', 'ResourceDestination=yes', 'Storage=200',
+        '[SMIN]', 'DeploysInto=YAREFN', 'Enslaves=SLAV', 'ResourceGatherer=yes', 'ResourceDestination=yes', 'Storage=20',
+    ].join('\n'));
+    const rules = (name: string, type: ObjectType) => new TechnoRules(type, ini.getSection(name) as any, 0, {});
+    const apiOver = (owned: any[]) => {
+        const player = { name: 'yuri', getOwnedObjects: () => owned };
+        const game: any = { rules: {}, getPlayerByName: () => player };
+        return new GameApi(game, false);
+    };
+
+    test('AC-1: an undeployed SMIN is not a refinery building', () => {
+        expect(isRefineryBuilding(rules('SMIN', ObjectType.Vehicle))).toBe(false);
+    });
+
+    test('AC-2: a deployed YAREFN is a refinery building', () => {
+        expect(isRefineryBuilding(rules('YAREFN', ObjectType.Building))).toBe(true);
+    });
+
+    test('AC-1/AC-2: a Yuri bot with only a mobile SMIN counts 0 refineries, with a YAREFN counts 1', () => {
+        const smin = { id: 1, rules: rules('SMIN', ObjectType.Vehicle) };
+        const yarefn = { id: 2, rules: rules('YAREFN', ObjectType.Building) };
+        expect(apiOver([smin]).getVisibleUnits('yuri', 'self', isRefineryBuilding)).toEqual([]);
+        expect(apiOver([smin, yarefn]).getVisibleUnits('yuri', 'self', isRefineryBuilding)).toEqual([2]);
+    });
+
+    test('AC-3: the Harvester priority sees no refinery behind a lone mobile SMIN', () => {
+        const smin = { id: 1, rules: rules('SMIN', ObjectType.Vehicle) };
+        const yarefn = { id: 2, rules: rules('YAREFN', ObjectType.Building) };
+        const harvester = new Harvester(10, 1, 0);
+        const priority = (owned: any[]) => harvester.getPriority(apiOver(owned), { name: 'yuri' } as any, {} as any, null);
+        expect(priority([smin])).toBe(0);
+        expect(priority([smin, yarefn])).toBeGreaterThan(0);
     });
 });
 

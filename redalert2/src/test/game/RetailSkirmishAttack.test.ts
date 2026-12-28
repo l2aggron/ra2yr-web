@@ -1,5 +1,6 @@
 import '@/game/gameobject/trait/HarvesterTrait';
 import { test, expect, afterEach } from 'bun:test';
+import { isRetailAiHouse } from '@/game/house/isRetailAiHouse';
 import { Team } from '@/game/team/Team';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { createHeadlessGame, loadHeadlessEngine, loadMapFile, locateGameRes } from '@/test/support/headlessGame';
@@ -29,19 +30,55 @@ afterEach(() => {
     active.clear();
 });
 
-async function setup(side?: string) {
+async function setup(side?: string, customBotId?: string) {
     const mapFile = loadMapFile(await loadHeadlessEngine(locateGameRes().dir!), MAP_NAME);
     const opts = skirmishOpts();
     const countries = new Rules(Engine.rules!).getMultiplayerCountries();
     opts.aiPlayers = (side ? [side, undefined, undefined] : ['Americans','Russians','YuriCountry']).map((name,i) =>
         name ? { difficulty: [AiDifficulty.Brutal,AiDifficulty.Normal,AiDifficulty.Easy][i],
             countryId: countries.findIndex(c => c.name === name), colorId:i+1, startPos:i+1, teamId:NO_TEAM_ID } : undefined);
+    if (customBotId) Object.assign(opts.aiPlayers[0]!, { difficulty: AiDifficulty.Custom, customBotId });
     const game = await createHeadlessGame({ mapFile, gameOpts: opts,
         gameId: side === 'YuriCountry' ? 'retail-yuri' : 'retail-house', timestamp: 1765670400000, localPlayerName: 'Human' });
     active.add(game);
     game.start();
     return game;
 }
+
+test('AC-10 Easy, Normal and Brutal have no bot objects', async () => {
+    const game = await setup();
+    expect(game.getCombatants().filter(p => p.isAi)).toHaveLength(3);
+    expect(game.botManager.bots.size).toBe(0);
+});
+
+test('AC-11 AC-12 Supalosa builds without retail orders and repeats the same hashes', async () => {
+    async function run() {
+        const game = await setup('Russians', 'supalosa-normal');
+        const house = game.getCombatants().find(p => p.isAi)!;
+        expect(isRetailAiHouse(house, game)).toBe(false);
+        expect(game.botManager.bots.get(house)?.constructor.name).toBe('BuiltInBotAdapter');
+        const triggerTimer = game.aiTriggers!.state(house).left;
+        const hashes = [];
+        for (let tick = 1; tick <= 3000; tick++) {
+            game.update();
+            if (tick % 100 === 0) {
+                hashes.push(game.getHash());
+                expect(game.aiTriggers!.state(house).left).toBe(triggerTimer);
+                expect(game.houseProduction!.nodes.has(house)).toBe(false);
+                expect([...game.teams].some(team => team.owner === house)).toBe(false);
+            }
+        }
+        expect(game.botManager.bots.get(house).lastInnerBotErrorTick).toBe(-Infinity);
+        const base = [...house.buildings].map(b => b.name);
+        expect(base).toContain('NACNST');
+        expect(base).toContain('NAREFN');
+        active.delete(game);
+        game.dispose();
+        return hashes;
+    }
+    const first = await run();
+    expect(await run()).toEqual(first);
+}, 60000);
 
 test('AC-12/13 three retail houses replay and reload', async () => {
     async function run(reload = false) {

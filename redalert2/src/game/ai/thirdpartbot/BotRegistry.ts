@@ -1,5 +1,8 @@
 import { ThirdPartyBotMeta } from './ThirdPartyBotInterface';
 import { BotSandbox } from './BotSandbox';
+import { SUPALOSA_BOTS } from './builtIn/botProfiles';
+
+export class ReservedBotIdError extends Error {}
 
 interface PersistedBot {
     id: string;
@@ -33,6 +36,9 @@ export class BotRegistry {
      * Register a third-party bot.
      */
     register(meta: ThirdPartyBotMeta): void {
+        if (SUPALOSA_BOTS.has(meta.id)) {
+            throw new ReservedBotIdError(`Bot ID "${meta.id}" belongs to a built-in bot. Choose another ID.`);
+        }
         if (this.bots.has(meta.id)) {
             console.warn(`[BotRegistry] Bot "${meta.id}" is already registered, overwriting.`);
         }
@@ -120,7 +126,7 @@ export class BotRegistry {
         try {
             const bots: PersistedBot[] = JSON.parse(data);
             for (const bot of bots) {
-                if (this.bots.has(bot.id)) {
+                if (SUPALOSA_BOTS.has(bot.id) || this.bots.has(bot.id)) {
                     continue;
                 }
                 const meta = BotSandbox.loadBotFromSource(bot.source, bot.sourceFile);

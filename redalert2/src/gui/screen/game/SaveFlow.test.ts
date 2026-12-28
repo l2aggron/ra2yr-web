@@ -352,7 +352,7 @@ test('save flow another tab removed a legacy file during deletion', async () => 
     expect(f.rows()).toEqual([]);
 });
 
-for (const kind of ['uploaded', 'missing', 'deleted']) test('AC-70 named replay for ' + kind + ' bot', async () => {
+for (const kind of ['uploaded', 'missing', 'deleted', 'built-in']) test((kind === 'built-in' ? 'AC-14' : 'AC-70') + ' named replay for ' + kind + ' bot', async () => {
     const { BotFactory } = await import('@/game/bot/BotFactory');
     const { AiDifficulty } = await import('@/game/gameopts/GameOpts');
     const { ThirdPartyBotAdapter } = await import('@/game/ai/thirdpartbot/ThirdPartyBotAdapter');
@@ -369,11 +369,12 @@ for (const kind of ['uploaded', 'missing', 'deleted']) test('AC-70 named replay 
         game.botManager.bots.set('ai', Object.create(ThirdPartyBotAdapter.prototype));
     } else {
         const seat = { countryId: -2, colorId: -2, startPos: -2, teamId: -2 };
-        const ai = { ...seat, difficulty: AiDifficulty.Custom, customBotId: kind === 'deleted' ? 'deleted' : undefined };
+        const ai = { ...seat, difficulty: AiDifficulty.Custom, customBotId: kind === 'built-in' ? 'supalosa-normal' : kind === 'deleted' ? 'deleted' : undefined };
         Object.assign(game.gameOpts, { humanPlayers: [{ ...seat, name: 'Player' }], aiPlayers: [undefined, ai, ...Array(6).fill(undefined)] });
         game.botManager.bots.set('ai', new BotFactory().create({
             name: 'ai', isAi: true, aiDifficulty: ai.difficulty, customBotId: ai.customBotId, country: { name: 'Americans' },
         }));
+        if (kind === 'built-in') expect(game.botManager.bots.get('ai').constructor.name).toBe('BuiltInBotAdapter');
     }
     await f.enter(true, options);
     f.input().onChange({ target: { value: 'My match' } });

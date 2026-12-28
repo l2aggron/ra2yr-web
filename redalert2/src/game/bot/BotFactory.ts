@@ -3,6 +3,9 @@ import { Bot } from './Bot';
 import { DummyBot } from './DummyBot';
 import { BotRegistry } from '../ai/thirdpartbot/BotRegistry';
 import { ThirdPartyBotAdapter } from '../ai/thirdpartbot/ThirdPartyBotAdapter';
+import { BuiltInBotAdapter } from '../ai/thirdpartbot/builtIn/BuiltInBotAdapter';
+import { SUPALOSA_BOTS } from '../ai/thirdpartbot/builtIn/botProfiles';
+
 export class BotFactory {
     create(player: {
         isAi: boolean;
@@ -20,6 +23,8 @@ export class BotFactory {
         if (player.aiDifficulty === AiDifficulty.Custom) {
             const registry = BotRegistry.getInstance();
             if (player.customBotId) {
+                const builtIn = SUPALOSA_BOTS.get(player.customBotId);
+                if (builtIn) return new BuiltInBotAdapter(player.name, player.country.name, builtIn.profile);
                 const meta = registry.get(player.customBotId);
                 if (meta) {
                     console.info(`[BotFactory] Using bot "${meta.displayName}" for "${player.name}"`);

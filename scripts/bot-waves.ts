@@ -117,7 +117,7 @@ for (seed = Number(firstSeed); seed < Number(firstSeed) + Number(seedsArg); seed
         return id;
     };
     const bot = (name: string, slot: number) =>
-        ({ difficulty: AiDifficulty.Brutal, countryId: country(name), colorId: slot, startPos: slot - 1, teamId: NO_TEAM_ID });
+        ({ difficulty: AiDifficulty.Custom, customBotId: 'supalosa-brutal', countryId: country(name), colorId: slot, startPos: slot - 1, teamId: NO_TEAM_ID });
     game = await createHeadlessGame({
         mapFile, gameId: `bot-waves-${seed}`, timestamp: 1_765_670_400_000 + seed * 1000, localPlayerName: OBSERVER,
         gameOpts: {

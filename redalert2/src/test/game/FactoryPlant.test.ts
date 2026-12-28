@@ -12,6 +12,7 @@ import { UpdateQueueAction, UpdateType } from '@/game/action/UpdateQueueAction';
 import { Game } from '@/game/Game';
 import { FactoryTrait } from '@/game/gameobject/trait/FactoryTrait';
 import { DockTrait } from '@/game/gameobject/trait/DockTrait';
+import { GameApi } from '@/game/api/GameApi';
 
 // Task yr-industrial-plant: retail YR [NAINDP] FactoryPlant=yes multiplies the
 // owner's purchase prices per category; several plants stack multiplicatively
@@ -196,5 +197,15 @@ describe('refund basis fixed at queue time (round4 AC-2)', () => {
         queue.push(rhino, 1, 675);
         expect(factory.produceAircraftAt(building, queue.getFirst(), world)).toBe(true);
         expect(passed).toEqual([675]);
+    });
+});
+
+describe('the AI budget sees the discounted price', () => {
+    test('GameApi.getPurchaseValue applies the owner plants', () => {
+        const player = playerWith(plant());
+        const api: any = Object.create(GameApi.prototype);
+        api.game = { getPlayerByName: (name: string) => (name === 'yuri' ? player : undefined), sellTrait };
+        expect(api.getPurchaseValue('yuri', rhino)).toBe(675);
+        expect(() => api.getPurchaseValue('nobody', rhino)).toThrow();
     });
 });
