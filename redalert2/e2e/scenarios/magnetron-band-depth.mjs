@@ -130,16 +130,22 @@ const climbToCruise = (page, key, ticks, settle) => page.evaluate(async ([name, 
     };
     const before = at();
     const byTick = [];
-    let lastTick = -1;
-    while (cast.game.currentTick - cruiseTick < settleTicks) {
-        const tick = cast.game.currentTick;
-        if (tick !== lastTick) {
-            lastTick = tick;
-            byTick.push({
-                tick, y: +victim.position.worldPosition.y.toFixed(2), held: !!victim.magnetizedTrait.isActive(),
-            });
+    // Read inside the game's own update: on a slow machine the loop runs several ticks between two page timers.
+    const { game } = cast;
+    const update = game.update;
+    game.update = function (...args) {
+        const result = update.apply(this, args);
+        byTick.push({
+            tick: game.currentTick, y: +victim.position.worldPosition.y.toFixed(2), held: !!victim.magnetizedTrait.isActive(),
+        });
+        return result;
+    };
+    try {
+        while (game.currentTick - cruiseTick < settleTicks) {
+            await new Promise((resolve) => setTimeout(resolve, 4));
         }
-        await new Promise((resolve) => setTimeout(resolve, 4));
+    } finally {
+        game.update = update;
     }
     return {
         y: victim.position.worldPosition.y, ticks: cruiseTick - start,
@@ -308,7 +314,7 @@ export async function run({ page, config, expect, table, section, log }) {
     expect(cruise.held, 'the victim is still held at cruise height', cruise);
     const heights = cruise.byTick.map((row) => row.y);
     log(`  the victim's height by tick: ${cruise.byTick.map((row) => `${row.tick}:${row.y}`).join(' ')}`);
-    expect(cruise.byTick.length >= HOLD_READ_TICKS / 2
+    expect(cruise.byTick.length >= HOLD_READ_TICKS
         && cruise.byTick.every((row) => row.held)
         && Math.max(...heights) - Math.min(...heights) <= HOLD_DRIFT
         && Math.min(...heights) > pinned.levels.victim,
