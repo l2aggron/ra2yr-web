@@ -140,9 +140,10 @@ const standsOf = (bot, name, horizon) => {
  * with the reason otherwise: no lab, no stand of `LIMITS.mainSw` ticks (each
  * lost too early, or the last one younger at the end), or a bank under
  * `LIMITS.mainSwBank` for the whole window (a broke bot spends on survival, not
- * on a superweapon), or a main superweapon built in the window and given back,
- * because the base had no site for it (`bot.swNoSite`). Retail's computer stops
- * the same way on River Ram.
+ * on a superweapon), or main superweapons built and given back more than once,
+ * because the base had no site for them (`bot.swNoSite`), the last time within
+ * `LIMITS.swNoSiteGap` ticks of the end of the window. One refusal alone excuses
+ * nothing. Retail's computer stops the same way on River Ram.
  */
 export function judgeMainSuperweapon(bot, horizon) {
     const built = Object.entries(bot.swBuilt ?? {});

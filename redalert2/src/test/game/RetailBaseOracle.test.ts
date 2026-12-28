@@ -83,13 +83,16 @@ for (const { country, seen, offset } of cases) test(`AC-2 ${country}: the plan o
 }, 120000);
 
 type Cells = readonly (readonly [number, number])[];
-/** What the retail run had on the map by the frame of a building: ore that its miners took, units that stood in the way. */
+/** What the retail run had on the map: ore cells by the frame its miners emptied them, units in the way by the frame of a building. */
 type Scene = { mined?: Record<number, Cells>; units?: Record<number, Cells> };
 
 const sites: { name: string; country: string; map?: string; events: unknown; planned: number; scene?: Scene }[] = [
     ...cases.map(({ country, seen, planned }) => ({ name: country, country, events: seen.events, planned })),
     { name: 'Russians on River Ram', country: 'Russians', map: 'riverram.map', events: oracle['ai-riverram'].events, planned: 25, scene: {
-        mined: { 14840: [[53, 96], [54, 96], [55, 96], [53, 97], [54, 97], [55, 97]] },
+        mined: {
+            9160: [[54, 98]], 9440: [[53, 97]], 10860: [[54, 96]], 11120: [[54, 97]], 11420: [[53, 96]], 11640: [[52, 96]],
+            11860: [[53, 95]], 13000: [[54, 95]], 13280: [[55, 96]], 13560: [[55, 97]], 13840: [[56, 97]],
+        },
         units: { 13560: [[67, 84], [66, 83], [67, 82], [68, 84], [66, 82], [67, 83], [65, 82], [68, 83]] },
     } },
 ];
@@ -108,7 +111,8 @@ for (const { name, country, map, events, planned, scene } of sites) test(`AC-3 $
             if (lost) game.unspawnObject(lost);
             continue;
         }
-        for (const [rx, ry] of scene?.mined?.[frame] ?? []) {
+        const mined = Object.entries(scene?.mined ?? {}).filter(([since]) => Number(since) <= frame).flatMap(([, cells]) => cells);
+        for (const [rx, ry] of mined) {
             for (const o of [...game.map.getGroundObjectsOnTile(at(rx, ry))]) if (o.isOverlay()) game.unspawnObject(o);
         }
         const squad = (scene?.units?.[frame] ?? []).map(([rx, ry]) => {
@@ -121,7 +125,7 @@ for (const { name, country, map, events, planned, scene } of sites) test(`AC-3 $
         // A captured tech building was never planned. It changes hands and gets no spacer marks of the new house.
         const captured = /^CA/.test(type);
         // A Slave Miner deploys where the ore is. Only the first YAREFN comes from the plan.
-        const mined = type === 'YAREFN' && frame > 1920;
+        const slaveMiner = type === 'YAREFN' && frame > 1920;
         if (defences.includes(type)) {
             // The draws of the run are not known: the cell must be one that some draw reaches with this type.
             const found = new Set<string>();
@@ -141,7 +145,7 @@ for (const { name, country, map, events, planned, scene } of sites) test(`AC-3 $
             expect([...found]).toContain(label(type, x, y));
             checked++;
         }
-        else if (!rules.constructionYard && !captured && !mined) {
+        else if (!rules.constructionYard && !captured && !slaveMiner) {
             const tile = findSite(game, ai, rules);
             expect(label(type, tile?.rx, tile?.ry)).toBe(label(type, x, y));
             checked++;
