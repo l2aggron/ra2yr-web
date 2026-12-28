@@ -35,7 +35,8 @@ The longest entries, with retail addresses and measurements, are in
 - **Nuclear missiles do damage.** In 0.7.1 the nuke, shrapnel and airburst payloads hit
   for nothing.
 - **Yuri's side reworked unit by unit**, from the Slave Miner to the Bio Reactor.
-- **A bot that rebuilds a lost refinery**, uses superweapons and attacks buildings.
+- **A bot that rebuilds a lost refinery**, uses superweapons and attacks
+  buildings in full teams.
 
 ### Known limitations
 
@@ -56,9 +57,6 @@ The longest entries, with retail addresses and measurements, are in
   version.** The save at the start of each mission does.
 - **The mission movies come from the import script.** The import inside the browser
   does not convert them.
-- **Some Magnetron cases and building animations still differ from retail**, among
-  them a lifted transport whose passengers should keep firing and a vehicle lifted
-  off a high bridge.
 
 ### Added
 
@@ -166,7 +164,10 @@ The longest entries, with retail addresses and measurements, are in
   miner dies, they join the killer or turn neutral.
 - **Magnetron.** It lifts aircraft as well as vehicles, holds its attack while the
   victim hangs, and kills what it drops a vehicle on. A vehicle dropped on a unit, a
-  building or impassable ground dies too.
+  building or impassable ground dies too. A building takes the landing twice.
+- **Magnetron and what the victim carries.** Passengers of a lifted Battle Fortress keep
+  firing, a Giant Squid lets go of a lifted ship, and a lifted Carrier loses its
+  aircraft in flight. A vehicle dropped over a high bridge lands on the deck.
 - **Mastermind.** An overload shakes the hull and throws sparks, and armour now counts
   against its damage.
 - **Yuri and Yuri Prime.** A deployed Yuri fires sooner, on the frame that his art
@@ -203,6 +204,7 @@ The longest entries, with retail addresses and measurements, are in
   after a fixed countdown.
 - **The Force Shield covers only your and your allies' buildings in its radius**, and
   plays a sound before it ends.
+- **The Genetic Mutator without power plays its own idle animation.**
 - **The Genetic Mutator kills dogs and Rocketeers** instead of turning them into Brutes.
 - **A launch shows a radar event**, and the Psychic Dominator's shockwave ripples over
   the ground.
