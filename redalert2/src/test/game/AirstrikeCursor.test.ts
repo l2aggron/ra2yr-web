@@ -30,11 +30,11 @@ function cursor({ building = true, canC4 = true, invisibleInGame = false, inRang
     return order.getPointerType(mini, [source]);
 }
 
-test('AC-2 row 84 in range', () => expect(cursor()).toBe(PointerType.PsychicReveal));
-test('AC-2 row 84 outside range', () => expect(cursor({ inRange: false })).toBe(PointerType.PsychicReveal));
+test('row 82 in range', () => expect(cursor()).toBe(PointerType.AirStrike));
+test('row 82 outside range', () => expect(cursor({ inRange: false })).toBe(PointerType.AirStrike));
 test('AC-3 unit', () => expect(cursor({ building: false })).toBe(PointerType.AttackRange));
 test('AC-3 CanC4=no', () => expect(cursor({ canC4: false })).toBe(PointerType.AttackRange));
 test('AC-3 invisible building', () => expect(cursor({ invisibleInGame: true })).toBe(PointerType.AttackRange));
 test('AC-3 ordinary weapon', () => expect(cursor({ migAttackCursor: false })).toBe(PointerType.AttackRange));
 test('sabotage takes precedence', () => expect(cursor({ sabotageCursor: true })).toBe(PointerType.C4));
-test('AC-4 minimap', () => expect(cursor({ mini: true })).toBe(515));
+test('minimap: row 82 has no MiniFrame, so the full cursor stays', () => expect(cursor({ mini: true })).toBe(480));

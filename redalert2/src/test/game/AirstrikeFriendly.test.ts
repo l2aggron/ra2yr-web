@@ -94,7 +94,7 @@ test.skipIf(!gameRes.dir)('AC-4 control and cursor AC-2: the same tower becomes 
         const order = new AttackOrder(game);
         order.set(boris, target);
         expect(order.isValid()).toBe(true);
-        expect(order.getPointerType(false, [boris])).toBe(PointerType.PsychicReveal);
+        expect(order.getPointerType(false, [boris])).toBe(PointerType.AirStrike);
         const attack = boris.attackTrait;
         // The passive armor and threat gates run after weapon choice.
         const choices = spyOn(attack, 'chosenWeapon');

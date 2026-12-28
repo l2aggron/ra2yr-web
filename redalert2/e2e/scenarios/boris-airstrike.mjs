@@ -981,8 +981,8 @@ export async function run({ page, expect, table, section, log }) {
     // ------------------------------------------------------------- phase 1
     const hover = await hoverOnObject(page, targetA.id);
     const pointer = await pointerType(page);
-    expect(hover.found && pointer === PointerType.PsychicReveal,
-        'MiG cursor AC-2 Boris points at the enemy building with row 84', { hover, pointer });
+    expect(hover.found && pointer === PointerType.AirStrike,
+        'MiG cursor AC-2 Boris points at the enemy building with row 82, the red crosshair', { hover, pointer });
     await castSelect(page, ['boris', 'targetA']);
     section('phase 1: rookie strike (AC-8, AC-11, AC-12; SPEC-AIR-6/8/9/10/17/18/20/61)');
     await page.evaluate(() => {
