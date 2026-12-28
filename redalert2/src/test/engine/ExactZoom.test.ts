@@ -29,7 +29,7 @@ import { Renderer } from '@/engine/gfx/Renderer';
 import { CameraZoom } from '@/engine/renderable/CameraZoom';
 import { BoxedVar } from '@/util/BoxedVar';
 import { exactZoomFor, PixelScaleMode } from '@/gui/Viewport';
-import { cleanZoom, extent, phase, ZoomProjection } from '@/engine/gfx/ExactZoomPass';
+import { cleanZoom, ExactZoomPass, extent, phase, ZoomProjection } from '@/engine/gfx/ExactZoomPass';
 import { copyFrame } from '@/engine/gfx/copyFrame';
 
 test('only desktop Scaled requests exact zoom', () => {
@@ -160,4 +160,22 @@ for (const samples of [null, 0, 4]) test('copy frame samples=' + samples, () => 
         'init', [5, 'old'], [1, 'new'], 'attach', [0, 0, 7, 9, 0, 0, 7, 9, 3, 4],
         [1, 'old'], [5, 'reader'], 'delete',
     ] : ['copy']);
+});
+
+for (const stencil of [true, false]) test('the picture has the stencil and samples of the canvas, stencil=' + stencil, () => {
+    // The Magnetron's beam skips later hulls by stencil (SPEC-MAG-90), in this picture too.
+    const targets: THREE.WebGLRenderTarget[] = [];
+    const renderer = {
+        capabilities: { maxTextureSize: 4096 }, outputColorSpace: THREE.SRGBColorSpace,
+        getContext: () => ({ SAMPLES: 1, getParameter: () => 4, getContextAttributes: () => ({ stencil }) }),
+        setRenderTarget: (target: THREE.WebGLRenderTarget | null) => { if (target) targets.push(target); },
+        clear() {}, render() {}, setViewport() {},
+    } as unknown as THREE.WebGLRenderer;
+    const pass = new ExactZoomPass();
+    pass.render(renderer, { x: 0, y: 0, width: 800, height: 600 }, new THREE.Scene(),
+        new THREE.OrthographicCamera(), { x: 0, y: 0 }, 1.25);
+    expect(targets.length).toBe(1);
+    expect(targets[0].stencilBuffer).toBe(stencil);
+    expect(targets[0].samples).toBe(4);
+    pass.dispose();
 });

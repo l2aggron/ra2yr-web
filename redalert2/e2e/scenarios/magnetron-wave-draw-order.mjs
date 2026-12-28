@@ -1,5 +1,6 @@
 // SPEC-MAG-90, speed 6. E2E_DISABLE_MAGNETIC_WAVE_ORDER=1 leaves both
 // victims unmarked in the stencil buffer, so the first beam brightens the climber.
+// E2E_PIXEL_SCALE=1 with E2E_DSF=1.25 draws the world through the exact zoom picture (SPEC-PX-28).
 import { ObjectType, spawnCast, revealCast, frameCast, markAction, caption, orFail } from '../lib/game.mjs';
 import { gameSpeedState } from '../lib/browser.mjs';
 import { attackAndSample, bandPixelProbe } from '../lib/magnetron.mjs';
@@ -81,6 +82,16 @@ export async function run({ page, config, expect, table }) {
         return [high, climbing, first].map((unit) => unit.position.worldPosition.y);
     }, disabled);
     expect(new Set(ground).size === 1, 'the first beam and its crossing start on level ground', ground);
+    const scaled = process.env.E2E_PIXEL_SCALE === '1';
+    if (scaled) {
+        await page.evaluate(() => { window.__ra2debug.generalOptions.graphics.pixelScale.value = 1; });
+        await page.waitForTimeout(800);
+        const zoom = await page.evaluate(() => ({
+            exact: window.__ra2debug.renderer.constructor.exactZoom,
+            ratio: window.__ra2debug.renderer.pixelRatio,
+        }));
+        expect(zoom.exact && zoom.ratio === 1.25, 'the world is drawn at the exact zoom off the pixel grid', zoom);
+    }
     const revealed = await revealCast(page);
     const framed = await frameCast(page);
     expect(revealed.clear, 'all four actors are out of the shroud', revealed);

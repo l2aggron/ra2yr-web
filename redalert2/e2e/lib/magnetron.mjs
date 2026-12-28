@@ -549,7 +549,8 @@ export const bandPixelProbe = ([keys, margin, selectedBand]) => {
         three.setScissor(rect.x / ratio, rect.y / ratio, rect.width / ratio, rect.height / ratio);
         three.setScissorTest(true);
         three.clear();
-        three.render(worldScene.scene, worldScene.camera);
+        // The game's own path: in Scaled it goes through the exact zoom picture.
+        debug.renderer.renderScene(worldScene);
         three.setScissorTest(false);
     };
     // The first draw after a toggle can show the previous batch state.

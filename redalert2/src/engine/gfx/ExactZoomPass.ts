@@ -118,6 +118,8 @@ export class ExactZoomPass {
             const gl = renderer.getContext();
             this.target = new THREE.WebGLRenderTarget(width, height, {
                 samples: gl.getParameter(gl.SAMPLES), colorSpace: renderer.outputColorSpace as THREE.ColorSpace, internalFormat: 'RGBA8',
+                // The Magnetron's beam skips later hulls by stencil (SPEC-MAG-90).
+                stencilBuffer: gl.getContextAttributes()?.stencil,
             });
             // ceiling: Three r183 reserves display-space output for the canvas and XR.
             // Use its display shader path with ordinary RGBA8 storage to match canvas blending.
