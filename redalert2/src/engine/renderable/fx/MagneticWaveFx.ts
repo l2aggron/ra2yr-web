@@ -17,21 +17,27 @@ import * as THREE from 'three';
  *   3 Magnetron (  0, -50) (  0, +50) (  0, -50) (  0, +50)
  *
  * The beam length is added to the x of the first two corners only, so the first
- * pair is the far (target) end and the second pair the near (firer) end. Rows 0
- * to 2 therefore inset their band by 27-34 leptons at each end; row 3, the
- * Magnetron, does not - its band runs the whole way, with a constant half-width
- * of 50 leptons and no taper at all. Draw_Magnetic builds the quad in beam-local
- * space, interpolates the corner heights between the two endpoints, rotates it
- * about the vertical by the beam's ground angle and projects the corners into
- * MagPoints[4] (WaveEndSide1, WaveEndSide2, WaveStartSide2, WaveStartSide1). It
- * also lifts the firer end by 50 leptons, for wave types 0 and 3 only.
+ * pair is the far end and the second pair the near end. Rows 0 to 2 therefore
+ * inset their band by 27-34 leptons at each end; row 3, the Magnetron, does not -
+ * its band runs the whole way, with a constant half-width of 50 leptons and no
+ * taper at all. Draw_Magnetic builds the quad in beam-local space, interpolates
+ * the corner heights between the two endpoints, rotates it about the vertical by
+ * the beam's ground angle and projects the corners into MagPoints[4]
+ * (WaveEndSide1, WaveEndSide2, WaveStartSide2, WaveStartSide1).
+ *
+ * Which end is which (UpdateWave @0x762AF0). The NEAR end is Draw_Magnetic's first
+ * argument and the FAR end its second. A UnitClass target is passed first
+ * (0x762C7E..0x762CBF) and any other target second (0x762CD1..0x762D0E), so against
+ * a vehicle the near end is the target and the far end the muzzle; against
+ * anything else it is the other way round. The far end alone is lifted by 50
+ * leptons, for wave types 0 and 3 (0x7624A4).
  *
  * Animation (WaveClass::UpdateWave @0x762AF0, run once a frame from
  * WaveClass::Update @0x760F50). MatrixScale1 grows 0 -> 1 by 0.05 a frame while
  * the wave is travelling, and the two far corners are lerped along the beam by
- * it: the band extends from the muzzle to the target over 20 frames. Once
- * ShouldEnd is set the near corners follow at the same rate, and the wave
- * destroys itself when they catch up. WaveEC starts at 100, drops one a frame in
+ * it (0x762DBC): the band extends from the near end to the far end over 20
+ * frames. Once ShouldEnd is set the near corners follow at the same rate
+ * (0x762EBB), and the wave destroys itself when they catch up. WaveEC starts at 100, drops one a frame in
  * Update, and for the Magnetron alone is reset to 64 on reaching 20 instead of
  * ending the wave - which is why the magnetic beam lives as long as the firer
  * keeps its target while a laser wave dies after 80 frames.
@@ -47,7 +53,8 @@ import * as THREE from 'three';
  * Fill (WaveClass::Draw slot @0x75F9F0 case 3 -> 0x7602E0, per pixel 0x760190).
  * The quad is scanline-filled; each pixel is looked up in a 300x300 table of
  * round(sqrt(row^2 + col^2)) built at 0x75F020 - the radial distance in screen
- * pixels from the wave's start point - and that distance, offset by WaveEC, in
+ * pixels from the wave's Location, which Draw_Magnetic sets to the near end
+ * (0x7625CF, SetLocation) - and that distance, offset by WaveEC, in
  * a 496-entry table of round(sin(i * 0.1) * 12 + 0.49). The absolute value of
  * that, clamped to 9, is a level 0..9 which picks a brightness multiplier
  * m = 110 + 8 * level (the table at 0x75F020 steps `for (m = 110; m < 214;
@@ -57,6 +64,14 @@ import * as THREE from 'three';
  * never read by it (its one reader in the binary is the RadBeam eruption
  * @0x6FD620). Reproduced here as a multiplicative blend against whatever is
  * already in the framebuffer, which is the same operation.
+ *
+ * Depth (0x7602E0). Each scanline reads the Z buffer and never writes it: a
+ * pixel is scaled only where `ZBuffer > CurrentBaseZ - row - ZCoordToScreenY(Z)
+ * - 2`, with Z the height stored at WaveClass+0xBC. That threshold is the depth
+ * of a horizontal plane at Z, raised two screen rows, and it does not depend on
+ * the height of the quad at that pixel. So the band scales what lies below the
+ * plane and leaves what stands above it. Z is the height of the near end
+ * (0x7625B2), without the far end's lift.
  */
 
 /** Half-width of the band in leptons - table row 3 at 0xB45CA0, both ends. */
@@ -69,8 +84,14 @@ export const MAGNETIC_WAVE_HALF_WIDTH = 50;
  */
 export const MAGNETIC_WAVE_MIN_LENGTH = 240;
 
-/** Draw_Magnetic raises the firer end by 50 leptons for wave types 0 and 3. */
-const MUZZLE_LIFT = 50;
+/** Draw_Magnetic raises its second argument by 50 leptons for wave types 0 and 3. */
+const FAR_END_LIFT = 50;
+
+/**
+ * The `- 2` of the Z test at 0x7602E0, in world height: two screen rows, at the
+ * 15 rows one cell level spans.
+ */
+export const MAGNETIC_WAVE_Z_BIAS = 2 * Coords.tileHeightToWorld(1) / (Coords.ISO_TILE_SIZE / 2);
 
 /** UpdateWave advances MatrixScale1/2 by 0.05 a frame - 20 frames end to end. */
 const PROGRESS_PER_FRAME = 0.05;
@@ -84,28 +105,49 @@ const WAVE_EC_RESET = 64;
 const WAVE_EC_END = 20;
 
 /**
- * Leptons per retail screen pixel, so the ripple keeps the wavelength it has in
- * the original (the sine table is indexed in screen pixels) whatever the zoom.
+ * View-space units per retail screen pixel. The ripple's distance is counted in
+ * screen pixels (0x7602E0 indexes round(sqrt(row^2 + col^2)) from the near end's
+ * screen point), and WorldScene.getCameraParams makes one zoom-1 viewport pixel
+ * span this many view units. A rigid view matrix keeps the offset in these
+ * units; the zoom and the device pixel ratio only act in the projection and the
+ * canvas, so the rings keep retail's spacing in a zoomed or HiDPI view.
  */
-const LEPTONS_PER_PIXEL = Coords.ISO_WORLD_SCALE;
+const VIEW_UNITS_PER_PIXEL = Coords.COS_ISO_CAMERA_BETA * Coords.ISO_WORLD_SCALE;
 
 /**
  * The band sits above the ground layers (MapTileLayer -2, MapSurface 5) and
- * below the overlay lines and the shroud, so the terrain it multiplies is
- * already in the framebuffer when it draws.
+ * below the overlay lines and the shroud, so everything it may scale is already
+ * in the framebuffer and in the depth buffer when it draws.
+ * ceiling: retail draws Air objects later in the X+Y sort and the whole Top layer
+ * AFTER the wave (SPEC-MAG-90); here only the depth plane protects them, so such
+ * an object below the plane (a second victim still climbing under the first) is
+ * scaled. The upgrade path changes the draw order of other renderables: task
+ * yr-magnetron-wave-draw-order.
  */
 const BAND_RENDER_ORDER = 6;
 
+// The camera is orthographic, so the point of the plane under a vertex is an
+// affine function of the vertex and its depth interpolates exactly; so does the
+// vertex's screen offset from the near end.
 const VERTEX_SHADER = `
-varying vec3 vWorldPos;
+uniform float uDepthHeight;
+uniform vec3 uOrigin;
+varying vec2 vScreenOffset;
+varying float vPlaneDepth;
 void main() {
-    vWorldPos = position;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    vScreenOffset = (modelViewMatrix * vec4(position - uOrigin, 0.0)).xy;
+    vec4 world = modelMatrix * vec4(position, 1.0);
+    vec3 forward = -vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
+    vec3 onPlane = world.xyz + forward * ((uDepthHeight - world.y) / forward.y);
+    vec4 planeClip = projectionMatrix * viewMatrix * vec4(onPlane, 1.0);
+    vPlaneDepth = 0.5 * planeClip.z / planeClip.w + 0.5;
+    gl_Position = projectionMatrix * viewMatrix * world;
 }
 `;
 
-// Mirrors Voxel_BlendColor @0x760190: level = |trunc(sin(d * 0.1) * 12 + 0.49)|
-// clamped to 9, m = 110 + 8 * level, and the background is scaled per channel by
+// Mirrors Voxel_BlendColor @0x760190: level = |trunc(sin((WaveEC + d) * 0.1) * 12
+// + 0.49)| clamped to 9, d = round(screen pixels from the near end) as in
+// distTable, m = 110 + 8 * level, and the background is scaled per channel by
 // magneticWaveGain(level). The mesh is drawn twice with dst * (1 + s), so each
 // pass carries s = sqrt(gain) - 1 and the pair lands on dst * gain.
 // Retail also samples the background pixel displaced 0-2 px along the beam's
@@ -113,17 +155,18 @@ void main() {
 // framebuffer this renderer does not keep, and it shifts the sampled pixel
 // rather than its brightness.
 const FRAGMENT_SHADER = `
-uniform vec3 uOrigin;
 uniform float uPhase;
-uniform float uLeptonsPerPixel;
-varying vec3 vWorldPos;
+uniform float uViewUnitsPerPixel;
+varying vec2 vScreenOffset;
+varying float vPlaneDepth;
 void main() {
-    float d = length(vWorldPos - uOrigin) / uLeptonsPerPixel;
+    float d = floor(length(vScreenOffset) / uViewUnitsPerPixel + 0.5);
     float s = sin((uPhase + d) * 0.1) * 12.0 + 0.49;
     float level = min(floor(abs(s)), 9.0);
     float m = 110.0 + 8.0 * level;
     vec3 gain = vec3(1.0 + m / 512.0, 1.0, 1.0 + m / 64.0);
     gl_FragColor = vec4(sqrt(gain) - 1.0, 1.0);
+    gl_FragDepth = vPlaneDepth;
 }
 `;
 
@@ -146,14 +189,16 @@ export interface MagneticWaveCorners {
 }
 
 export interface MagneticWaveEndpoints {
-    source: THREE.Vector3;
-    target: THREE.Vector3;
+    /** Draw_Magnetic's first argument: the band grows from it, and its height is the depth plane. */
+    near: THREE.Vector3;
+    /** Draw_Magnetic's second argument: the end that takes the 50-lepton lift. */
+    far: THREE.Vector3;
 }
 
 /**
- * What keeps the band alive: the firer's live muzzle and the target's live
- * coords, plus the predicate WaveClass::Update tests every frame. A wave with no
- * link stands until someone calls `requestEnd` on it.
+ * What keeps the band alive: the two live ends in retail's argument order, plus
+ * the predicate WaveClass::Update tests every frame. A wave with no link stands
+ * until someone calls `requestEnd` on it.
  */
 export interface MagneticWaveLink {
     endpoints(): MagneticWaveEndpoints | undefined;
@@ -196,8 +241,8 @@ interface Container {
 }
 
 export class MagneticWaveFx {
-    private sourcePos: THREE.Vector3;
-    private targetPos: THREE.Vector3;
+    private nearPos: THREE.Vector3;
+    private farPos: THREE.Vector3;
     private gameSpeed: { value: number };
     private link?: MagneticWaveLink;
     private container?: Container;
@@ -218,12 +263,12 @@ export class MagneticWaveFx {
      * frame while travelling and ends itself the frame the link stops being
      * alive. Without one it stands until someone calls `requestEnd`.
      */
-    constructor(sourcePos: THREE.Vector3, targetPos: THREE.Vector3, gameSpeed: {
+    constructor(nearPos: THREE.Vector3, farPos: THREE.Vector3, gameSpeed: {
         value: number;
     }, link?: MagneticWaveLink) {
-        this.sourcePos = sourcePos.clone();
-        this.sourcePos.y += MUZZLE_LIFT;
-        this.targetPos = targetPos.clone();
+        this.nearPos = nearPos.clone();
+        this.farPos = farPos.clone();
+        this.farPos.y += FAR_END_LIFT;
         this.gameSpeed = gameSpeed;
         this.link = link;
     }
@@ -268,7 +313,7 @@ export class MagneticWaveFx {
 
     /** The two coords the quad is currently built from; frozen once ending. */
     getEndpoints(): MagneticWaveEndpoints {
-        return { source: this.sourcePos.clone(), target: this.targetPos.clone() };
+        return { near: this.nearPos.clone(), far: this.farPos.clone() };
     }
 
     update(timeMillis: number): void {
@@ -280,8 +325,8 @@ export class MagneticWaveFx {
         if (!this.ending && this.link) {
             const endpoints = this.link.alive() ? this.link.endpoints() : undefined;
             if (endpoints) {
-                this.sourcePos.set(endpoints.source.x, endpoints.source.y + MUZZLE_LIFT, endpoints.source.z);
-                this.targetPos.copy(endpoints.target);
+                this.nearPos.copy(endpoints.near);
+                this.farPos.set(endpoints.far.x, endpoints.far.y + FAR_END_LIFT, endpoints.far.z);
             }
             else {
                 this.requestEnd();
@@ -339,9 +384,10 @@ export class MagneticWaveFx {
         geometry.setIndex([0, 1, 2, 2, 1, 3]);
         const material = new THREE.ShaderMaterial({
             uniforms: {
-                uOrigin: { value: this.sourcePos.clone() },
+                uOrigin: { value: this.nearPos.clone() },
                 uPhase: { value: this.waveEc },
-                uLeptonsPerPixel: { value: LEPTONS_PER_PIXEL },
+                uViewUnitsPerPixel: { value: VIEW_UNITS_PER_PIXEL },
+                uDepthHeight: { value: this.nearPos.y + MAGNETIC_WAVE_Z_BIAS },
             },
             vertexShader: VERTEX_SHADER,
             fragmentShader: FRAGMENT_SHADER,
@@ -354,12 +400,6 @@ export class MagneticWaveFx {
             blendEquation: THREE.AddEquation,
             blendSrc: THREE.DstColorFactor,
             blendDst: THREE.OneFactor,
-            // The band lies flat and its target end sits on the ground when the
-            // victim is a building, so it needs pulling out of the terrain's
-            // depth range rather than fighting it.
-            polygonOffset: true,
-            polygonOffsetFactor: -4,
-            polygonOffsetUnits: -4,
         });
         this.material = material;
         this.writeCorners();
@@ -376,7 +416,7 @@ export class MagneticWaveFx {
     }
 
     private writeCorners(): void {
-        const corners = magneticWaveCorners(this.sourcePos, this.targetPos, MAGNETIC_WAVE_HALF_WIDTH, this.tail, this.head);
+        const corners = magneticWaveCorners(this.nearPos, this.farPos, MAGNETIC_WAVE_HALF_WIDTH, this.tail, this.head);
         const points = [corners.startSide1, corners.startSide2, corners.endSide1, corners.endSide2];
         for (let i = 0; i < points.length; i++) {
             this.positions[3 * i] = points[i].x;
@@ -387,8 +427,9 @@ export class MagneticWaveFx {
             const geometry = (this.group.children[0] as THREE.Mesh).geometry;
             (geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
             const uniforms = this.material!.uniforms;
-            uniforms.uOrigin.value.copy(this.sourcePos);
+            uniforms.uOrigin.value.copy(this.nearPos);
             uniforms.uPhase.value = this.waveEc;
+            uniforms.uDepthHeight.value = this.nearPos.y + MAGNETIC_WAVE_Z_BIAS;
         }
     }
 }

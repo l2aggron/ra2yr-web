@@ -35,13 +35,13 @@
 // Speed: the harness runs the game at speed 6 (E2E_GAME_SPEED, 60 ticks/s);
 // the tables carry sim ticks next to seconds.
 import {
-    ObjectType, spawnCast, spawnOnTile, orFail, castStop, castSelect,
+    ObjectType, spawnCast, spawnOnTile, orFail, castSelect,
     markAction, caption, frameCast, revealCast,
 } from '../lib/game.mjs';
 import { gameSpeedState } from '../lib/browser.mjs';
 import {
     addToCast, buildingState, spyBuildingDamage, buildingHits, healsLine,
-    beamGroups, attackAndSample, beamState, beamCountPerTick,
+    beamGroups, attackAndSample, beamState, beamCountPerTick, stopAndSample,
 } from '../lib/magnetron.mjs';
 
 export const description =
@@ -69,11 +69,13 @@ const RETRACT_TICKS = 60;
 /** Retail retracts 0.05 a frame: 20 frames end to end, plus the frame the end is noticed on. */
 const RETRACT_DEADLINE = 30;
 /**
- * WaveEC's reset: UpdateWave puts 20 back to 64, a rise of 44. Sampled once a
- * tick off a fractional frame counter the rise reads slightly under it (43.2
- * measured on 2026-09-07), hence the tolerance -- which still separates a reset
- * from a wave RE-OPENING, since that starts WaveEC at 100 and would show as a
- * rise of 70 or more.
+ * WaveEC's reset: UpdateWave puts 20 back to 64, a rise of 44. The phase runs on
+ * the wall clock, so a stalled frame across a reset reads 44 minus the stall:
+ * only the upper bound decides. A wave RE-OPENING starts WaveEC at 100, so from a
+ * phase p (20..64) it shows as a rise of 100 - p, between 36 and 80: this bound
+ * catches a re-opening only from a phase under 53. The `settled` check below
+ * catches the rest, because a re-opened wave stays above 64 for its first 36
+ * frames.
  */
 const PHASE_RESET = 44;
 const PHASE_RESET_SLACK = 3;
@@ -131,7 +133,7 @@ export async function run({ page, config, expect, table, section, log }) {
     log(`  recording the plant's hits and heals from tick ${spy.tick};`
         + ` ${BUILDING} Strength=${before.strength}, hp ${before.hp}`);
     await caption(page, 'magnetron-building-beam\nAC-1, AC-4: the Magnetron opens on the power plant --'
-        + ' one band, held across every shot (SPEC-MAG-69)');
+        + ' one band, held across every shot (SPEC-MAG-70, SPEC-MAG-76)');
     // The order and the sampling are ONE evaluate (`attackAndSample`): a round
     // trip between them costs ~30 frames of the opening, and `weapon: 'versus'`
     // is what makes the sim pick MagneShake for a building instead of the lift
@@ -229,12 +231,12 @@ export async function run({ page, config, expect, table, section, log }) {
     // ---------------------------------------------------------- the Stop
     section('AC-2: the Stop is what retracts it');
     await caption(page, 'magnetron-building-beam\nAC-2: Stop ends the attack -- the band freezes and retracts'
-        + ' 0.05/frame, and only then (SPEC-MAG-69)');
-    await castStop(page, 'lifter');
-    const retract = await beamCountPerTick(page, RETRACT_TICKS);
+        + ' 0.05/frame, and only then (SPEC-MAG-73)');
+    const { stopTick, bandsAtStop, rows: retract } = await stopAndSample(page, 'lifter', RETRACT_TICKS);
+    expect(bandsAtStop === 1, 'AC-2: the band is standing on the tick of the Stop', { bandsAtStop, stopTick });
     table('  after the Stop, every 2nd row', retract.filter((_, i) => i % 2 === 0),
         ['tick', 'count', 'groups', 'head', 'tail', 'ending', 'phase']);
-    log(`  per-tick band count from the Stop at tick ${retract[0]?.tick}: ${countsLine(retract)}`);
+    log(`  per-tick band count from the Stop at tick ${stopTick}: ${countsLine(retract)}`);
     const retracting = retract.filter((row) => row.count === 1 && row.tail > 0);
     const gone = retract.find((row) => row.count === 0);
     expect(retract.every((row) => row.count <= 1),
@@ -243,10 +245,10 @@ export async function run({ page, config, expect, table, section, log }) {
     expect(retracting.length > 0,
         'AC-2: the band retracts on the Stop (tail rises from the muzzle)',
         { tails: retract.map((row) => row.tail).join(' ') });
-    expect(!!gone && gone.tick - retract[0].tick <= RETRACT_DEADLINE,
+    expect(!!gone && gone.tick - stopTick <= RETRACT_DEADLINE,
         `AC-2: and it is gone within ${RETRACT_DEADLINE} ticks of the Stop (retail: 20 frames at 0.05 a frame)`,
-        { stopTick: retract[0]?.tick, goneTick: gone?.tick,
-            ticks: gone ? gone.tick - retract[0].tick : null, counts: countsLine(retract) });
+        { stopTick, goneTick: gone?.tick,
+            ticks: gone ? gone.tick - stopTick : null, counts: countsLine(retract) });
 
     const quiet = await beamState(page);
     log(`  after the Stop: ${quiet.waves.length} bands, ${quiet.groups} fx_magwave groups at tick ${quiet.t}`);

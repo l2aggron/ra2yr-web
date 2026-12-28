@@ -218,7 +218,7 @@ export const BLEND = {
  *
  * `color` stays in the row and is now `null` by design: the shader has no
  * `uColor` uniform any more -- retail's wave has no colour of its own and never
- * reads MagnaBeamColor (SPEC-MAG-69). MagnaBeamColor is still reported, so a
+ * reads MagnaBeamColor (SPEC-MAG-75). MagnaBeamColor is still reported, so a
  * regression that re-introduces a tint is visible in the same table.
  */
 const readBeams = () => {
@@ -240,10 +240,12 @@ const readBeams = () => {
         const material = mesh?.material ?? null;
         const progress = fx.getProgress();
         const endpoints = fx.getEndpoints();
-        const source = endpoints?.source ?? null;
-        const target = endpoints?.target ?? null;
-        const span = source && target
-            ? Math.round(Math.hypot(target.x - source.x, target.y - source.y, target.z - source.z))
+        // Retail's argument order (SPEC-MAG-91): near is the target of a vehicle
+        // and the muzzle otherwise; the band grows from it.
+        const near = endpoints?.near ?? null;
+        const far = endpoints?.far ?? null;
+        const span = near && far
+            ? Math.round(Math.hypot(far.x - near.x, far.y - near.y, far.z - near.z))
             : null;
         return {
             uuid: group?.uuid ?? null,
@@ -259,11 +261,12 @@ const readBeams = () => {
             blendSrc: material?.blendSrc ?? null,
             blendDst: material?.blendDst ?? null,
             blendEquation: material?.blendEquation ?? null,
+            depthHeight: material?.uniforms?.uDepthHeight?.value ?? null,
             color: material?.uniforms?.uColor?.value
                 ? { ...material.uniforms.uColor.value }
                 : null,
-            source: round(source),
-            target: round(target),
+            near: round(near),
+            far: round(far),
             length: span,
         };
     });
@@ -301,7 +304,7 @@ export const beamState = (page) => page.evaluate(readBeams);
  * at speed 6, and the count assertion is about every tick, not about every
  * quarter second. Wrap update while observing, including ticks in a single render frame.
  *
- * A row is `{ tick, count, groups, head, tail, ending, phase }` -- the state of
+ * A row is `{ tick, count, groups, head, tail, ending, phase, near, far }` -- the state of
  * the FIRST band (there must never be a second) and the scene-graph group count
  * next to the renderable count, so a row that disagrees says which side moved.
  * `phase` is the fx's WaveEC, which is the ripple's phase: it walks down one a
@@ -341,6 +344,7 @@ export const sampleBeams = async (read, game, wanted, waitFor, limit, scene) => 
                         tick: state.t, count: state.waves.length, groups: state.groups,
                         head: first?.head ?? null, tail: first?.tail ?? null,
                         ending: first?.ending ?? null, phase: first?.phase ?? null,
+                        near: first?.near ?? null, far: first?.far ?? null,
                     });
                     if (state.t - rows[0].tick >= wanted) resolve();
                 } catch (error) {
@@ -454,6 +458,208 @@ export const attackAndSample = (page, who, target, ticks,
     },
     [{ who, target, weapon }, readBeams.toString(), sampleBeams.toString(), ticks, maxMs, waitMs],
 );
+
+/**
+ * Stop cast member `who` and sample the bands in ONE evaluate. The retraction
+ * lasts 20 frames, so a bridge round trip between the order and the sampler can
+ * miss it, and a deadline counted from the first sampled row is not counted
+ * from the Stop. Returns `{ stopTick, bandsAtStop, atStop, rows }`; `atStop` is
+ * the world position of every cast member on the tick of the Stop, which the
+ * frozen ends of the retracting band are compared against.
+ */
+export const stopAndSample = (page, who, ticks, { maxMs = 0 } = {}) => page.evaluate(
+    async ([name, probe, loop, wanted, budget]) => {
+        const read = new Function(`return (${probe})`)();
+        const sample = new Function(`return (${loop})`)();
+        const cast = window.__e2eCast;
+        const bandsAtStop = read().waves.length;
+        const stopTick = cast.game.currentTick;
+        const atStop = Object.fromEntries(Object.entries(cast)
+            .filter(([key, member]) => key !== 'game' && member?.position)
+            .map(([key, member]) => {
+                const p = member.position.worldPosition;
+                return [key, [+p.x.toFixed(1), +p.y.toFixed(1), +p.z.toFixed(1)]];
+            }));
+        cast[name].unitOrderTrait.cancelAllTasks();
+        const rows = await sample(read, cast.game, wanted, 0, budget || wanted * 25 + 2000);
+        return { stopTick, bandsAtStop, atStop, rows };
+    },
+    [who, readBeams.toString(), sampleBeams.toString(), ticks, maxMs],
+);
+
+/**
+ * In-page. What the band does to the pixels of the cast members `keys`, read in
+ * ONE page task, so no tick runs between the renders.
+ *
+ * Per subject: `mask` = pixels the subject paints (band hidden, subject shown
+ * against hidden); `covered` = mask pixels the band's quad reaches with its
+ * depth test off; `scaled` = covered pixels the band really changes. `low` and
+ * `high` repeat the read with the depth plane forced below and above the
+ * subject, and show that the plane is what decides. `ground` is the same read
+ * on covered pixels that no cast member paints.
+ *
+ * The verdict reads the subject's mask eroded by ONE pixel, 8-connected. The
+ * canvas is multisampled (`Renderer.ts`, `antialias: true`, no render target),
+ * so only a pixel the silhouette crosses can mix the hull with the ground behind
+ * it, and the band rightly scales the ground's samples. A straight edge that
+ * crosses a pixel leaves the neighbour across the clipped corner fully outside,
+ * so one 8-connected step removes every mixed pixel and no more. `full` and
+ * `wide` (no erosion, two steps) are reported next to it, so a verdict that
+ * depends on the width is visible.
+ */
+const bandPixelProbe = ([keys, margin]) => {
+    const debug = window.__ra2debug;
+    const cast = window.__e2eCast;
+    const three = debug.renderer.renderer;
+    const gl = three.getContext();
+    const worldScene = debug.worldScene;
+    const ratio = debug.renderer.pixelRatio ?? three.getPixelRatio();
+    const vp = worldScene.viewport;
+    const canvasHeight = three.domElement.height;
+    const top = Math.round(vp.y * ratio);
+    const rect = {
+        x: Math.round(vp.x * ratio),
+        width: Math.max(1, Math.round(vp.width * ratio)),
+        height: Math.min(Math.max(1, Math.round(vp.height * ratio)), Math.max(1, canvasHeight - top)),
+    };
+    rect.y = canvasHeight - top - rect.height;
+    const groups = [];
+    worldScene.scene.traverse((object) => { if (object.name === 'fx_magwave') groups.push(object); });
+    if (groups.length !== 1) return { error: `expected one band, found ${groups.length}` };
+    const band = groups[0];
+    const material = band.children[0].material;
+    const plane = material.uniforms.uDepthHeight;
+    if (!plane) return { error: 'the band has no depth plane uniform' };
+    const subjects = keys.map((key) => {
+        const object = debug.renderableManager.getRenderableByGameObject(cast[key])?.get3DObject();
+        if (!object) throw new Error(`bandPixelProbe: no 3D object for cast member '${key}'`);
+        const ndc = cast[key].position.worldPosition.clone().project(worldScene.camera);
+        return { key, object, y: cast[key].position.worldPosition.y, baseRow: (ndc.y + 1) / 2 * rect.height };
+    });
+    const actors = Object.entries(cast)
+        .filter(([key, member]) => key !== 'game' && member?.position)
+        .map(([, member]) => debug.renderableManager.getRenderableByGameObject(member)?.get3DObject())
+        .filter(Boolean);
+    const batches = worldScene.meshBatchManager;
+    if (!batches?.updateMeshes) throw new Error('bandPixelProbe: no meshBatchManager.updateMeshes');
+    const once = () => {
+        worldScene.scene.updateMatrixWorld(false);
+        batches.updateMeshes(worldScene.camera);
+        three.setViewport(rect.x / ratio, rect.y / ratio, rect.width / ratio, rect.height / ratio);
+        three.setScissor(rect.x / ratio, rect.y / ratio, rect.width / ratio, rect.height / ratio);
+        three.setScissorTest(true);
+        three.clear();
+        three.render(worldScene.scene, worldScene.camera);
+        three.setScissorTest(false);
+    };
+    // The first draw after a toggle can show the previous batch state.
+    const draw = () => {
+        once();
+        once();
+        const pixels = new Uint8Array(rect.width * rect.height * 4);
+        gl.readPixels(rect.x, rect.y, rect.width, rect.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        return pixels;
+    };
+    const differs = (a, b, i) => Math.max(
+        Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) >= 3;
+    const savedPlane = plane.value;
+    const savedDepthTest = material.depthTest;
+    const result = { plane: +savedPlane.toFixed(1), subjects: {} };
+    try {
+        const full = draw();
+        material.depthTest = false;
+        const cover = draw();
+        material.depthTest = savedDepthTest;
+        band.visible = false;
+        const bare = draw();
+        const masks = new Map();
+        const anyMask = new Uint8Array(bare.length / 4);
+        for (const actor of actors) actor.visible = false;
+        const noActors = draw();
+        for (const actor of actors) actor.visible = true;
+        for (let i = 0; i < bare.length; i += 4) {
+            if (differs(bare, noActors, i)) anyMask[i / 4] = 1;
+        }
+        for (const subject of subjects) {
+            subject.object.visible = false;
+            const without = draw();
+            subject.object.visible = true;
+            const mask = new Uint8Array(bare.length / 4);
+            for (let i = 0; i < bare.length; i += 4) {
+                if (differs(bare, without, i)) mask[i / 4] = 1;
+            }
+            const erode = (from) => {
+                const out = new Uint8Array(from.length);
+                const w = rect.width;
+                for (let n = w; n < from.length - w; n++) {
+                    if (n % w === 0 || n % w === w - 1) continue;
+                    out[n] = from[n] & from[n - 1] & from[n + 1] & from[n - w] & from[n + w]
+                        & from[n - w - 1] & from[n - w + 1] & from[n + w - 1] & from[n + w + 1];
+                }
+                return out;
+            };
+            const one = erode(mask);
+            masks.set(subject.key, { full: mask, one, two: erode(one) });
+        }
+        band.visible = true;
+        // A pixel too dark for the gain to move it decides nothing.
+        const coveredAt = (i) => differs(cover, bare, i);
+        const share = (frame, mask, baseRow = 0) => {
+            let covered = 0;
+            let scaled = 0;
+            let lowest = Infinity;
+            let highest = -Infinity;
+            for (let i = 0; i < bare.length; i += 4) {
+                if (!mask(i / 4) || !coveredAt(i)) continue;
+                covered++;
+                if (differs(frame, bare, i)) {
+                    scaled++;
+                    const above = Math.floor(i / 4 / rect.width) - baseRow;
+                    lowest = Math.min(lowest, above);
+                    highest = Math.max(highest, above);
+                }
+            }
+            return {
+                covered, scaled, share: covered ? +(scaled / covered).toFixed(3) : null,
+                // Device rows of the scaled pixels above the subject's own position.
+                rows: scaled ? `${Math.round(lowest)}..${Math.round(highest)}` : '-',
+            };
+        };
+        for (const subject of subjects) {
+            const widths = masks.get(subject.key);
+            const mask = widths.one;
+            const reading = share(full, (n) => mask[n], subject.baseRow);
+            const line = ({ covered, scaled, rows }) => `${scaled}/${covered} @${rows}`;
+            const fullMask = share(full, (n) => widths.full[n], subject.baseRow);
+            const wideMask = share(full, (n) => widths.two[n], subject.baseRow);
+            let painted = 0;
+            for (const flag of mask) painted += flag;
+            plane.value = subject.y - margin;
+            const low = share(draw(), (n) => mask[n]);
+            plane.value = subject.y + margin;
+            const high = share(draw(), (n) => mask[n]);
+            plane.value = savedPlane;
+            result.subjects[subject.key] = {
+                y: +subject.y.toFixed(1), mask: painted, ...reading, low: low.share, high: high.share,
+                full: line(fullMask), wide: line(wideMask), wideScaled: wideMask.scaled,
+                wideCovered: wideMask.covered, wideShare: wideMask.share,
+            };
+        }
+        result.ground = share(full, (n) => !anyMask[n]);
+    } finally {
+        plane.value = savedPlane;
+        material.depthTest = savedDepthTest;
+        band.visible = true;
+        for (const actor of actors) actor.visible = true;
+        batches.updateMeshes(worldScene.camera);
+        three.setScissorTest(false);
+        debug.renderer.render();
+    }
+    return result;
+};
+
+/** `bandPixelProbe` on the cast members `keys`; `margin` is in world height. */
+export const bandPixels = (page, keys, margin = 900) => page.evaluate(bandPixelProbe, [keys, margin]);
 
 /** One line for a table cell: `8, 8, 2 by <source>` or `none`. */
 export const healsLine = (heals) => heals.length

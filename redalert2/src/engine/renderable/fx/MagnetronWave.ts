@@ -17,8 +17,8 @@ import * as THREE from 'three';
  * WaveClass::Update @0x760F50 then ends the wave when
  * `!Target || !Owner || Owner->Target != this->Target` - the firer's target
  * changed, was cleared, or one of the two sides is gone. That predicate is
- * `alive()` below; `endpoints()` is the per-frame recompute from the firer's
- * live muzzle (GetFLH) to the target's live coords.
+ * `alive()` below; `endpoints()` is the per-frame recompute of the firer's live
+ * muzzle (GetFLH) and the target's live coords, in UpdateWave's argument order.
  *
  * Deliberately structural about its arguments (no imports from game/): the
  * renderer's plugins take their game objects the same way, and importing the
@@ -42,30 +42,32 @@ export class MagnetronWaveRegistry {
         if (existing && !existing.isFinished()) {
             return undefined;
         }
-        // An open-topped passenger fires while limboed, so it is not spawned at
-        // the moment of the shot and never becomes so for the life of the wave;
-        // requiring isSpawned outright would kill its band on frame one.
-        const limboed = !firer.isSpawned;
         const shotTarget = target;
         const endpoints = (): MagneticWaveEndpoints | undefined => {
             const targetPos = shotTarget.getWorldCoords?.();
             if (!targetPos) {
                 return undefined;
             }
-            return { source: magnetronMuzzlePosition(firer, spawnPos), target: targetPos };
+            const muzzle = magnetronMuzzlePosition(firer, spawnPos);
+            // UpdateWave @0x762AF0: a UnitClass target (`WhatAmI == 1`, 0x762C7E) is
+            // the geometry's first argument, and any other target its second.
+            return shotTarget.obj?.isVehicle?.()
+                ? { near: targetPos, far: muzzle }
+                : { near: muzzle, far: targetPos };
         };
         const link = {
             endpoints,
             alive: () => !firer.isDestroyed
-                && (limboed || firer.isSpawned)
+                && firer.isSpawned
                 && !shotTarget.obj?.isDestroyed
+                && shotTarget.obj?.isSpawned !== false
                 && isSameTarget(firer.attackTrait?.currentTarget, shotTarget),
         };
         const initial = endpoints();
-        if (!initial || !magneticWaveFits(initial.source, initial.target)) {
+        if (!initial || !magneticWaveFits(initial.near, initial.far)) {
             return undefined;
         }
-        const fx = new MagneticWaveFx(initial.source, initial.target, gameSpeed, link);
+        const fx = new MagneticWaveFx(initial.near, initial.far, gameSpeed, link);
         this.waves.set(firer, fx);
         fx.setOnDispose(() => {
             if (this.waves.get(firer) === fx) {
@@ -90,8 +92,8 @@ function isSameTarget(current: any, shot: any): boolean {
 /**
  * The firing offset the sim uses in Weapon.fire, which is retail's GetFLH: the
  * weapon's FLH rotated by the muzzle facing, plus the turret offset rotated by
- * the hull facing. A limboed firer has no world position of its own, so the
- * band starts where the projectile did.
+ * the hull facing. UpdateWave asks for weapon index 0 whichever weapon fired
+ * (0x762C9D, 0x762CF5), so MagneShake's band also starts at the primary's FLH.
  */
 export function magnetronMuzzlePosition(firer: any, fallback: THREE.Vector3): THREE.Vector3 {
     const worldPosition = firer.isSpawned ? firer.position?.worldPosition : undefined;

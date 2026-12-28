@@ -16,7 +16,7 @@
 // beam AC-6 REPLACES the lift's old AC-5 colour check. Retail's WaveClass never
 // reads [AudioVisual] MagnaBeamColor (its only reader is the RadBeam eruption
 // @0x6FD620): the magnetic wave brightens the BACKGROUND it covers per channel
-// and has no colour of its own (SPEC-MAG-69, superseding SPEC-MAG-19's tint).
+// and has no colour of its own (SPEC-MAG-75, superseding SPEC-MAG-19's tint).
 // The key is still parsed and still reported next to the blend factors, so a
 // regression that re-introduces a tint is visible in the same table.
 //
@@ -30,11 +30,11 @@
 // SpeedType::Hover / MovementZone::Fly -- and that refuses the Magnetron's own,
 // occupied, cell (CellClass::IsClearToMove 0x4834A0, ignoreVehicles = false).
 import {
-    ObjectType, spawnCast, castStop, castSelect, markAction,
+    ObjectType, spawnCast, castSelect, markAction,
     revealCast, frameCast, caption,
 } from '../lib/game.mjs';
 import { gameSpeedState } from '../lib/browser.mjs';
-import { magnetronState, beamState, beamCountPerTick, beamGroups, attackAndSample, BLEND } from '../lib/magnetron.mjs';
+import { magnetronState, beamState, beamCountPerTick, beamGroups, stopAndSample, attackAndSample, BLEND } from '../lib/magnetron.mjs';
 
 export const description =
     'Magnetron hold: one continuous band lifts a tank from the shot to the Stop, the attack task runs for '
@@ -48,7 +48,13 @@ export const description =
  * first run of this rewrite found the band gone before it ever pressed S.
  */
 const HOLD_SAMPLES = 6;
-const HOLD_POLL_MS = 150;
+const HOLD_POLL_MS = 60;
+/**
+ * The hold loop ends this many ticks after the band opened, whatever the poll
+ * cadence did: under load a poll costs far more than its 60 ms, and the Stop
+ * still has to land inside the ~200-tick channel.
+ */
+const HOLD_TICKS = 110;
 /** The polls the landing phases may take, where there is no hurry. */
 const POLL_MS = 250;
 /**
@@ -63,6 +69,12 @@ const EXTEND_DEADLINE = 25;
 /** beam AC-5's window: the count must be 1 on every one of these. */
 const OPENING_WINDOW = 40;
 /**
+ * Rows the window must hold. A row is a rendered frame and one frame can catch
+ * up several ticks, so this asks for a row on at least every other tick: a
+ * window of a handful of rows would pass the count check on almost nothing.
+ */
+const MIN_OPENING_ROWS = OPENING_WINDOW / 2;
+/**
  * How long the sampler waits for the shot: the victim is 9 cells away and the
  * Magnetron drives into range before it fires.
  */
@@ -74,6 +86,21 @@ const RETRACT_TICKS = 60;
  * slack covers the frame the end of the attack is noticed on.
  */
 const RETRACT_DEADLINE = 30;
+/**
+ * The tail the last retracting row must reach: the band is removed when the tail
+ * meets the head, so its last drawn frame has the tail within a frame or two of 1.
+ * ceiling: 0.15 is three frames of retraction; a render under about 15 fps can
+ * skip more than that and turn a correct band red. Read the frame rate first.
+ */
+const RETRACT_LAST_TAIL = 0.85;
+/**
+ * How far the frozen near end may sit from the victim's position on the tick of
+ * the Stop: the frame that notices the end can come a tick later, and the pull
+ * drags the victim about 14 leptons a tick.
+ */
+const NEAR_END_REACH = 64;
+/** The far end is the muzzle, raised 50: its FLH plus the lift stay inside this, in leptons. */
+const FAR_END_REACH = 300;
 
 /** Chebyshev tile distance between the victim and the lifter in one sample. */
 const gap = (state) => Math.max(
@@ -114,7 +141,7 @@ export async function run({ page, config, expect, table, section, log }) {
 
     // ------------------------------------------------- the opening 40 ticks
     await caption(page, 'magnetron-hold-and-release\nbeam AC-5, AC-1, AC-3: the pull opens with ONE band,'
-        + ' extending once over 20 frames (SPEC-MAG-69)');
+        + ' extending once over 20 frames (SPEC-MAG-70, SPEC-MAG-74)');
     section('beam AC-5: one band on every tick of the first 40 of the pull');
     // The order and the sampling share ONE evaluate: with the caption's round
     // trip between them the first row landed 31 frames after the shot, past the
@@ -126,13 +153,19 @@ export async function run({ page, config, expect, table, section, log }) {
     expect(attack.weapon === 'MagneticBeam', 'the Magnetron opens with its magnetic beam', attack);
     expect(opening.length > 0,
         `a band was drawn within ${APPROACH_MS / 1000} s of the attack order`, { rows: opening.length });
-    expect(opening.length >= OPENING_WINDOW,
-        `the sampler saw at least ${OPENING_WINDOW} ticks of it`,
-        { rows: opening.length, span: opening.at(-1).tick - opening[0].tick });
+    // A row is a rendered frame, and one frame can catch up several ticks, so
+    // the window is counted in ticks and never in rows.
+    const openingTick = opening[0].tick;
+    expect(opening.at(-1).tick - openingTick >= OPENING_WINDOW - 1,
+        `the sampler spans at least ${OPENING_WINDOW} ticks of it`,
+        { rows: opening.length, span: opening.at(-1).tick - openingTick });
     table('  the first ticks of the band, every 4th row', opening.filter((_, i) => i % 4 === 0),
         ['tick', 'count', 'groups', 'head', 'tail', 'ending', 'phase']);
     log(`  per-tick band count from tick ${opening[0].tick}: ${countsLine(opening)}`);
-    const opened = opening.slice(0, OPENING_WINDOW);
+    const opened = opening.filter((row) => row.tick - openingTick < OPENING_WINDOW);
+    expect(opened.length >= MIN_OPENING_ROWS,
+        `beam AC-5: the window holds at least ${MIN_OPENING_ROWS} rows, so the count below is read on most ticks`,
+        { rows: opened.length, ticks: OPENING_WINDOW });
     expect(opened.every((row) => row.count === 1),
         `beam AC-5: exactly one band on every one of the first ${OPENING_WINDOW} ticks -- never two`,
         { bad: opened.filter((row) => row.count !== 1).slice(0, 5), counts: countsLine(opened) });
@@ -168,15 +201,19 @@ export async function run({ page, config, expect, table, section, log }) {
     // end and every caption costs a round trip out of it, so the lift half and
     // the band half of this phase are read off the same frames.
     await caption(page, 'magnetron-hold-and-release\nAC-1 lift, AC-2 pull, beam AC-1, beam AC-6:'
-        + ' the tank hangs and closes on the lifter under ONE band,\nblend DstColor/One, no MagnaBeamColor tint (SPEC-MAG-4, SPEC-MAG-69)');
+        + ' the tank hangs and closes on the lifter under ONE band,\nblend DstColor/One, no MagnaBeamColor tint (SPEC-MAG-4, SPEC-MAG-75)');
     const held = [];
     const beams = [];
     // The loop ends as soon as it has its samples OR the channel does -- the
     // Stop below must land while the beam is still on, and the pull ends itself
     // on arrival.
-    for (let i = 0; i < 12 && held.length < HOLD_SAMPLES; i++) {
+    for (let i = 0; i < 40 && held.length < HOLD_SAMPLES; i++) {
         await page.waitForTimeout(HOLD_POLL_MS);
         const state = await magnetronState(page);
+        if (state.t - openingTick >= HOLD_TICKS) {
+            if (state.held) held.push(state);
+            break;
+        }
         if (state.held) held.push(state);
         // Sampled from inside the hold loop, because the wave has to be read
         // while `beam !== null`, not after.
@@ -236,7 +273,7 @@ export async function run({ page, config, expect, table, section, log }) {
     log(`  wanted blend: blending=${BLEND.custom} (CustomBlending), src=${BLEND.dstColor} (DstColor),`
         + ` dst=${BLEND.one} (One), equation=${BLEND.add} (AddEquation)`);
     log(`  [AudioVisual] MagnaBeamColor=${beams[0]?.magnaBeamColor.join(',') ?? 'unread'}`
-        + ' -- parsed, and NOT read by the wave (SPEC-MAG-69)');
+        + ' -- parsed, and NOT read by the wave (SPEC-MAG-75)');
     expect(beams.length > 0, 'the beam was sampled while it was on', { samples: beams.length });
     expect(beams.every((sample) => sample.waves.length === 1),
         'beam AC-1: exactly one band is drawn for the whole hold',
@@ -272,23 +309,46 @@ export async function run({ page, config, expect, table, section, log }) {
     expect(beforeStop.held && beforeStop.beam !== null,
         'the Stop lands inside the channel -- the beam is still on when S is pressed',
         beforeStop);
-    await castStop(page, 'lifter');
-    const retract = await beamCountPerTick(page, RETRACT_TICKS);
+    const { stopTick, bandsAtStop, atStop, rows: retract } = await stopAndSample(page, 'lifter', RETRACT_TICKS);
+    expect(bandsAtStop === 1, 'beam AC-2: the band is standing on the tick of the Stop', { bandsAtStop, stopTick });
     table('  after the Stop, every 2nd row', retract.filter((_, i) => i % 2 === 0),
         ['tick', 'count', 'groups', 'head', 'tail', 'ending', 'phase']);
-    log(`  per-tick band count from the Stop at tick ${retract[0]?.tick}: ${countsLine(retract)}`);
+    log(`  per-tick band count from the Stop at tick ${stopTick}: ${countsLine(retract)}`);
     const retracting = retract.filter((row) => row.count === 1 && row.tail > 0);
     const gone = retract.find((row) => row.count === 0);
     expect(retract.every((row) => row.count <= 1),
         'beam AC-2: the ending band is still the one band -- the Stop draws nothing new',
         retract.find((row) => row.count > 1) ?? { rows: retract.length });
     expect(retracting.length > 0,
-        'beam AC-2: the band retracts on the Stop (tail rises from the muzzle)',
+        'beam AC-2: the band retracts on the Stop',
         { tails: retract.map((row) => row.tail).join(' ') });
-    expect(!!gone && gone.tick - retract[0].tick <= RETRACT_DEADLINE,
+    // Which end it withdraws from, and that it withdraws all the way: the frozen
+    // near end is the victim (SPEC-MAG-91), the far end the muzzle, and the tail
+    // only rises until it meets the head.
+    const dist = (a, b) => (a && b ? Math.round(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])) : null);
+    const tails = retracting.map((row) => row.tail);
+    const ends = {
+        victimAtStop: atStop.victim, lifterAtStop: atStop.lifter,
+        near: retracting[0]?.near, far: retracting[0]?.far,
+        nearFromVictim: retracting.map((row) => dist(row.near, atStop.victim)),
+        farFromLifter: retracting.map((row) => dist(row.far, atStop.lifter)),
+        tails: tails.join(' '),
+        frozen: retracting.every((row) => JSON.stringify([row.near, row.far])
+            === JSON.stringify([retracting[0].near, retracting[0].far])),
+    };
+    log(`  the retracting band's ends: near ${JSON.stringify(ends.near)}, far ${JSON.stringify(ends.far)};`
+        + ` victim at the Stop ${JSON.stringify(atStop.victim)}, lifter ${JSON.stringify(atStop.lifter)}`);
+    expect(retracting.length > 0 && ends.frozen
+        && ends.nearFromVictim.every((gap) => gap !== null && gap <= NEAR_END_REACH)
+        && ends.farFromLifter.every((gap) => gap !== null && gap <= FAR_END_REACH),
+        'beam AC-2: it withdraws from the victim, its near end, toward the muzzle (SPEC-MAG-91), on frozen ends',
+        ends);
+    expect(tails.every((tail, i) => i === 0 || tail >= tails[i - 1]) && tails.at(-1) >= RETRACT_LAST_TAIL,
+        `beam AC-2: the tail only rises, and reaches ${RETRACT_LAST_TAIL} before the band is removed`, ends);
+    expect(!!gone && gone.tick - stopTick <= RETRACT_DEADLINE,
         `beam AC-2: and it is gone within ${RETRACT_DEADLINE} ticks of the Stop (retail: 20 frames at 0.05 a frame)`,
-        { stopTick: retract[0]?.tick, goneTick: gone?.tick,
-            ticks: gone ? gone.tick - retract[0].tick : null, counts: countsLine(retract) });
+        { stopTick, goneTick: gone?.tick,
+            ticks: gone ? gone.tick - stopTick : null, counts: countsLine(retract) });
 
     let released = null;
     for (let i = 0; i < 12 && !released; i++) {
