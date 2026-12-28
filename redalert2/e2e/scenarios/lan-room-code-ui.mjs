@@ -142,7 +142,8 @@ export async function run({ launch, config, expect, table, section, log }) {
                     }
                     await page.route('**/config.ini*', async (route) => {
                         const response = await route.fetch();
-                        const text = await response.text();
+                        // The shipped file names the public server: its section goes, or its url wins.
+                        const text = (await response.text()).replace(/\[Signalling\][^[]*/, '');
                         await route.fulfill({ response, body: `${text}\r\n[Signalling]\r\nurl=${urlFor()}\r\n` });
                     });
                 },

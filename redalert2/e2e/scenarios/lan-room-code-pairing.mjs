@@ -25,15 +25,17 @@ export async function run({ launch, config, expect, table, section, log }) {
     try {
         const pair = await openLanPair(launch, log, holder);
         const origin = new URL(pair.host.page.url()).origin;
-        server = startSignallingServer({ port: 0, allowedOrigins: [origin] });
-        log(`  signalling server ${server.url}, allowed origin ${origin}`);
+        // E2E_SIGNALLING_URL=wss://... pairs through a deployed server (turn-credentials AC-10). It must allow this
+        // page's origin, so run it on the port the game uses: E2E_PORT=4000.
+        const url = process.env.E2E_SIGNALLING_URL ?? (server = startSignallingServer({ port: 0, allowedOrigins: [origin] })).url;
+        log(`  signalling server ${url}, page origin ${origin}`);
         const room = await hostRoom(pair.host.page);
         log(`  room: ${JSON.stringify(room.gameOpts)}`);
         const line = 'AC-15: pairing by a room code on the signalling server';
         await domCaption(pair.host.page, `${NAME} [host]\n${line}`);
         await domCaption(pair.guest.page, `${NAME} [guest]\n${line}`);
         markAt = Date.now();
-        const pairing = await pairByCode(pair.host, pair.guest, server.url, log);
+        const pairing = await pairByCode(pair.host, pair.guest, url, log);
         endAt = Date.now();
 
         section('pairing');

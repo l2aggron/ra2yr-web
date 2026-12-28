@@ -6,7 +6,8 @@ compatibility_date = "2026-12-01"
 
 [vars]
 # Comma-separated exact Origin values of the pages that may open a room.
-ALLOWED_ORIGINS = "http://localhost:4000,http://127.0.0.1:4000"
+# ra2app://app is the page of the iOS shell (ios/Sources/BundleSchemeHandler.swift); not tested on a device.
+ALLOWED_ORIGINS = "http://localhost:4000,http://127.0.0.1:4000,ra2app://app"
 # Set TURN_KEY_ID and TURN_KEY_API_TOKEN as secrets with wrangler secret put.
 
 [[ratelimits]]

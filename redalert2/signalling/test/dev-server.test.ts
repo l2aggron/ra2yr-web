@@ -2,9 +2,10 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { startSignallingServer } from '../dev-server';
 import { ROOM_TTL_MS } from '../protocol';
 
-const ORIGIN = 'http://localhost:5173';
+const ORIGIN = process.env.SIGNALLING_ORIGIN ?? 'http://localhost:5173';
 // SIGNALLING_URL=ws://127.0.0.1:8799 runs the same checks against the Durable Object in workerd
 // (`bunx wrangler dev --port 8799 --var ALLOWED_ORIGINS:http://localhost:5173` in signalling/).
+// SIGNALLING_ORIGIN is the page to claim when the server allows another one.
 const remote = process.env.SIGNALLING_URL;
 const iceServers = [{ urls: ['stun:test'] }];
 const local = remote ? undefined : startSignallingServer({ port: 0, allowedOrigins: [ORIGIN], iceServers });
