@@ -1,6 +1,6 @@
 // Determinism double run (yr-port 8.2e, task determinism-double-run).
 //
-// Two real games - retail data, a stock map, built-in bots and one scripted
+// Two real games - retail data, a stock map, retail AI houses and one scripted
 // player - are built from one seed and played one after the other; the
 // per-tick `Game.getHash()` after `update()` must match on every tick. This
 // is the cheap same-engine net under risks D4 (Map/Set iteration order) and
@@ -432,8 +432,9 @@ function getXpRun() {
 }
 
 /**
- * Task hash-coverage-objects AC-11/12: one weaponless building of the scripted player gets a bot
- * house as its owner, by the field alone (no ownership bookkeeping, no random draw). Before
+ * Task hash-coverage-objects AC-11/12: one weaponless building of the scripted player gets the
+ * civilian house as its owner, by the field alone (no ownership bookkeeping, no random draw). An AI
+ * house would start production in it on the same tick, and the diff would name that first. Before
  * 8.2c-3 no getHash read the owner, so the hash of that tick stayed equal.
  */
 function getOwnerRun() {
@@ -441,7 +442,7 @@ function getOwnerRun() {
         if (tick !== PERTURB_TICK) return;
         const from = game.getPlayerByName(SCRIPTED_PLAYER);
         const building = from.getOwnedObjects().find((obj: any) => obj.isBuilding() && !obj.armedTrait);
-        const to = game.getCombatants().find((player: any) => player.isAi);
+        const to = game.getCivilianPlayer();
         if (!building || !to) return;
         building.owner = to;
         perturbedState.owner = { tick, objectId: building.id, name: building.name, from: from.name, to: to.name };

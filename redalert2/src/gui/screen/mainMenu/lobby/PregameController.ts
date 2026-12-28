@@ -91,6 +91,10 @@ export interface PregameLobbyFormOptions {
     decoratePlayerSlot?: (playerSlot: any, slotInfo: SlotInfo | undefined, slotIndex: number) => void;
 }
 
+function defaultComputerTeam(settings: { alliesAllowed: boolean }): number {
+    return settings.alliesAllowed ? 3 : NO_TEAM_ID;
+}
+
 function cloneAiPlayer(ai: any) {
     return ai
         ? {
@@ -289,7 +293,9 @@ export class PregameController {
                 player.startPos = RANDOM_START_POS;
             }
             if (modeChanged) {
-                player.teamId = mpDialogSettings.alliesAllowed && mpDialogSettings.mustAlly ? 0 : NO_TEAM_ID;
+                player.teamId = gameOpts.aiPlayers.includes(player)
+                    ? defaultComputerTeam(mpDialogSettings)
+                    : mpDialogSettings.mustAlly ? 0 : NO_TEAM_ID;
             }
         });
         this.applyGameOption((opts) => {
@@ -308,7 +314,7 @@ export class PregameController {
     private buildAvailableAiNames(): Map<string, string> {
         const names = new Map<string, string>();
         // Normal first, so new AI slots default to a real opponent. Easy/Normal/
-        // Brutal are the built-in bot at different profiles; Medium is the
+        // Brutal use the retail house AI; Medium is the
         // stationary training dummy.
         names.set('Normal', aiUiNames.get(AiDifficulty.Normal)!);
         names.set('Easy', aiUiNames.get(AiDifficulty.Easy)!);
@@ -588,7 +594,7 @@ export class PregameController {
                             countryId: lastBots?.[index]?.countryId ?? RANDOM_COUNTRY_ID,
                             colorId: lastBots?.[index]?.colorId ?? RANDOM_COLOR_ID,
                             startPos: lastBots?.[index]?.startPos ?? RANDOM_START_POS,
-                            teamId: lastBots?.[index]?.teamId ?? (mpDialogSettings.mustAlly ? 3 : NO_TEAM_ID),
+                            teamId: lastBots?.[index]?.teamId ?? defaultComputerTeam(mpDialogSettings),
                         } as any;
                     }
                 }
@@ -667,13 +673,9 @@ export class PregameController {
                     usedStartPositions.push(ai.startPos);
                 }
             }
-            if (ai.teamId !== NO_TEAM_ID) {
-                if (ai.teamId >= 4 || !mpDialogSettings.alliesAllowed) {
-                    ai.teamId = mpDialogSettings.mustAlly ? 3 : NO_TEAM_ID;
-                }
-            }
-            else if (mpDialogSettings.mustAlly) {
-                ai.teamId = 3;
+            if (!mpDialogSettings.alliesAllowed || ai.teamId === undefined || ai.teamId >= 4 ||
+                (ai.teamId === NO_TEAM_ID && mpDialogSettings.mustAlly)) {
+                ai.teamId = defaultComputerTeam(mpDialogSettings);
             }
         }
     }
@@ -776,7 +778,7 @@ export class PregameController {
                     countryId: RANDOM_COUNTRY_ID,
                     colorId: RANDOM_COLOR_ID,
                     startPos: RANDOM_START_POS,
-                    teamId: mpDialogSettings.mustAlly ? 3 : NO_TEAM_ID,
+                    teamId: defaultComputerTeam(mpDialogSettings),
                 } as any;
             }
             gameOpts.aiPlayers[slotIndex]!.difficulty = aiDifficulty;

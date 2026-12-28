@@ -49,8 +49,6 @@ export interface ThirdPartyBotMeta {
     description?: string;
     /** The factory function that creates a bot instance */
     factory: (name: string, country: string) => ThirdPartyBotInterface;
-    /** Whether this bot is built-in (not uploaded by user) */
-    builtIn: boolean;
     /** Source zip file name (for uploaded bots) */
     sourceFile?: string;
 }

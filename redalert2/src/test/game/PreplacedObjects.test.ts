@@ -270,8 +270,12 @@ async function skirmishGame(mapFile: MapFile) {
  * SPEC-CREW-2 adds hasChangedOwner to each building. Omitting that entry restores 932259578.
  * Re-measured after SPEC-ROBO-1: the drain and Magnetron traits drop their disabled flags. Folding the zeros
  * back in restores 515755834.
+ * Re-measured when retail's house AI took the skirmish seats: the hash folds in aiTriggers and houseProduction,
+ * and an AI seat gets its start money and hate timer. Leaving these out gives 475410562 again.
+ * Re-measured after the oracle runs (SPEC-SKAI-146: the first trigger timer is TeamDelays + 175 per house; the
+ * alliance flag of the house state is gone); the old timer and a zero for the flag give 672600375 again.
  */
-const SKIRMISH_XEB5_HASH = 475410562;
+const SKIRMISH_XEB5_HASH = 1055480287;
 const SKIRMISH_XEB5_MAP_OBJECTS = 32;
 /** Neutral objects of xeb5 as `name@cell:hit points`, sorted; measured on the pre-1.3b reader. */
 const XEB5_NEUTRAL_ROWS = 'CAMSC06@66,46:10|CAMSC07@45,57:600|CAMSC07@59,107:600|CAMSC07@63,43:600|CAMSC07@90,81:600|CAMSC08@34,79:200|CAMSC08@36,76:200|CAMSC08@51,103:200|CAMSC08@64,46:200|CAMSC08@89,79:200|CAMSC09@37,80:200|CAMSC09@44,55:200|CAMSC09@59,110:200|CAMSC09@66,44:200|CAOILD@49,96:1000|CAOILD@57,71:1000|CAOILD@65,62:1000|CAOILD@77,63:1000|CAOILD@90,38:1000|INYELWLAMP@45,43:6000|INYELWLAMP@50,98:6000|INYELWLAMP@59,70:6000|INYELWLAMP@64,64:6000|INYELWLAMP@79,63:6000|INYELWLAMP@91,37:6000|INYELWLAMP@94,93:6000|NANRCT@41,40:1000|NANRCT@90,90:1000|NEGLAMP@100,53:1000|NEGLAMP@32,82:1000|NEGLAMP@61,109:1000|NEGLAMP@76,29:1000';

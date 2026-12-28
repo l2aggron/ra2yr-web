@@ -47,10 +47,6 @@ export class GameApi {
         this.mapApi = new MapApi(game);
         this.rulesApi = new RulesApi(game.rules);
     }
-    /** Alias for mapApi — backward compatibility with builtIn bot. */
-    get map(): MapApi {
-        return this.mapApi;
-    }
     isPlayerDefeated(playerName: string): boolean {
         return this.game.getPlayerByName(playerName).defeated;
     }
@@ -185,34 +181,6 @@ export class GameApi {
             visibilityFilter(obj))
             .map((obj: any) => obj.id);
     }
-    /**
-     * GLOBAL enemy census: every non-destroyed techno owned by a hostile
-     * combatant, ignoring shroud. Retail AITriggerType conditions and force
-     * appraisal (AIForcePredictionFudge) read the target house's REAL
-     * inventory, so strategic censuses (trigger eligibility, counter
-     * composition) must use this instead of getVisibleUnits, which starves
-     * the AI against an unscouted enemy. Tactical targeting must stay on
-     * getVisibleUnits — bots may not aim at what they cannot see. Cheaper
-     * than the visible query: one pass over enemy-owned objects, no shroud
-     * tile walks.
-     */
-    getEnemyUnitsGlobal(playerName: string, filter: (rules: any) => boolean = () => true): any[] {
-        const player = this.game.getPlayerByName(playerName);
-        if (!player)
-            throw new Error(`Player "${playerName}" doesn't exist`);
-        const result: any[] = [];
-        for (const enemy of this.game.getCombatants()) {
-            if (enemy === player || this.game.alliances.areAllied(enemy, player)) {
-                continue;
-            }
-            for (const obj of enemy.getOwnedObjects()) {
-                if (!obj.isDestroyed && filter(unitRules(obj))) {
-                    result.push(obj.id);
-                }
-            }
-        }
-        return result;
-    }
     getGameObjectData(objectId: any): GameObjectData | undefined {
         if (this.game.getWorld().hasObjectId(objectId)) {
             const obj = this.game.getObjectById(objectId);
@@ -298,25 +266,6 @@ export class GameApi {
             chargeProgress: weapon.getChargeProgress?.() ?? 0,
         })))
             .flat();
-    }
-    /**
-     * What `playerName` actually pays for `rules` right now: Cost after that
-     * player's FactoryPlant discounts (SellTrait.computePurchaseValue, retail
-     * TechnoTypeClass::GetCost(house)). Budget comparisons must go through here
-     * rather than `rules.cost`, or a bot holding an Industrial Plant keeps
-     * pausing queues it can in fact afford.
-     */
-    getPurchaseValue(playerName: string, rules: any): number {
-        const player = this.game.getPlayerByName(playerName);
-        if (!player)
-            throw new Error(`Player "${playerName}" doesn't exist`);
-        return this.game.sellTrait.computePurchaseValue(rules, player);
-    }
-    getRepairDelay(playerName: string): number {
-        const player = this.game.getPlayerByName(playerName);
-        if (!player)
-            throw new Error(`Player "${playerName}" doesn't exist`);
-        return this.game.rules.difficulty[player.difficultyIndex].repairDelay;
     }
     getGeneralRules(): any {
         return this.game.rules.general;

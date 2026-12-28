@@ -38,7 +38,7 @@ export class SellTrait {
         this.game.events.dispatch(new ObjectSellEvent(target));
         target.dispose();
     }
-    private computeRefundValue(target: any): number {
+    computeRefundValue(target: any): number {
         let refundValue = 0;
         if (target.rules.soylent > 0) {
             refundValue = target.rules.soylent;

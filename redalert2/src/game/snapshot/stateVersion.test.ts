@@ -1,12 +1,9 @@
 import '@/game/GameFactory';
-import { botTables } from './hooks';
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import ts from 'typescript';
-import { Quadtree, Circle } from '@timohausmann/quadtree-ts';
-import { PriorityQueue } from '@datastructures-js/priority-queue';
 import { STATE_VERSION } from './stateVersion';
 
 const cache = new Map<string, ts.SourceFile>();
@@ -167,14 +164,7 @@ function fingerprint() {
         s.declarationList.declarations.some(d => d.name.getText() === 'VERSION'))!;
     const result = new Map<string, string>([['VERSION', tokens(row)]]);
     // Paths into Maps and arrays use positions. Keep keys and ids in traversal order.
-    for (const [name, table] of Object.entries(botTables)) {
-        const data = table instanceof Map ? [...table] : table;
-        result.set('botTables/' + name, digest(data));
-    }
-    const logic = '../ai/thirdpartbot/builtIn/bot/logic/';
-    for (const path of ['../bot/DummyBot', '../api/EventsApi', logic + 'common/utils',
-        logic + 'mission/missions/squads/combatSquad', logic + 'mission/missions/engineerMission',
-        logic + 'mission/missions/attackMission']) {
+    for (const path of ['../bot/DummyBot', '../api/EventsApi']) {
         for (const statement of source(resolve(import.meta.dir, path + '.ts')).statements) {
             if (ts.isEnumDeclaration(statement)) {
                 result.set('botEnums/' + statement.name.text, digest(tokens(statement)));
@@ -184,21 +174,13 @@ function fingerprint() {
     const privateClasses: Record<string, string> = {
         GuardExitTask: '../gameobject/unit/buildingExit', PlayerPair: '../Alliances', TypeArray: '../team/TeamData', FactoryDoorHoldTask: '../gameobject/trait/FactoryTrait',
     };
-    // External classes expose their state as own fields, including heap internals.
-    const queue = new PriorityQueue<number>((a, b) => a - b);
-    const samples = new Map<string, object>([
-        ['PriorityQueue', queue], ['ScoutHeap', (queue as any)._heap],
-        ['Quadtree', new Quadtree({ width: 1, height: 1 })],
-        ['Circle', new Circle({ x: 0, y: 0, r: 1, data: 0 })],
-    ]);
     function visit(node: ts.Node) {
         if (ts.isArrayLiteralExpression(node) && node.elements.length === 2 && ts.isStringLiteral(node.elements[0])) {
             const id = node.elements[0].text;
             const path = privateClasses[id];
             const fields = new Set<string>();
             if (id === 'MersenneTwister') assignments(source(require.resolve('mersenne-twister')), fields);
-            const sample = samples.get(id);
-            const parts = sample ? Object.keys(sample).sort() : id === 'MersenneTwister' ? [...fields].sort() : path ?
+            const parts = id === 'MersenneTwister' ? [...fields].sort() : path ?
                 shape(source(resolve(import.meta.dir, path + '.ts')), id) : shape(registry, node.elements[1].getText());
             result.set(id, digest(parts));
         } else ts.forEachChild(node, visit);

@@ -230,9 +230,7 @@ export async function createHeadlessGame(params: HeadlessGameParams): Promise<an
         const game = GameFactory.create(
             mapFile as any, tileSets, Engine.getRules(), Engine.getArt(), Engine.getAi(), rulesIni, mixinRulesInis,
             params.gameId, params.timestamp, gameOpts, gameModes as any, true,
-            // botsLib: the browser's SystemJS import fails outside the CDN build
-            // and GameLoader falls back to `{ version }`; the built-in bots need nothing from it.
-            {}, iniLogger, new BoxedVar(false), new BoxedVar(0), undefined,
+            iniLogger, new BoxedVar(false), new BoxedVar(0), undefined,
         );
         IsoCoords.init({
             x: 0,

@@ -1,4 +1,4 @@
-// A whole skirmish, one human against the built-in bot on a small map at game
+// A whole skirmish, one human against the retail AI on a small map at game
 // speed 6, played to the score screen (task skirmish-full-match; yr-port 0.5;
 // SPEC-END-*). The guard for every later change to the game loop.
 //
@@ -59,7 +59,7 @@ import { AiDifficulty } from '../../src/game/gameopts/GameOpts.ts';
 import { sideForces, parseForce } from '../lib/matchMatrix.mjs';
 
 export const description =
-    'A full skirmish against the built-in bot at speed 6 to the score screen: bot liveness, a decisive attack, the engine ends the match, the score table shows it';
+    'A full skirmish against the retail AI at speed 6 to the score screen: bot liveness, a decisive attack, the engine ends the match, the score table shows it';
 export const boot = 'menu';
 // Three times the speed-6 budget (5,400 window + 24,000 loss ticks at 60 ticks/s), rounded up.
 export const wallLimitMinutes = 25;
@@ -79,12 +79,7 @@ const DIFFICULTY = { brutal: AiDifficulty.Brutal, medium: AiDifficulty.Medium, e
 export const buildParams = (over = {}) => {
     const outcome = (over.outcome ?? env.E2E_MATCH_OUTCOME ?? 'win').toLowerCase();
     if (outcome !== 'win' && outcome !== 'lose') throw new Error(`E2E_MATCH_OUTCOME=${outcome}: win|lose`);
-    // The default difficulty follows the outcome. A Normal bot launches its first
-    // wave at about tick 6000 and wrecks the undefended player base by tick
-    // 6800 -- measured: one run in two lost the race to the player's own attack
-    // (the force needs about 1100 ticks). An Easy bot holds its first offensive
-    // for 235 s (botProfiles.ts firstAttackDelaySeconds), so the win run is not a
-    // race; the lose run needs the bot that does attack.
+    // Keep the matrix defaults for win and loss runs.
     const difficultyName = (over.difficulty ?? env.E2E_MATCH_DIFFICULTY ?? (outcome === 'win' ? 'easy' : 'normal')).toLowerCase();
     if (!(difficultyName in DIFFICULTY)) throw new Error(`E2E_MATCH_DIFFICULTY=${difficultyName}: brutal|medium|easy|normal`);
     const broken = ('broken' in over ? over.broken : env.E2E_MATCH_BREAK) ?? null;
@@ -127,7 +122,7 @@ const STALL_MS = 10_000;
  * advancing (the regression this scenario guards) fails early when
  * the tick has not moved for STALL_MS of wall time, naming the tick it stuck at.
  */
-const waitForEnd = async (page, expect, deadline, each = async () => {}) => {
+export const waitForEnd = async (page, expect, deadline, each = async () => {}) => {
     let lastTick = await matchTick(page);
     let movedAt = Date.now();
     while (true) {
@@ -143,7 +138,7 @@ const waitForEnd = async (page, expect, deadline, each = async () => {}) => {
             // A recording expect (match-matrix) does not throw, so stop the loop here.
             if (Date.now() - movedAt >= STALL_MS) throw new Error(`the game loop stalled at tick ${now}`);
         }
-        await each(now);
+        if (await each(now) === true) return;
         await page.waitForTimeout(1000);
     }
 };

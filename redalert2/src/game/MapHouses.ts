@@ -104,6 +104,9 @@ export function findHouseColor(colors: Map<string, Color>, name: string): Color 
 
 /** The fields of a house section that HouseClass::ReadFromINI 0x500B40 reads and the port keeps. */
 export interface BaseNode {
+    pseudo?: -1;
+    placed?: boolean;
+    attempts?: number;
     name: string;
     rx: number;
     ry: number;

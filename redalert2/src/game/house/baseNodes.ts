@@ -1,4 +1,8 @@
+import { isFreedSlave } from '../gameobject/unit/isEnslaved';
 import { ObjectType } from '@/engine/type/ObjectType';
+import { resolveDefence } from './baseDefencePlan';
+import { prerequisitesMet } from './basePlan';
+import { findSite, nearBase } from './baseSite';
 import { SideType } from '../SideType';
 import { PrereqCategory } from '../rules/GeneralRules';
 import type { TechnoRules } from '../rules/TechnoRules';
@@ -21,6 +25,9 @@ function plantFor(game: Game, house: Player): string {
     const advanced = general.getString('NodAdvancedPower');
     const type = game.rules.getObject(advanced, ObjectType.Building) as TechnoRules;
     const owned = new Set([...house.buildings].map(b => b.name));
+    // AutoBuild c:215496-215520 uses the same three side branches in skirmish.
+    if (!game.isCampaign) return prerequisitesMet(game.rules.ai, type, owned)
+        ? advanced : general.getString('NodRegularPower');
     const categories = game.rules.general.prereqCategories;
     const ready = type.prerequisite.every(key => {
         for (const [category, members] of categories) {
@@ -33,14 +40,45 @@ function plantFor(game: Game, house: Player): string {
     return ready ? advanced : general.getString('NodRegularPower');
 }
 
+// 0x50CAD0. A denied replacement stays in the plan.
+export function canReplace(game: Game, house: Player, node: BaseNode, lastAttack: number): boolean {
+    if (node.pseudo === -1) return true;
+    if (!game.rules.hasObject(node.name, ObjectType.Building)) return false;
+    const t = game.rules.getBuilding(node.name) as TechnoRules;
+    const general = game.rules.general;
+    if (t.resourceGatherer && t.undeploysInto) {
+        let count = 0;
+        for (const obj of house.getOwnedObjects() as any[]) if (obj.rules.resourceGatherer && !isFreedSlave(obj)) count++;
+        return count < general.aiSlaveMinerNumber[house.difficultyIndex];
+    }
+    if (game.isCampaign || t.primary) return true;
+    if (t.wall) {
+        for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) {
+            if (!x && !y) continue;
+            const tile = game.map.tiles.getByMapCoords(node.rx + x, node.ry + y);
+            if (tile && game.map.getGroundObjectsOnTile(tile).some(o => (o.isBuilding() || (o.isOverlay() && o.rules.wall)) && o.owner === house)) return true;
+        }
+        return false;
+    }
+    return t.power > 0 || lastAttack + general.aiRestrictReplaceTime <= game.currentTick;
+}
+
 // 0x4FE3E0 c 215424..215586. Insertion ends this building choice pass.
 export function chooseNode(game: Game, house: Player, nodes: BaseNode[], node: BaseNode): TechnoRules | undefined {
+    if (node.pseudo === -1 || (!game.isCampaign && !node.rx && !node.ry && node.name === game.rules.general.wallTower)) {
+        if (game.isCampaign) {
+            nodes.splice(nodes.indexOf(node), 1);
+            return;
+        }
+        if (!resolveDefence(game, house, nodes, node)) return;
+    }
     const type = game.rules.getObject(node.name, ObjectType.Building) as TechnoRules;
     const power = house.powerTrait;
     const drain = -type.power;
     if (drain > 0 && !game.rules.ai.buildConst.includes(type.name)
         && power.drain + drain > power.power && !power.getBlackoutDuration() && !power.isDrained()) {
-        nodes.splice(nodes.indexOf(node), 0, { name: plantFor(game, house), rx: 0, ry: 0 });
+        nodes.splice(nodes.indexOf(node), 0, { name: plantFor(game, house), rx: 0, ry: 0,
+            ...game.isCampaign ? {} : { placed: false, attempts: 0 } });
         return undefined;
     }
     return type;
@@ -49,7 +87,7 @@ export function chooseNode(game: Game, house: Player, nodes: BaseNode[], node: B
 // 0x42E780 and 0x42E820. A wall accepts any building covering the cell.
 // ceiling: count upgrades on their host when a campaign uses upgrade nodes.
 export function isNodeBuilt(game: Game, house: Player, node: BaseNode): boolean {
-    if (!node.rx && !node.ry) return false;
+    if (node.pseudo === -1 || (!node.rx && !node.ry)) return false;
     const tile = game.map.tiles.getByMapCoords(node.rx, node.ry);
     if (!tile) return false;
     const wall = (game.rules.getObject(node.name, ObjectType.Building) as TechnoRules).wall;
@@ -89,29 +127,39 @@ function foundation(game: Game, house: Player, name: string, origin: Tile) {
 export function placeNode(game: Game, house: Player, item: HouseFactory, nodes: BaseNode[] | undefined,
     node: BaseNode | undefined, centre: Tile | undefined): 'placed' | 'blocked' | 'refused' {
     const { name, wall, gate } = item.rules;
-    const tile = node && (node.rx || node.ry) ? game.map.tiles.getByMapCoords(node.rx, node.ry) : centre;
+    let tile = node && (node.rx || node.ry) ? game.map.tiles.getByMapCoords(node.rx, node.ry) : undefined;
+    if (game.isCampaign) {
+        if (!node || (!node.rx && !node.ry)) tile = centre;
+    } else if (!tile || !nearBase(game, house, name, tile)) {
+        tile = findSite(game, house, item.rules);
+        if (!tile) return 'refused';
+    }
     if (tile) {
         if (node) {
             node.rx = tile.rx;
             node.ry = tile.ry;
         }
         const result = foundation(game, house, name, tile);
-        if (result === 'blocked') return result;
+        if (result === 'blocked') {
+            if (!game.isCampaign && nodes && node) {
+                node.attempts = (node.attempts ?? 0) + 1;
+                if (node.attempts > game.rules.general.maximumBuildingPlacementFailures) nodes.splice(nodes.indexOf(node), 1);
+            }
+            return result;
+        }
         const worker = game.getConstructionWorker(house);
         // ceiling: placeAt has no failed Unlimbo result. Use the port's land
         // and slope checks until spawnObject reports placement failure.
         if (result === 'free' && worker.canPlaceAt(name, tile, {
             normalizedTile: true, ignoreAdjacent: true, ignoreShroud: true,
         })) {
-            worker.placeAt(name, tile, true, item.creditsEach);
+            worker.placeAt(name, tile, true, item.creditsEach, !game.isCampaign);
             return 'placed';
         }
     }
     if (nodes && node) {
         if (wall || gate) nodes.splice(nodes.indexOf(node), 1);
         else {
-            // ceiling: a blocked centre repeats build and refund indefinitely
-            // until a plan centre or naval site search is available.
             const { rx, ry } = node;
             for (const n of nodes) {
                 if (n.rx === rx && n.ry === ry) n.rx = n.ry = 0;

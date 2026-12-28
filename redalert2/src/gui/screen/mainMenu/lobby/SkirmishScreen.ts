@@ -1,3 +1,4 @@
+import { validGameId, validTimestamp } from '@/game/gameopts/CampaignGameOpts';
 import { LobbyForm } from '@/gui/screen/mainMenu/lobby/component/LobbyForm';
 import { LobbyType } from '@/gui/screen/mainMenu/lobby/component/viewmodel/lobby';
 import { MainMenuScreenType } from '../../ScreenType';
@@ -273,7 +274,7 @@ export class SkirmishScreen extends MainMenuScreen {
         }
     }
 
-    private handleStartGame(): void {
+    private handleStartGame(search = ''): void {
         const pregameController = this.requirePregameController();
         const gameOpts = pregameController.getGameOpts();
         const aiCount = gameOpts.aiPlayers.filter(isNotNullOrUndefined).length;
@@ -291,10 +292,15 @@ export class SkirmishScreen extends MainMenuScreen {
             return;
         }
 
-        const gameId = '0';
+        // Developer URL seeds use the same constraints as the mission entry.
+        const params = new URLSearchParams(search);
+        const id = params.get('gameId');
+        const ms = params.get('timestamp');
+        const start = ms && /^\d+$/.test(ms) ? Number(ms) : NaN;
+        const gameId = validGameId(id) ? id : '0';
         // Second-aligned so the replay/save format (whole seconds) round-trips
         // the RNG seed exactly on load.
-        const timestamp = Math.floor(Date.now() / 1000) * 1000;
+        const timestamp = validTimestamp(start) ? start : Math.floor(Date.now() / 1000) * 1000;
         const fallbackRoute = new MainMenuRoute(MainMenuScreenType.Skirmish, {});
         this.rootController.createGame(gameId, timestamp, '', this.playerName, gameOpts, true, false, false, false, fallbackRoute);
     }
@@ -319,7 +325,7 @@ export class SkirmishScreen extends MainMenuScreen {
                     unitCount: formProps.unitCount,
                 }
                 : undefined,
-            startGame: () => this.handleStartGame(),
+            startGame: () => this.handleStartGame(window.location.search),
         };
     }
 

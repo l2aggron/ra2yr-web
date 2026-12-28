@@ -1,3 +1,4 @@
+import { isQuietAi, isRetailAiHouse } from '../house/isRetailAiHouse';
 import { fireSuperWeapons } from '../house/fireSuperWeapons';
 import { fnv32a } from '@/util/math';
 import { AllianceStatus } from '@/game/Alliances';
@@ -42,18 +43,24 @@ export class HouseAngerTrait {
         // Retail runs HouseClass::Update per house in array order; the player
         // list is that order here.
         for (const house of game.getAllPlayers() as Player[]) {
-            if (!house.isAi || house.isNeutral || house.isObserver || house.defeated) {
+            if (isQuietAi(house, game) || !house.isAi || house.isNeutral || house.isObserver || house.defeated) {
                 continue;
             }
-            const due = this.nextStepTick.get(house) ?? game.currentTick;
-            if (game.currentTick < due) {
-                continue;
-            }
-            this.aiStep(house, game);
-            if (game.isCampaign) fireSuperWeapons(house, game);
-            this.nextStepTick.set(house,
-                game.currentTick + AI_TIMER_BASE + game.generateRandomInt(AI_TIMER_ROLL_MIN, AI_TIMER_ROLL_MAX));
+            if (!game.isCampaign && game.houseProduction && isRetailAiHouse(house, game)) continue;
+            this.updateHouse(house, game);
         }
+    }
+
+    updateHouse(house: Player, game: any): void {
+        const due = this.nextStepTick.get(house) ?? game.currentTick;
+        if (game.currentTick < due) {
+            return;
+        }
+        this.aiStep(house, game);
+        if (isRetailAiHouse(house, game)) fireSuperWeapons(house, game);
+        if (!game.isCampaign && isRetailAiHouse(house, game)) game.houseProduction?.aiStep(house);
+        this.nextStepTick.set(house,
+            game.currentTick + AI_TIMER_BASE + game.generateRandomInt(AI_TIMER_ROLL_MIN, AI_TIMER_ROLL_MAX));
     }
 
     /**
@@ -68,18 +75,18 @@ export class HouseAngerTrait {
      *    `this + 21652` / `this + 21648` the same way), so every distance is 0
      *    and the first such house in array order gets the 1 - allies included,
      *    though updateAnger never makes an ally the enemy (SPEC-TGT-39). The
-     *    step is skipped when the house's own centre is empty; here, when it
-     *    has no start location.
-     *    ceiling: a campaign house has no start location, so it skips the
-     *    step; its centre in retail is its base, which needs the houses and
-     *    their objects of queue rows 1.2 and 1.3.
+     *    skirmish step waits for the hate timer and a base centre.
+     *    Campaign and bot houses retain the start location test.
      * 2. When the enemy is defeated (gamemd.exe.asm:451035-451070): the anger
      *    toward it is cancelled with UpdateAngerNodes(-anger) and the enemy
      *    is set to none (SPEC-TGT-42).
      */
     private aiStep(house: Player, game: any): void {
         const isAllied = (other: Player) => game.alliances.areAllied(house, other);
-        if (house.enemyHouse === undefined && house.startLocation !== undefined) {
+        const ready = !game.isCampaign && isRetailAiHouse(house, game)
+            ? game.currentTick >= house.hateUntil && game.houseProduction?.base(house).tile
+            : house.startLocation !== undefined;
+        if (house.enemyHouse === undefined && ready) {
             const first = house.angerNodes.find(node => !node.house.isNeutral && !node.house.defeated);
             if (first) {
                 house.updateAnger(1, first.house, isAllied);

@@ -938,6 +938,13 @@ export class GameScreen extends RootScreen {
         });
         debugRoot.eva = eva;
         debugRoot.game = game;
+        debugRoot.quietAi = (names?: string[], quiet = true) => {
+            if (game.isCampaign) return 0;
+            const houses = game.getCombatants().filter(p => p.isAi && !game.botManager.bots.has(p)
+                && (!names || names.includes(p.name)));
+            for (const house of houses) house.quietAi = quiet;
+            return houses.length;
+        };
         // The tick the result popup was shown; kept after the screen leaves so a scenario can read it.
         debugRoot.resultPopupTick = undefined;
         // The type of that popup, 'victory' or 'defeat'; kept the same way.

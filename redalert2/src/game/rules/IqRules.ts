@@ -26,6 +26,7 @@ export class IqRules {
     // (HouseClass+0x24C) is at least this (SPEC-TEAM-79).
     public guardArea: number = 4;
     // ceiling: stock value until the constructor default is traced.
+    public repairSell = 1;
     public production = 5;
     // Rules+0x1458 (asm:1062767, 1079872).
     public harvester = 3;
@@ -33,6 +34,7 @@ export class IqRules {
         this.maxIqLevels = ini.getNumber("MaxIQLevels", this.maxIqLevels);
         this.superWeapons = Math.trunc(ini.getNumber("SuperWeapons", this.superWeapons));
         this.harvester = Math.trunc(ini.getNumber("Harvester", this.harvester));
+        this.repairSell = ini.getNumber("RepairSell", this.repairSell);
         this.production = Math.trunc(ini.getNumber("Production", this.production));
         this.scatter = ini.getNumber("Scatter", this.scatter);
         this.autoCrush = ini.getNumber("AutoCrush", this.autoCrush);

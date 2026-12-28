@@ -28,6 +28,34 @@ else:
 
 # The wrapper of bun on hermes writes these before bun starts.
 REFUSAL = re.compile("hermes guard: (BLOCKED|.*refusing new work)")
+LIMIT = 2_000_000
+# What `judge` and `sections` of the launcher read from the output.
+MARK = re.compile(rb"[^\r\n]+[._](?:test|spec)\.[cm]?[jt]sx?:\r?\n|\((?:fail|pass|skip)\)|\xe2\x9c\x97 |Ran \d+ tests? |"
+                  rb".{0,200}(?:# Unhandled error|out of memory|error TS)", re.I)
+
+
+def lean_output(path, limit=LIMIT):
+    """One failed match of two houses printed 600 MB, and the launcher never got its RESULT line."""
+    if path.stat().st_size <= limit:
+        return path.read_bytes()
+    kept, plain = [], 0
+    with path.open("rb") as stream:
+        for line in stream:
+            if MARK.match(line):
+                plain = 0
+            elif (plain := plain + 1) > 200:
+                if plain == 201:
+                    kept.append(b"... cut by chunk_runner: the report is too large\n")
+                continue
+            kept.append(line if len(line) <= 2000 else line[:2000] + b" ... cut\n")
+    return b"".join(kept)
+
+
+def lean_junit(xml, limit=LIMIT):
+    """The launcher reads the counts and the test names, not the messages."""
+    if len(xml) <= limit:
+        return xml
+    return re.sub(r'<(failure|error)\b(?:"[^"]*"|[^">])*+>(?:(?<=/>)|[^<]*+(?:<(?!/\1>)[^<]*+)*+</\1>)', r"<\1/>", xml)
 
 
 def alive(pid):
@@ -279,7 +307,7 @@ def main(packet, stdin, stdout):
             start = time.monotonic()
             code = child(bun + args, cwd, True)
             seconds = time.monotonic() - start
-            output = log.read_bytes()
+            output = lean_output(log)
             if code is None:
                 emit("RESULT " + save("hung", seconds=seconds,
                                       output=base64.b64encode(zlib.compress(output)).decode()))
@@ -287,7 +315,7 @@ def main(packet, stdin, stdout):
             if code == 75 and REFUSAL.search(output.decode(errors="replace")):
                 return defer("hermes guard")
             result = save("done", code=code, seconds=seconds, peak_mb=peak or None, env=environment(root, bun),
-                          junit=xml.read_text(encoding="utf8") if xml.exists() else "",
+                          junit=lean_junit(xml.read_text(encoding="utf8")) if xml.exists() else "",
                           timings=json.loads(timings.read_bytes()) if timings.exists() else {},
                           output=base64.b64encode(zlib.compress(output)).decode())
         emit("RESULT " + result)

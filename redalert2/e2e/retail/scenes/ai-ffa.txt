@@ -1,0 +1,24 @@
+# Two Brutal houses in Free For All (GameMode 2), which forbids alliances: which team do the seats get, and is the teams flag set?
+seed 12345
+ini Skirmish Slot01 4,8,-2
+ini Skirmish Slot02 4,0,-2
+ini Skirmish ScenIndex 40
+ini Skirmish GameMode 2
+ini Skirmish GameSpeed 0
+ini Skirmish SuperWeaponsAllowed yes
+ini Skirmish CratesAppear no
+limit 900
+global teams 0xA8B230 0x11E0 1
+global allies 0x8871E0 0x14B5 1
+only
+house 0
+house 1
+house 2
+housefield enemy 0x5600 4
+housefield team 0x1605C 4
+housefield allied 0x5788 4
+housefield paranoid 0x24A 1
+housefield triggers 0x1F2 1
+housefield teamleft 0x57A0 4
+dump 0 200 1
+end 200

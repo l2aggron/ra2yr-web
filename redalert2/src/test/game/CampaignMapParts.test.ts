@@ -22,8 +22,6 @@ import { MapBounds } from '@/game/map/MapBounds';
 import { ResizePlayerViewExecutor } from '@/game/trigger/executor/ResizePlayerViewExecutor';
 import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
 import { SpeedType } from '@/game/type/SpeedType';
-import { MapApi } from '@/game/api/MapApi';
-import { MatchAwarenessImpl } from '@/game/ai/thirdpartbot/builtIn/bot/logic/awareness';
 
 function fixture() {
     const objects: any[] = [], events: any[] = [], updates: string[] = [];
@@ -47,7 +45,7 @@ function fixture() {
         world: { getAllObjects: () => [...objects].reverse(), spawnObject: (o: any) => objects.push(o) },
         events: { dispatch: (e: any) => events.push(e) }, updatableObjects: new Set(),
         playerList: { getAll: () => [house, other] },
-        houseProduction: { recalculate: (p: any) => updates.push('tech ' + p.name) },
+        houseProduction: { trackForce() {}, trackBuilding() {}, recalculate: (p: any) => updates.push('tech ' + p.name) },
         rules: { combatDamage: { c4Warhead: 'C4' }, getWarhead: (name: string) => ({ name }) },
         art: { getObject: () => ({ foundation: { width: 1, height: 1 } }) },
         validateMapObjectRulesAndArt: () => true,
@@ -558,19 +556,4 @@ test('map parts AC-22 Fly needs a script to target an outside cell even before e
 
 test('map parts AC-22 the same cell stops a drive without a team', () => {
     expect(edgePath()).toBe(0);
-});
-
-test('map parts AC-18 bot scans the new sectors and building space', () => {
-    const { bounds, resize } = resizeScene();
-    const tiles = {
-        getMapSize: () => ({ width: 32, height: 32 }),
-        getByMapCoords: () => undefined,
-        getInRectangle: () => [40, 230].map((dy, i) => ({ rx: 8, ry: 8 + 16 * i, dx: 20, dy, z: 0 })),
-    };
-    const mapApi = new MapApi({ map: { tiles, mapBounds: bounds, startingLocations: [] } } as any);
-    const bot = new MatchAwarenessImpl({ mapApi } as any, { startLocation: { x: 8, y: 8 } } as any, null, {} as any, () => {});
-    const sectors = bot.getSectorCache();
-    const space = bot.getBuildSpaceCache();
-    resize(4, 104, 54, 33);
-    expect(bot.getSectorCache() !== sectors && bot.getBuildSpaceCache() !== space).toBe(true);
 });

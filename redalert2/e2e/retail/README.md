@@ -28,6 +28,27 @@ Add one `picture FROM TO X Y W H` line to save a W x H rectangle starting at (X,
 It contains one raw rgb24 picture per frame from FROM through TO inclusive, regardless of the dump step.
 Read it with `ffmpeg -f rawvideo -pix_fmt rgb24 -s WxH -i out/SCENE.RUN.rgb`, substituting the dimensions and filename.
 
+## Run on hermes-dev, without WSL
+
+WSL does not start on the owner's machine when its memory is reserved (`ERROR_NO_SYSTEM_RESOURCES`). The same root then
+runs on `hermes-dev` under `bwrap`, with nothing installed there: `~/oracle/root` is a copy of the root of the
+distribution `ra2oracle`, and `~/oracle/share` stands for `D:/my/retail-oracle`.
+
+    scp scenes/ai-ru.txt hermes-dev:oracle/share/scenes/
+    ssh hermes-dev 'cd ~/oracle; setsid nohup bash go.sh ai-ru.1 ai-ru.2 > go.log 2>&1 < /dev/null &'
+
+`host/hermes/go.sh SCENE.RUN...` runs three at a time, each with its own work folder, and writes one line per run with
+the md5 of its JSON. Two equal sums mean two equal runs. The host has four cores: do not start a second `go.sh` beside
+the first. The results are in `~/oracle/share/out/`.
+
+## A computer house
+
+The `ai-*` scenes let house 1 play. Lines `ini Skirmish SlotNN LEVEL,COUNTRY,COLOR` fill the seats: level 4 is Brutal, 6 is
+Easy and 1 is closed; country 0 is America, 8 is Russia and 9 is Yuri. `ScenIndex` picks the map from the list of the
+installed maps, and `GameMode` the number of the mode in `mpmodesmd.ini`. `limit` is the watchdog in seconds. `house N` with
+`housefield NAME OFFSET SIZE` writes fields of a house and its base nodes. `global NAME POINTER OFFSET SIZE` writes a field of
+a global object.
+
 ## Build it again
 
 Everything lives in `D:/my/retail-oracle` and in the WSL distribution `ra2oracle` (Ubuntu 24.04). Nothing of it is in git,

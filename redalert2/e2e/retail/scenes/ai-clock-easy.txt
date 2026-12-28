@@ -1,0 +1,24 @@
+# The same clocks of an Easy house.
+seed 12345
+ini Skirmish Slot01 6,8,-2
+ini Skirmish GameSpeed 0
+ini Skirmish SuperWeaponsAllowed yes
+ini Skirmish CratesAppear no
+limit 900
+house 1
+housefield mode 0x1E4 4
+housefield aimode 0x250 4
+housefield credits 0x30C 4
+housefield enemy 0x5600 4
+housefield triggers 0x1F2 1
+housefield naval 0x1F0 1
+housefield building 0x564C 4
+housefield unit 0x5650 4
+housefield infantry 0x5654 4
+housefield aircraft 0x5658 4
+housefield spawn 0x5490 4
+housefield teamstart 0x5798 4
+housefield teamleft 0x57A0 4
+only
+dump 0 3700 1
+end 3700

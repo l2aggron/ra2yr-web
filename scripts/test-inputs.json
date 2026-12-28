@@ -1,11 +1,11 @@
 {
   "redalert2/src/test/determinism/DoubleRun.test.ts": {
-    "blob": "fe7fc2322521e3d140b75c02b518341ac581b74e",
+    "blob": "61ecc139050e2fdf99b5cd9aa72f28bf11208d81",
     "reads": [],
     "why": "Line 353 uses import.meta.dir to build a path that must not exist."
   },
   "redalert2/src/test/support/headlessGame.ts": {
-    "blob": "0ae87d89fe07d979ee2602f665cdb1b096553a96",
+    "blob": "93851ff420e3dc6b6203038531e79893d993255d",
     "reads": ["redalert2/public/res/ra2cd.mix"],
     "why": "Git locates gameres-export, covered by the host environment. Only the custom mix is tracked."
   }

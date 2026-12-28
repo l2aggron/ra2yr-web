@@ -1,10 +1,5 @@
 import { AiDifficulty } from '../gameopts/GameOpts';
 import { DummyBot } from '../bot/DummyBot';
-import { BuiltInBotAdapter } from '../ai/thirdpartbot/builtIn/BuiltInBotAdapter';
-import { BuiltInBot } from '../ai/thirdpartbot/builtIn/bot/bot';
-import { BOT_DOCTRINES, OPENING_BOOKS, COUNTRY_FLAVOR } from '../ai/thirdpartbot/builtIn/bot/strategy/doctrines';
-import { BOT_PERSONALITIES, EASY_BOT_PROFILE, NORMAL_BOT_PROFILE, BRUTAL_BOT_PROFILE } from '../ai/thirdpartbot/builtIn/botProfiles';
-import { BUILDING_NAME_TO_RULES, COLLECTOR_RULES } from '../ai/thirdpartbot/builtIn/bot/logic/building/buildingRules';
 import { DeployerTrait } from '../gameobject/trait/DeployerTrait';
 import { resolveDeployingAnimArt } from '../art/animDuration';
 import { Graph, GraphNode } from '@/util/Graph';
@@ -32,8 +27,7 @@ export function canSnapshot(game: any): boolean {
         if (ai?.difficulty === AiDifficulty.Custom) return false;
     }
     for (const adapter of game.botManager?.bots?.values() ?? []) {
-        if (adapter instanceof DummyBot) continue;
-        if (!(adapter instanceof BuiltInBotAdapter) || !((adapter as any).innerBot instanceof BuiltInBot)) return false;
+        if (!(adapter instanceof DummyBot)) return false;
     }
     return true;
 }
@@ -69,30 +63,14 @@ export function bindings(game: any) {
     anchor('botManager.api', game.botManager?.gameApi);
     anchor('botManager.mapApi', game.botManager?.gameApi?.mapApi);
     anchor('botManager.rulesApi', game.botManager?.gameApi?.rulesApi);
-    // The bounds listener retains PlayerData.startLocation. Scouting
-    // excludes that spawn by identity when it rebuilds the queue.
+    // The bounds listener retains PlayerData.startLocation.
     game.botManager?.gameApi?.mapApi?.cachedStartingLocations?.forEach((point: object, i: number) =>
         anchor('botManager.spawn.' + i, point));
     let index = 0;
     for (const adapter of game.botManager?.bots?.values() ?? []) {
         const path = 'bots.' + index++;
         anchor(path, adapter, 'debugMode');
-        const bot = adapter.innerBot ?? adapter;
-        // The debug list can still point at obsolete grids after a bounds
-        // change. The fresh list already references the anchored grids.
-        anchor(path + '.inner', bot, '_debugGridCaches', 'debugMode');
-        for (const key of ['actionsApi', 'productionApi', 'logger']) anchor(path + '.' + key, bot[key]);
-        const awareness = bot.matchAwareness;
-        // The bounds listener closes over awareness. Grid callbacks use the
-        // fresh API and grid owners. ceiling: debug heatmap extrema restart.
-        anchor(path + '.awareness', awareness);
-        anchor(path + '.sectors', awareness?.sectorCache);
-        anchor(path + '.grid', awareness?.sectorCache?.gridCache);
-        anchor(path + '.space', awareness?.buildSpaceCache);
-        anchor(path + '.distance', awareness?.buildSpaceCache?.distanceTransformCache, 'cells');
-        // Keep the fresh comparator. Serialize _nodes and _leaf directly:
-        // reinserting equal priorities can change the next dequeue.
-        anchor(path + '.heap', awareness?.scoutingManager?.scoutingQueue?._heap);
+        for (const key of ['actionsApi', 'productionApi', 'logger']) anchor(path + '.' + key, adapter[key]);
     }
     anchor('map', game.map);
     anchor('terrain', game.map?.terrain);
@@ -123,8 +101,6 @@ export function bindings(game: any) {
 // Add content IDs before supporting snapshots across data revisions.
 // Paths use distinct segments for property names and collection positions.
 // Traverse only data properties so saving cannot run a getter or populate a cache.
-export const botTables = { BOT_DOCTRINES, OPENING_BOOKS, COUNTRY_FLAVOR, BOT_PERSONALITIES,
-    EASY_BOT_PROFILE, NORMAL_BOT_PROFILE, BRUTAL_BOT_PROFILE, BUILDING_NAME_TO_RULES, COLLECTOR_RULES };
 
 export function references(game: any) {
     const paths = new Map<object, string>();
@@ -137,15 +113,6 @@ export function references(game: any) {
     add(game.engine, 'engine');
     add(game.map?.mapFile, 'mapFile');
     add(game.map?.tiles?.tileSets, 'tileSets');
-    if (game.botManager?.bots?.size) {
-        // ROLLED_THIS_MATCH is startup-only. rulesCache repopulates per RulesApi.
-        for (const [key, table] of Object.entries(botTables)) add(table, 'botTables/' + key);
-        let index = 0;
-        for (const adapter of game.botManager.bots.values()) {
-            if (adapter instanceof DummyBot) continue;
-            paths.set(adapter.innerBot.logStatus, 'botLog/' + index++);
-        }
-    }
     for (const [value, path] of paths) {
         if (ArrayBuffer.isView(value)) continue;
         let i = 0;
@@ -161,8 +128,6 @@ export function references(game: any) {
             add(Object.getOwnPropertyDescriptor(value, key)?.value, path + '/.' + key.replace(/~/g, '~0').replace(/\//g, '~1'));
         }
     }
-    // Object.freeze cannot protect Map.set. Only its frozen values have paths.
-    paths.delete(BUILDING_NAME_TO_RULES);
     return paths;
 }
 

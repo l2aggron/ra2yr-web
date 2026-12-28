@@ -1,0 +1,22 @@
+# The same with one computer house: its team and the teams flag.
+seed 12345
+ini Skirmish Slot01 4,8,-2
+ini Skirmish Slot02 1,-2,-2
+ini Skirmish ScenIndex 40
+ini Skirmish GameSpeed 0
+ini Skirmish SuperWeaponsAllowed yes
+ini Skirmish CratesAppear no
+limit 900
+global teams 0xA8B230 0x11E0 1
+global allies 0x8871E0 0x14B5 1
+only
+house 0
+house 1
+housefield enemy 0x5600 4
+housefield team 0x1605C 4
+housefield allied 0x5788 4
+housefield paranoid 0x24A 1
+housefield triggers 0x1F2 1
+housefield teamleft 0x57A0 4
+dump 0 40 1
+end 40

@@ -5,6 +5,7 @@ import { Mission } from '@/game/type/Mission';
 import { MovementZone } from '@/game/type/MovementZone';
 import { Team } from '@/game/team/Team';
 import { Coords } from '@/game/Coords';
+import { AiDifficulty } from '@/game/gameopts/GameOpts';
 import { Warhead } from '@/game/Warhead';
 import { HouseProduction } from '@/game/house/HouseProduction';
 import { Techno } from '@/game/gameobject/Techno';
@@ -483,4 +484,17 @@ test('small AC-10 a victim under a bridge gives a post on the ground', () => {
     victim.onBridge = true;
     hit();
     expect(unit.guardArea.onBridge).toBe(bridge);
+});
+
+test('skirmish defenders answer a hit unless the house is quiet', () => {
+    const { game, owner, add, hit, sent } = scene();
+    game.isCampaign = false;
+    owner.aiDifficulty = AiDifficulty.Brutal;
+    add(1);
+    owner.quietAi = true;
+    hit();
+    expect(sent.includes(1)).toBeFalse();
+    owner.quietAi = false;
+    hit();
+    expect(sent.includes(1)).toBeTrue();
 });

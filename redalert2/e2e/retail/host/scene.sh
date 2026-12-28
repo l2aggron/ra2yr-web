@@ -7,7 +7,23 @@ tr -d '\r' < $S/scenes/$1.txt > $ORACLE_SCENE; rm -f "$ORACLE_OUT" "$ORACLE_OUT.
 log=work/tests/skirmish-start/run.log
 rm -f "$log"
 status=0
-nice -n 15 python3 tools/playtest.py skirmish-start --jobs 1 2>&1 | tail -15 || status=$?
+# `ini` and `limit` lines of the scene change the lobby and the time limit of the playtest case
+nice -n 15 python3 - "$ORACLE_SCENE" 2>&1 <<'PY' | tail -15 || status=$?
+import sys
+sys.path.insert(0, 'tools')
+import playtest
+script, seconds, expect = playtest.CASES['skirmish-start']
+expect, ini = dict(expect), {}
+for line in open(sys.argv[1]):
+    word = line.split('#')[0].split()
+    if word[:1] == ['ini']:
+        ini.setdefault(word[1], {})[word[2]] = word[3]
+    elif word[:1] == ['limit']:
+        seconds = int(word[1])
+playtest.CASES['skirmish-start'] = (script, seconds, dict(expect, ini=ini))
+sys.argv = ['playtest.py', 'skirmish-start', '--jobs', '1']
+sys.exit(playtest.main())
+PY
 cp "$log" "$S/out/$1.$2.log"
 grep -aF '[oracle]' "$log" || { echo "Missing oracle log entries" >&2; exit 1; }
 if ((status)); then exit "$status"; fi

@@ -1,8 +1,9 @@
+import { isRetailAiHouse } from './isRetailAiHouse';
 import { ObjectType } from '@/engine/type/ObjectType';
 import type { Game } from '@/game/Game';
 import { isVehicleBuilding } from '@/game/houseTracking';
 import { Mission } from '@/game/type/Mission';
-import { canBeRecruited, coordsOf, distance3, distanceTo, isHumanControlled, isInLimbo, missionOf } from '@/game/team/Team';
+import { canBeRecruited, coordsOf, distance3, distanceTo, isInLimbo, missionOf } from '@/game/team/Team';
 import { cachedMovementRegion } from '@/game/map/movementRegion';
 import { isEnslaved } from '@/game/gameobject/unit/isEnslaved';
 import { technoThreatValue } from '@/game/gameobject/trait/AttackTrait';
@@ -42,9 +43,9 @@ function weightOf(unit: any, attacker: any, value: number): number {
 
 /** Techno 0x708080. The two vectors share one six-slot table and one remaining requirement. */
 export function respondToAttack(game: Game, victim: any, attacker: any): void {
-    if (!game.isCampaign || !attacker || attacker.isDestroyed || isInLimbo(attacker) ||
+    if (!isRetailAiHouse(victim.owner, game) || !attacker || attacker.isDestroyed || isInLimbo(attacker) ||
         (attacker.type !== ObjectType.Infantry && attacker.type !== ObjectType.Vehicle) ||
-        game.isAlliedWithObject(victim, attacker) || isHumanControlled(victim.owner, true) ||
+        game.isAlliedWithObject(victim, attacker) ||
         // Retail walls are overlays, outside BuildingClass.
         victim.rules.insignificant || victim.rules.wall || armed(victim) || (victim.isBuilding() && isVehicleBuilding(victim)) ||
         (attacker.baseDefenseUntil !== undefined && game.currentTick < attacker.baseDefenseUntil)) return;

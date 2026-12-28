@@ -249,7 +249,7 @@ export class ConstructionWorker {
         return true;
     }
     /** `purchaseValue` — see Game.createUnitForPlayer: the price the queue charged. */
-    placeAt(buildingName: string, targetTile: Tile, isNormalized: boolean = false, purchaseValue?: number): Building[] {
+    placeAt(buildingName: string, targetTile: Tile, isNormalized: boolean = false, purchaseValue?: number, autoBuild = false): Building[] {
         const placedBuildings: Building[] = [];
         const buildingRules = this.rules.getBuilding(buildingName);
         const placementTile = isNormalized
@@ -260,7 +260,7 @@ export class ConstructionWorker {
                 Tile,
                 any
             ][] = [[placementTile, buildingRules]];
-            const connectingTiles = this.getWallConnectingTiles(placementTile, buildingRules);
+            const connectingTiles = this.getWallConnectingTiles(placementTile, buildingRules, autoBuild);
             connectingTiles.forEach((tile) => {
                 if (tile !== placementTile) {
                     wallPlacements.push([tile, buildingRules]);
@@ -313,10 +313,11 @@ export class ConstructionWorker {
         this.game.spawnObject(building, tile);
         return building;
     }
-    private getWallConnectingTiles(placementTile: Tile, buildingRules: any): Tile[] {
-        const guardRange = buildingRules.guardRange + 1;
+    private getWallConnectingTiles(placementTile: Tile, buildingRules: any, autoBuild = false): Tile[] {
+        const guardRange = (autoBuild ? Math.trunc(buildingRules.guardRange) : buildingRules.guardRange) + 1;
         const connectingTiles: Tile[] = [];
-        const directions = [
+        // 0x588570 scans N,E,S,W from the first neighbour without a shroud test.
+        const directions = autoBuild ? [[0,-1],[1,0],[0,1],[-1,0]] : [
             [0, 1],
             [0, -1],
             [1, 0],
@@ -324,7 +325,7 @@ export class ConstructionWorker {
         ];
         for (const direction of directions) {
             const tilesInDirection: Tile[] = [];
-            for (let distance = 0; distance < guardRange; ++distance) {
+            for (let distance = autoBuild ? 1 : 0; distance < guardRange; ++distance) {
                 const coords = {
                     x: placementTile.rx + direction[0] * distance,
                     y: placementTile.ry + direction[1] * distance,
@@ -334,14 +335,14 @@ export class ConstructionWorker {
                     break;
                 const existingWall = this.map
                     .getObjectsOnTile(tile)
-                    .find((obj) => obj.isBuilding() &&
-                    obj.name === buildingRules.name &&
+                    .find((obj) => (autoBuild ? (obj.isBuilding() || obj.isOverlay()) && obj.rules.wall
+                        : obj.isBuilding() && obj.name === buildingRules.name) &&
                     obj.owner === this.player);
                 if (existingWall) {
                     connectingTiles.push(...tilesInDirection);
                     break;
                 }
-                if (!this.isTileBuildable(tile, buildingRules))
+                if (!this.isTileBuildable(tile, buildingRules, undefined, autoBuild))
                     break;
                 tilesInDirection.push(tile);
             }

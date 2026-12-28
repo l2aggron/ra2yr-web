@@ -11,9 +11,9 @@ import { isHumanControlled } from "@/game/team/Team";
 const planningSides = [SideType.GDI, SideType.Nod, SideType.Yuri, SideType.Civilian, SideType.Mutant];
 
 /** FirstBuildableFromArray (0x5051E0, asm:463504-463626). */
-function refinery(game: Game, parent: string, side: SideType): TechnoRules | undefined {
+export function refinery(game: Game, parent: string, side: SideType, names = game.rules.ai.buildRefineries): TechnoRules | undefined {
     const rules = game.rules;
-    for (const name of rules.ai.buildRefineries) {
+    for (const name of names) {
         if (!rules.hasObject(name, ObjectType.Building)) continue;
         const type = rules.getObject(name, ObjectType.Building) as TechnoRules;
         if (!type.owner.includes(parent)) continue;
@@ -22,6 +22,21 @@ function refinery(game: Game, parent: string, side: SideType): TechnoRules | und
         if (type.aiBasePlanningSide !== undefined && planningSides[type.aiBasePlanningSide] !== side) continue;
         // ceiling: no stock refinery reaches the superweapon filter.
         return type;
+    }
+}
+
+export function countryHarvester(game: Game, parent: string): TechnoRules | undefined {
+    return countryVehicle(game, parent, game.rules.general.harvesterUnit);
+}
+
+export function countryVehicle(game: Game, parent: string, names: readonly string[]): TechnoRules | undefined {
+    const { rules } = game;
+    for (const name of names) {
+        if (!rules.hasObject(name, ObjectType.Vehicle)) break;
+        const type = rules.getObject(name, ObjectType.Vehicle) as TechnoRules;
+        if (type.owner.includes(parent)) {
+            return type;
+        }
     }
 }
 
@@ -34,16 +49,7 @@ export function chooseHarvester(house: Player, game: Game, noOre: boolean): Tech
     const parent = rules.findCountryByName(country.parentCountry);
     if (!parent) return;
     const side = Number(country.side);
-    let own: TechnoRules | undefined;
-    for (const name of general.harvesterUnit) {
-        if (!rules.hasObject(name, ObjectType.Vehicle)) break;
-        const type = rules.getObject(name, ObjectType.Vehicle) as TechnoRules;
-        if (type.owner.includes(parent)) {
-            own = type;
-            break;
-        }
-    }
-
+    const own = countryHarvester(game, parent);
     // Unlimbo/Limbo and ownership transfers change both counters independently.
     let gatherers = 0, destinations = 0;
     for (const obj of house.getOwnedObjects()) {

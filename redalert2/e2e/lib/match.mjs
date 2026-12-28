@@ -1,4 +1,4 @@
-// Helpers for a whole skirmish against the built-in bot (scenario
+// Helpers for a whole skirmish against the retail AI (scenario
 // skirmish-full-match; yr-port item 0.5).
 //
 // Three groups:
@@ -32,7 +32,7 @@ export const matchTick = (page) => page.evaluate(() =>
  * insensitive) or a countryId number; `difficulty` is an `AiDifficulty` value.
  */
 export async function toMatch(page, log, {
-    map = null, player = 0, bot = 1, difficulty, playerStart = 0, botStart = 1,
+    map = null, player = 0, bot = 1, difficulty, playerStart = 0, botStart = 1, seed = null,
 } = {}) {
     await openSkirmish(page);
     await page.waitForFunction(() => !!window.__ra2debug?.skirmishLobby, null, { timeout: 120_000 });
@@ -55,6 +55,11 @@ export async function toMatch(page, log, {
         localStorage.setItem('_r_lastBots', bots);
     }, [playerId, playerStart, JSON.stringify([null, { d: difficulty, c: botId, s: botStart, t: NO_TEAM_ID }])]);
     await toMenu(page);
+    if (seed) await page.evaluate((values) => {
+        const url = new URL(location.href);
+        for (const [key, value] of Object.entries(values)) url.searchParams.set(key, value);
+        history.replaceState(history.state, '', url);
+    }, seed);
     const state = await toSkirmish(page, { map, frame: false });
     const seat = await page.evaluate(() => {
         const debug = window.__ra2debug;
@@ -114,6 +119,7 @@ export const installMatchTap = (page, { sampleEvery = 30 } = {}) => page.evaluat
     game.update = () => {
         original();
         rec.lastTick = game.currentTick;
+        window.__e2eSampleAttack?.();
         if (game.currentTick % every !== 0 || rec.ended) return;
         const owned = bot.getOwnedObjects();
         const buildings = owned.filter((o) => o.isBuilding?.() && !o.rules.insignificant);
@@ -235,22 +241,16 @@ export const pickTarget = (page, forceIds, threatRadius = THREAT_RADIUS) => page
 
 /**
  * Deliberate-break knobs, for the scenario's own red runs. `end` silences the
- * engine's end-of-game check; `bot` silences the bot manager's tick (which also
- * drains the bot's action queue); `bot:<n>` silences the one bot in AI slot n
- * (`game.getAiPlayerName(n)`): its `onGameTick` and `onGameEvent` become no-ops,
- * so it issues no new action while every other bot plays on; `freeze` stops the
+ * engine's end-of-game check; `bot` pauses all retail houses, `bot:<n>` just one AI slot, and `freeze` stops the
  * sim (`game.update` becomes a no-op). Each replaces one method on the instance.
  */
 export const breakEngine = (page, what) => page.evaluate((kind) => {
     const game = window.__ra2debug.game;
     if (kind === 'end') game.checkGameEndConditions = () => {};
-    else if (kind === 'bot') game.botManager.update = () => {};
+    else if (kind === 'bot') window.__ra2debug.quietAi();
     else if (/^bot:\d+$/.test(kind)) {
         const name = game.getAiPlayerName(Number(kind.slice(4)));
-        const bot = game.botManager.bots.get(game.getPlayerByName(name));
-        if (!bot) throw new Error(`break '${kind}': no bot plays ${name}`);
-        bot.onGameTick = () => {};
-        bot.onGameEvent = () => {};
+        if (!window.__ra2debug.quietAi([name])) throw new Error(`No AI house named ${name}`);
         return `${kind} (${name})`;
     } else if (kind === 'freeze') game.update = () => {};
     else throw new Error(`unknown break '${kind}' (end | bot | bot:<n> | freeze)`);

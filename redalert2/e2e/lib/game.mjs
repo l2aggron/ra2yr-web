@@ -901,15 +901,5 @@ export const spawnAdjacentPair = (page, { own, enemy, objectType, minRing = 2, m
         };
     }, [own, enemy, objectType, minRing, maxRing, gap]);
 
-/**
- * The bots issue no new action. A free AI infantryman was drafted into a mission of its house and left its lane
- * (5.5bz). The engine's own reflexes (retaliation, auto-crush, scatter) do not live in the bot and stay.
- */
-export const muteBots = (page) => page.evaluate(() => {
-    const bots = [...window.__ra2debug.game.botManager.bots.values()];
-    for (const bot of bots) {
-        bot.onGameTick = () => {};
-        bot.onGameEvent = () => {};
-    }
-    return bots.length;
-});
+/** Disable house decisions while preserving unit reflexes. */
+export const muteBots = (page) => page.evaluate(() => window.__ra2debug.quietAi());

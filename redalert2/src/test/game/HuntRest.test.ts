@@ -337,11 +337,14 @@ test.skipIf(!res.dir)('1.6d-6 AC-4 real AI AMCV on Hunt becomes GACNST', async (
 test.skipIf(!res.dir)('1.6d-6 AC-19 real AI engineer captures GAPOWR', async () => {
     const { game, unit, plant } = await skirmish();
     const owner = unit.owner;
+    // Its first yard would call every unit of the house to the base (SPEC-SKAI-21) and end the hunt.
+    owner.quietAi = true;
     expect(owner.isAi).toBe(true);
-    expect(plant.owner).not.toBe(owner);
+    expect(plant.owner.name).not.toBe(owner.name);
     applyMapMission(unit, Mission.Hunt, game);
     for (let i = 0; i < 600 && plant.owner !== owner; i++) game.update();
-    expect(plant.owner).toBe(owner);
+    // Names: a failed match of two houses prints the whole game, 600 MB.
+    expect(plant.owner.name).toBe(owner.name);
 }, 120000);
 test('1.6d-6 AC-12 the entry order ends when its building is gone before the unit arrives', () => {
     let inside = false;

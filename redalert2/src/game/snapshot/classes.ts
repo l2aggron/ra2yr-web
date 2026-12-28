@@ -1,6 +1,4 @@
 import { BunkerWallsEvent } from '@/game/event/BunkerWallsEvent';
-import { Circle, Quadtree } from '@timohausmann/quadtree-ts';
-import { PriorityQueue } from '@datastructures-js/priority-queue';
 import { ActivateSuperWeaponAction } from '@/game/action/ActivateSuperWeaponAction';
 import { DebugCommand, DebugAction } from '@/game/action/DebugAction';
 import { DropPlayerAction } from '@/game/action/DropPlayerAction';
@@ -16,39 +14,6 @@ import { ToggleAllianceAction } from '@/game/action/ToggleAllianceAction';
 import { ToggleRepairAction } from '@/game/action/ToggleRepairAction';
 import { UpdateQueueAction } from '@/game/action/UpdateQueueAction';
 import { DummyBot } from '../bot/DummyBot';
-import { BuiltInBot } from '@/game/ai/thirdpartbot/builtIn/bot/bot';
-import { AiTriggerDatabase } from '@/game/ai/thirdpartbot/builtIn/bot/logic/ai-ini/aiTriggerDb';
-import { MatchAwarenessImpl } from '@/game/ai/thirdpartbot/builtIn/bot/logic/awareness';
-import { AntiAirStaticDefence } from '@/game/ai/thirdpartbot/builtIn/bot/logic/building/antiAirStaticDefence';
-import { AntiGroundStaticDefence, DualPurposeStaticDefence } from '@/game/ai/thirdpartbot/builtIn/bot/logic/building/antiGroundStaticDefence';
-import { ArtilleryUnit } from '@/game/ai/thirdpartbot/builtIn/bot/logic/building/artilleryUnit';
-import { BasicAirUnit } from '@/game/ai/thirdpartbot/builtIn/bot/logic/building/basicAirUnit';
-import { BasicBuilding } from '@/game/ai/thirdpartbot/builtIn/bot/logic/building/basicBuilding';
-import { BasicGroundUnit } from '@/game/ai/thirdpartbot/builtIn/bot/logic/building/basicGroundUnit';
-import { Harvester } from '@/game/ai/thirdpartbot/builtIn/bot/logic/building/harvester';
-import { PowerPlant } from '@/game/ai/thirdpartbot/builtIn/bot/logic/building/powerPlant';
-import { QueueController } from '@/game/ai/thirdpartbot/builtIn/bot/logic/building/queueController';
-import { ResourceCollectionBuilding } from '@/game/ai/thirdpartbot/builtIn/bot/logic/building/resourceCollectionBuilding';
-import { PrioritisedScoutTarget, ScoutingManager } from '@/game/ai/thirdpartbot/builtIn/bot/logic/common/scout';
-import { BuildSpaceCache } from '@/game/ai/thirdpartbot/builtIn/bot/logic/map/buildSpaceCache';
-import { BasicIncrementalGridCache, SequentialScanStrategy, StagedScanStrategy } from '@/game/ai/thirdpartbot/builtIn/bot/logic/map/incrementalGridCache';
-import { SectorCache } from '@/game/ai/thirdpartbot/builtIn/bot/logic/map/sector';
-import { BatchableAction, ActionBatcher } from '@/game/ai/thirdpartbot/builtIn/bot/logic/mission/actionBatcher';
-import { MissionController } from '@/game/ai/thirdpartbot/builtIn/bot/logic/mission/missionController';
-import { AttackMission, AttackMissionFactory } from '@/game/ai/thirdpartbot/builtIn/bot/logic/mission/missions/attackMission';
-import { BaseBuildingMission } from '@/game/ai/thirdpartbot/builtIn/bot/logic/mission/missions/baseBuildingMission';
-import { DefenceMission, DefenceMissionFactory } from '@/game/ai/thirdpartbot/builtIn/bot/logic/mission/missions/defenceMission';
-import { EngineerMission, EngineerMissionFactory } from '@/game/ai/thirdpartbot/builtIn/bot/logic/mission/missions/engineerMission';
-import { ExpansionMission, PackConyardMission, ExpansionMissionFactory } from '@/game/ai/thirdpartbot/builtIn/bot/logic/mission/missions/expansionMission';
-import { GarrisonMission, GarrisonMissionFactory } from '@/game/ai/thirdpartbot/builtIn/bot/logic/mission/missions/garrisonMission';
-import { RetreatMission } from '@/game/ai/thirdpartbot/builtIn/bot/logic/mission/missions/retreatMission';
-import { ScoutingMission, ScoutingMissionFactory } from '@/game/ai/thirdpartbot/builtIn/bot/logic/mission/missions/scoutingMission';
-import { SpyMission, SpyMissionFactory } from '@/game/ai/thirdpartbot/builtIn/bot/logic/mission/missions/spyMission';
-import { CombatSquad } from '@/game/ai/thirdpartbot/builtIn/bot/logic/mission/missions/squads/combatSquad';
-import { SuperweaponOfficer } from '@/game/ai/thirdpartbot/builtIn/bot/logic/superweapons';
-import { GlobalThreat } from '@/game/ai/thirdpartbot/builtIn/bot/logic/threat/threat';
-import { DefaultStrategy } from '@/game/ai/thirdpartbot/builtIn/bot/strategy/defaultStrategy';
-import { BuiltInBotAdapter } from '@/game/ai/thirdpartbot/builtIn/BuiltInBotAdapter';
 import { ActionsApi } from '@/game/api/ActionsApi';
 import { LoggerApi } from '@/game/api/LoggerApi';
 import { ProductionApi } from '@/game/api/ProductionApi';
@@ -520,76 +485,24 @@ import { RetryOreWait } from '../gameobject/task/harvester/GatherOreTask';
 import { RetryOreMove } from '../gameobject/task/harvester/GatherOreTask';
 import { CheckTransportApproach } from '../gameobject/task/EnterTransportTask';
 import { FinishEvacuationStep } from '../gameobject/task/EvacuateTransportTask';
-// Use the queue's actual dependency even when the package manager nests it.
-const ScoutHeap = (new PriorityQueue<number>((a, b) => a - b) as any)._heap.constructor;
 
 export const classes = new Map<string, Function>([
-    ['ActionBatcher', ActionBatcher],
     ['ActionsApi', ActionsApi],
     ['ActivateSuperWeaponAction', ActivateSuperWeaponAction],
-    ['AiTriggerDatabase', AiTriggerDatabase],
-    ['AntiAirStaticDefence', AntiAirStaticDefence],
-    ['AntiGroundStaticDefence', AntiGroundStaticDefence],
-    ['ArtilleryUnit', ArtilleryUnit],
-    ['AttackMission', AttackMission],
-    ['AttackMissionFactory', AttackMissionFactory],
-    ['BaseBuildingMission', BaseBuildingMission],
-    ['BasicAirUnit', BasicAirUnit],
-    ['BasicBuilding', BasicBuilding],
-    ['BasicGroundUnit', BasicGroundUnit],
-    ['BasicIncrementalGridCache', BasicIncrementalGridCache],
-    ['BatchableAction', BatchableAction],
-    ['BuildSpaceCache', BuildSpaceCache],
     ['DummyBot', DummyBot],
-    ['BuiltInBot', BuiltInBot],
-    ['BuiltInBotAdapter', BuiltInBotAdapter],
-    ['Circle', Circle],
-    ['CombatSquad', CombatSquad],
     ['DebugAction', DebugAction],
     ['DebugCommand', DebugCommand],
-    ['DefaultStrategy', DefaultStrategy],
-    ['DefenceMission', DefenceMission],
-    ['DefenceMissionFactory', DefenceMissionFactory],
     ['DropPlayerAction', DropPlayerAction],
-    ['DualPurposeStaticDefence', DualPurposeStaticDefence],
-    ['EngineerMission', EngineerMission],
-    ['EngineerMissionFactory', EngineerMissionFactory],
-    ['ExpansionMission', ExpansionMission],
-    ['ExpansionMissionFactory', ExpansionMissionFactory],
-    ['GarrisonMission', GarrisonMission],
-    ['GarrisonMissionFactory', GarrisonMissionFactory],
-    ['GlobalThreat', GlobalThreat],
-    ['Harvester', Harvester],
     ['LoggerApi', LoggerApi],
-    ['MatchAwarenessImpl', MatchAwarenessImpl],
-    ['MissionController', MissionController],
     ['NoAction', NoAction],
     ['ObserveGameAction', ObserveGameAction],
     ['OrderUnitsAction', OrderUnitsAction],
-    ['PackConyardMission', PackConyardMission],
     ['PingLocationAction', PingLocationAction],
     ['PlaceBuildingAction', PlaceBuildingAction],
-    ['PowerPlant', PowerPlant],
-    ['PrioritisedScoutTarget', PrioritisedScoutTarget],
-    ['PriorityQueue', PriorityQueue],
     ['ProductionApi', ProductionApi],
-    ['Quadtree', Quadtree],
-    ['QueueController', QueueController],
     ['ResignGameAction', ResignGameAction],
-    ['ResourceCollectionBuilding', ResourceCollectionBuilding],
-    ['RetreatMission', RetreatMission],
-    ['ScoutHeap', ScoutHeap],
-    ['ScoutingManager', ScoutingManager],
-    ['ScoutingMission', ScoutingMission],
-    ['ScoutingMissionFactory', ScoutingMissionFactory],
-    ['SectorCache', SectorCache],
     ['SelectUnitsAction', SelectUnitsAction],
     ['SellObjectAction', SellObjectAction],
-    ['SequentialScanStrategy', SequentialScanStrategy],
-    ['SpyMission', SpyMission],
-    ['SpyMissionFactory', SpyMissionFactory],
-    ['StagedScanStrategy', StagedScanStrategy],
-    ['SuperweaponOfficer', SuperweaponOfficer],
     ['ToggleAllianceAction', ToggleAllianceAction],
     ['ToggleRepairAction', ToggleRepairAction],
     ['UpdateQueueAction', UpdateQueueAction],

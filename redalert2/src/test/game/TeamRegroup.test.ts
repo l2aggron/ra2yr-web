@@ -253,13 +253,29 @@ describe('UpdateMembers 0x6EBAD0 (SPEC-TEAM-84..87)', () => {
             .toEqual({ focus: [18, 11], same: true, calls: [] });
     });
 
+    test('a Stray below the sub-cell margin requires the destination tile', () => {
+        const { team, owner } = regroupTeam();
+        team.stray = () => 128;
+        const leader = member(team, owner, 10, 10);
+        building(owner, 20, 10);
+        stop(team);
+        expect((leader.unitOrderTrait.tasks[0] as any).options.closeEnoughTiles).toBe(0);
+    });
+
     test('5.9e the move of a member may stop only inside the stray, or it would be sent again for ever', () => {
         const { team, owner } = regroupTeam();
         const leader = member(team, owner, 10, 10);
         building(owner, 20, 10);
         stop(team);
-        // CloseEnough is 576 leptons, Stray 512.
-        expect((leader.unitOrderTrait.tasks[0] as any).options.closeEnoughTiles).toBe(2);
+        // CloseEnough is 576 leptons, Stray 512. MoveTask compares whole cells, the arrival test
+        // compares leptons from sub-cell to sub-cell: a walker that may stop at `limit` cells must be
+        // inside the stray in the worst corner of both cells (64 leptons per axis each).
+        const limit = (leader.unitOrderTrait.tasks[0] as any).options.closeEnoughTiles;
+        expect(limit).toBeGreaterThanOrEqual(1);
+        for (let dx = 0; dx <= 3; dx++) for (let dy = 0; dy <= 3; dy++) {
+            if (Math.hypot(dx, dy) > limit) continue;
+            expect(Math.hypot(dx * 256 + 128, dy * 256 + 128)).toBeLessThanOrEqual(512);
+        }
     });
 
     test('1.6b-2c AC-18 under Aggressive=yes, a member outside the stray that has a target gets no new task', () => {

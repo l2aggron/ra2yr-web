@@ -386,11 +386,9 @@ export async function run({ page, expect, table, section, log }) {
     log(`  sim rate ${ticksPerSecond} ticks/s`);
     log(`  free corridor at ${corridor.rx},${corridor.ry} (+0..+${CORRIDOR}); hostile house ${corridor.enemy}`);
     const enemyIsBot = await page.evaluate(() => {
-        const api = window.__aq;
-        const bot = api.game.botManager?.bots?.get(api.enemy);
-        return { isAi: !!api.enemy.isAi, bot: !!bot?.actionsApi, botClass: bot?.constructor?.name ?? null, botName: bot?.name ?? null };
+        const { game, enemy } = window.__aq;
+        return { isAi: enemy.isAi, retail: !!game.aiTriggers?.state(enemy) && !game.botManager.bots.has(enemy) };
     });
-    log(`  hostile house is AI: ${enemyIsBot.isAi}, has a running bot: ${enemyIsBot.bot} (${enemyIsBot.botClass} "${enemyIsBot.botName}")`);
     const broken = await installBreak(page, corridor, BREAK);
     if (broken !== 'none') log(`  BREAK=${broken}: this run is expected to go red`);
 
@@ -399,7 +397,7 @@ export async function run({ page, expect, table, section, log }) {
         + `visible ${staged.frame.visible}, shrouded ${staged.reveal.shrouded.length}`);
     expect(staged.reveal.clear, 'the whole corridor is out of the shroud', { shrouded: staged.reveal.shrouded });
     expect(staged.frame.visible, 'the whole corridor is in the viewport', staged.frame);
-    expect(enemyIsBot.isAi && enemyIsBot.bot, 'the hostile house is a running built-in bot', enemyIsBot);
+    expect(enemyIsBot.isAi && enemyIsBot.retail, 'the hostile house uses retail AI', enemyIsBot);
     await markAction(page, { caption: 'ai-unit-returns-fire: retaliation reach and order override\nGrizzly range 5, sight 8; speed 6' });
 
     section('phase 1 -- idle victims, hit once from d tiles (AC-3, AC-4, AC-5)');

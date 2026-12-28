@@ -790,9 +790,7 @@ export async function run({ page, expect, section, log, table }) {
             }, ['htnkA', 'giA', 'htnkB', 'giB']);
         // The lobby's bot is Easy (AiDifficulty 2), and ShouldCrashIt refuses an Easy house
         // (measured 2026-11-25, run 1: Rhino A stood and fired). The stage lifts the house to
-        // Normal for its own few seconds and restores it before cleanup. Player.aiDifficulty is
-        // read at run time only by crush.ts and ReturnOreTask's ore income; the bot itself was
-        // built from it at the start (BotFactory), so the AI's play does not change.
+        // Normal for its own few seconds and restores it before cleanup. House decisions remain muted.
         const difficulty = await page.evaluate(() => {
             const owner = window.__e2eCast.htnkA.owner;
             const was = owner.aiDifficulty;

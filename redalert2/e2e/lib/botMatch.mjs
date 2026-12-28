@@ -1,4 +1,4 @@
-// Helpers for a match between built-in bots that the local player watches as an
+// Helpers for a match between retail AI houses that the local player watches as an
 // observer (scenarios bot-full-game and ai-team-alliance; task bot-full-game,
 // yr-port 5.6a).
 //
@@ -225,15 +225,7 @@ export async function botsOnScreen(page) {
         };
     });
     if (!scene) return null;
-    IsoCoords.init({ x: 0, y: 0 });
-    const origin = IsoCoords.worldToScreen(0, 0);
-    const halfWidth = scene.viewport.width / (2 * scene.zoom);
-    const halfHeight = scene.viewport.height / (2 * scene.zoom);
-    const inView = ([rx, ry, z]) => {
-        const screen = IsoCoords.tile3dToScreen(rx + 0.5, ry + 0.5, z);
-        return Math.abs(screen.x - origin.x - scene.pan.x) <= halfWidth
-            && Math.abs(screen.y - origin.y - scene.pan.y) <= halfHeight;
-    };
+    const inView = viewProjection(scene);
     const strip = ({ owner, name, id, rx, ry }) => ({ owner, name, id, rx, ry });
     return {
         objects: scene.objects.length,
@@ -595,181 +587,40 @@ export const botTapState = (page) => page.evaluate(() => JSON.parse(JSON.stringi
 export const botMatchTick = (page) => page.evaluate(() =>
     window.__ra2debug?.game?.currentTick ?? window.__e2eBots?.lastTick ?? null);
 
-/**
- * One look inside each bot's structure choice, for a diagnosis run
- * (`E2E_BOT_PROBE=<ticks>` of bot-full-game). Per bot: credits, then for the
- * Structures queue (q0) and the Armory queue (q1, defences and superweapons)
- * (status 0 Idle, 1 Active, 2 OnHold, 3 Ready, with the items and their
- * progress), and the `top` available structures by the building mission's own
- * priority (personality, doctrine, caps applied), plus every available
- * superweapon building with its priority. Reads private fields of the built-in
- * bot (`innerBot`, `missionController.missions`, the mission's
- * `getPriorityForBuildingOption`), so it is a probe, not an assertion.
- *
- * The location after `@` comes from the mission's own
- * `getBestLocationForStructure`, asked only for an option whose placement draws
- * no random number. A static defence (an `AntiGroundStaticDefence`, its
- * `DualPurposeStaticDefence` subclass, or an `AntiAirStaticDefence` in
- * `BUILDING_NAME_TO_RULES`; also any rule with IsBaseDefense= or Wall=) picks
- * its spot with `game.generateRandom()` (building/common.ts,
- * antiAirStaticDefence.ts, map/map.ts getPointTowardsOtherPoint), and that is
- * the game's own RNG while `GameApi.useGameRandom` holds, so asking would
- * change the match. Such an option prints `@skip`. IsBaseDefense= alone does
- * not cover them: retail GTGCAN, YAPSYT and the walls do not set it.
- */
-export async function botBuildProbe(page, { top = 6 } = {}) {
-    return page.evaluate(async (topN) => {
-        const game = window.__ra2debug?.game;
-        if (!game?.botManager) return null;
-        const base = '/src/game/ai/thirdpartbot/builtIn/bot/logic/building';
-        const [{ BUILDING_NAME_TO_RULES }, { AntiGroundStaticDefence }, { AntiAirStaticDefence }] = await Promise.all([
-            import(`${base}/buildingRules.ts`), import(`${base}/antiGroundStaticDefence.ts`), import(`${base}/antiAirStaticDefence.ts`)]);
-        const drawsRandom = (o) => {
-            const rule = BUILDING_NAME_TO_RULES.get(o.name);
-            return Boolean(o.isBaseDefense || o.wall)
-                || rule instanceof AntiGroundStaticDefence || rule instanceof AntiAirStaticDefence;
-        };
-        const out = [];
-        for (const [player, adapter] of game.botManager.bots) {
-            const inner = adapter?.innerBot;
-            if (!inner || player.defeated) continue;
-            const row = { bot: player.name, credits: player.credits };
-            try {
-                const api = inner.gameApi;
-                const prod = inner.productionApi;
-                const data = api.getPlayerData(player.name);
-                const threat = inner.matchAwareness?.getThreatCache?.() ?? null;
-                // QueueType 0 Structures, 1 Armory (defences and superweapons).
-                for (const qt of [0, 1]) {
-                    const queue = prod.getQueueData(qt);
-                    const mission = (inner.missionController?.missions ?? []).find((m) => m.queueType === qt && typeof m.getPriorityForBuildingOption === 'function');
-                    const options = prod.getAvailableObjects(qt);
-                    const scored = options.map((o) => ({ name: o.name, sw: !!o.superWeapon,
-                        p: mission ? Math.round(mission.getPriorityForBuildingOption(o, api, data, threat) * 100) / 100 : null }));
-                    scored.sort((a, b) => (b.p ?? -1e9) - (a.p ?? -1e9));
-                    // "-" = the mission finds no location (it then requests nothing this pass);
-                    // "skip" = a placement that draws a random number, not asked (see above).
-                    const where = (name) => {
-                        const o = options.find((x) => x.name === name);
-                        if (!o || typeof mission?.getBestLocationForStructure !== 'function') return '?';
-                        if (drawsRandom(o)) return 'skip';
-                        const at = mission.getBestLocationForStructure(api, data, o);
-                        return at ? `${at.rx},${at.ry}` : '-';
-                    };
-                    row[`q${qt}`] = {
-                        status: queue.status,
-                        items: queue.items.map((i) => i.rules.name),
-                        top: scored.slice(0, topN).map((o, i) => `${o.name}:${o.p}${i === 0 && (o.p ?? 0) > 0 ? `@${where(o.name)}` : ''}`),
-                        sw: scored.filter((o) => o.sw).map((o) => `${o.name}:${o.p}@${where(o.name)}`),
-                        mission: !!mission,
-                    };
-                }
-            } catch (e) {
-                row.error = String(e?.stack ?? e).slice(0, 300);
-            }
-            out.push(row);
-        }
-        return { tick: game.currentTick, bots: out };
-    }, top);
+/** Retail choices and actual factory progress, sampled only for diagnostics. */
+export const botBuildProbe = page => page.evaluate(() => {
+    const game = window.__ra2debug?.game;
+    if (!game?.houseProduction) return null;
+    const { houses, items } = game.houseProduction.debugState();
+    const bots = game.getAllPlayers().flatMap((p, i) => p.isAi ? [{
+        name: p.name, credits: p.credits, choices: houses[i].choices,
+        factories: items.filter(item => game.getObjectById(item.building)?.owner === p),
+    }] : []);
+    return { tick: game.currentTick, bots };
+});
+
+export const botAttackProbe = page => page.evaluate(() => {
+    const game = window.__ra2debug?.game;
+    if (!game?.aiTriggers) return null;
+    const bots = game.getCombatants().filter(p => p.isAi).map(p => ({
+        name: p.name, active: p.aiTriggersActive, selection: game.aiTriggers.state(p),
+        teams: game.teams.filter(t => t.owner === p).map(t => ({
+            name: t.type.name, created: t.creationTick, members: t.members.map(m => m.id),
+        })),
+    }));
+    return { tick: game.currentTick, bots };
+});
+
+function viewProjection(scene) {
+    IsoCoords.init({ x: 0, y: 0 });
+    const origin = IsoCoords.worldToScreen(0, 0);
+    const halfWidth = scene.viewport.width / (2 * scene.zoom);
+    const halfHeight = scene.viewport.height / (2 * scene.zoom);
+    return ([rx, ry, z]) => {
+        const screen = IsoCoords.tile3dToScreen(rx + 0.5, ry + 0.5, z);
+        return Math.abs(screen.x - origin.x - scene.pan.x) <= halfWidth
+            && Math.abs(screen.y - origin.y - scene.pan.y) <= halfHeight;
+    };
 }
 
-/**
- * One look inside each bot's attacks, for a diagnosis run (`E2E_BOT_PROBE=<ticks>`
- * of bot-full-game; task bot-allied-structure-assault). Per bot:
- *   attacks [{ name, state (AttackMissionState: 0 Preparing, 1 Attacking,
- *     2 Retreating), units, unitNames { name: count }, area { x, y }, intent,
- *     squad (SquadState: 0 Gathering, 1 Attacking), lastTarget (the squad's
- *     `debugLastTarget`), leader { x, y, dist } (dist to the attack area),
- *     near { buildings, armedBuildings, units } (hostiles within the squad's
- *     ATTACK_SCAN_AREA of the leader, neutral owners skipped),
- *     orders { 'Attack:building' | 'AttackMove' | ...: count } (the last order
- *     the squad gave each unit) }],
- *   targets { building, armedBuilding, unit, none: count } over every combat
- *     unit the bot owns (not a building, not a harvester), by its
- *     `attackTrait.currentTarget`, plus deployedInf (deployed E1/GGI),
- *   missions { constructor name: count } for the other missions.
- * Reads private fields of the built-in bot (`innerBot`,
- * `missionController.missions`, AttackMission `state`/`squad`/`attackArea`/
- * `targetIntent`, CombatSquad `state`/`leaderId`/`debugLastTarget`/
- * `lastOrderGiven`), so it is a probe, not an assertion. It only reads: no call
- * draws from the game RNG or changes bot state.
- */
-export async function botAttackProbe(page) {
-    const orderNames = Object.fromEntries(Object.entries(OrderType).filter(([, v]) => typeof v === 'number').map(([k, v]) => [v, k]));
-    const typeNames = Object.fromEntries(Object.entries(ObjectType).filter(([, v]) => typeof v === 'number').map(([k, v]) => [v, k]));
-    return page.evaluate(([orderName, typeName]) => {
-        const game = window.__ra2debug?.game;
-        if (!game?.botManager) return null;
-        // combatSquad.ts ATTACK_SCAN_AREA (module-private, mirrored here).
-        const SCAN = 15;
-        const inc = (h, k) => { h[k] = (h[k] ?? 0) + 1; };
-        const armed = (o) => Boolean(o?.primaryWeapon || o?.secondaryWeapon);
-        const out = [];
-        for (const [player, adapter] of game.botManager.bots) {
-            const inner = adapter?.innerBot;
-            if (!inner || player.defeated) continue;
-            const row = { bot: player.name };
-            try {
-                const api = inner.gameApi;
-                const unitData = (id) => {
-                    try {
-                        return api.getUnitData(id);
-                    } catch {
-                        // getUnitData throws on a non-techno id; such an id is "unknown" here.
-                        return undefined;
-                    }
-                };
-                const kindOf = (d) => !d ? 'gone' : d.type === 2 ? (armed(d) ? 'armedBuilding' : 'building') : (typeName[d.type] ?? String(d.type));
-                row.attacks = [];
-                row.missions = {};
-                for (const m of inner.missionController?.missions ?? []) {
-                    const cls = m?.constructor?.name ?? '?';
-                    if (cls !== 'AttackMission') {
-                        inc(row.missions, cls);
-                        continue;
-                    }
-                    const sq = m.squad;
-                    const ids = m.getUnitIds?.() ?? [];
-                    const unitNames = {};
-                    for (const id of ids) inc(unitNames, unitData(id)?.name ?? 'gone');
-                    const a = { name: m.getUniqueName?.(), state: m.state, units: ids.length, unitNames,
-                        area: m.attackArea ? { x: m.attackArea.x, y: m.attackArea.y } : null, intent: m.targetIntent ?? null,
-                        squad: sq?.state ?? null, lastTarget: sq?.debugLastTarget ?? null, leader: null, near: null, orders: {} };
-                    const leader = sq?.leaderId != null ? unitData(sq.leaderId) : undefined;
-                    if (leader?.tile) {
-                        const lx = leader.tile.rx, ly = leader.tile.ry;
-                        a.leader = { x: lx, y: ly, dist: a.area ? Math.round(Math.hypot(lx - a.area.x, ly - a.area.y) * 10) / 10 : null };
-                        const near = { buildings: 0, armedBuildings: 0, units: 0 };
-                        for (const { unitId } of inner.matchAwareness?.getHostilesNearPoint?.(lx, ly, SCAN) ?? []) {
-                            const d = unitData(unitId);
-                            if (!d || d.owner === '@@NEUTRAL@@') continue;
-                            if (d.type === 2) near[armed(d) ? 'armedBuildings' : 'buildings']++;
-                            else near.units++;
-                        }
-                        a.near = near;
-                    }
-                    for (const { action } of Object.values(sq?.lastOrderGiven ?? {})) {
-                        const order = orderName[action?.orderType] ?? String(action?.orderType);
-                        inc(a.orders, action?.targetId != null ? `${order}:${kindOf(unitData(action.targetId))}` : order);
-                    }
-                    row.attacks.push(a);
-                }
-                const targets = { building: 0, armedBuilding: 0, unit: 0, none: 0, deployedInf: 0 };
-                for (const o of player.getOwnedObjects()) {
-                    if (o.isBuilding?.() || o.rules?.harvester) continue;
-                    if (!o.attackTrait) continue;
-                    const t = o.attackTrait.currentTarget?.obj;
-                    if (!t) targets.none++;
-                    else if (t.isBuilding?.()) targets[armed(t) ? 'armedBuilding' : 'building']++;
-                    else targets.unit++;
-                    if ((o.name === 'E1' || o.name === 'GGI') && o.deployerTrait?.isDeployed?.()) targets.deployedInf++;
-                }
-                row.targets = targets;
-            } catch (e) {
-                row.error = String(e?.stack ?? e).slice(0, 300);
-            }
-            out.push(row);
-        }
-        return { tick: game.currentTick, bots: out };
-    }, [orderNames, typeNames]);
-}
+export const tileInView = (scene, tile) => viewProjection(scene)(tile);

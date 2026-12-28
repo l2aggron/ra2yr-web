@@ -48,6 +48,10 @@ export class GeneralRules {
     public aiSuperDefenseFrames = 0;
     public aiSuperDefenseDistance = 0;
     // ceiling: stock rules supply these lists and the switch. Trace constructor defaults for mods.
+    public aiHateDelays = [30, 50, 70];
+    public multiplayerAICM = [400, 0, 0];
+    public aiAlternateProductionCreditCutoff = 1000;
+    public aiAutoDeployFrameDelay = [15, 25, 100];
     public teamDelays = [2000, 2500, 3500];
     public totalAITeamCap = [30, 30, 30];
     public minimumAIDefensiveTeams = [1, 1, 1];
@@ -171,6 +175,14 @@ export class GeneralRules {
     public slaveMinerSlaveScan!: number;
     public harvesterUnit!: string[];
     public harvestersPerRefinery: number[] = [];
+    public aiExtraRefineries: number[] = [];
+    public aiPickWallDefensePercent: number[] = [];
+    public wallTower = '';
+    public baseDefenseCounts: number[][] = [];
+    public maximumBuildingPlacementFailures = 3;
+    public aiRestrictReplaceTime = 400;
+    public aiNavalYardAdjacency = 20;
+    public shipyard: string[] = [];
     public aiSlaveMinerNumber: number[] = [];
     public guardAreaTargetingDelay!: number;
     public normalTargetingDelay!: number;
@@ -264,6 +276,13 @@ export class GeneralRules {
     // redalert2/src/game/gas/windTable.ts.
     public windDirection!: number;
     public readIni(ini: IniReader): void {
+        this.aiAlternateProductionCreditCutoff = ini.getNumber('AIAlternateProductionCreditCutoff', 1000);
+        const delays = ini.getNumberArray('AIAutoDeployFrameDelay');
+        if (delays.length) this.aiAutoDeployFrameDelay = delays.map(Math.trunc);
+        const hate = ini.getNumberArray('AIHateDelays');
+        const money = ini.getNumberArray('MultiplayerAICM');
+        if (hate.length) this.aiHateDelays = hate.map(Math.trunc);
+        if (money.length) this.multiplayerAICM = money;
         for (const key of ['teamDelays', 'totalAITeamCap', 'minimumAIDefensiveTeams', 'maximumAIDefensiveTeams'] as const) {
             const values = ini.getNumberArray(key[0].toUpperCase() + key.slice(1));
             if (values.length) this[key] = values.map(Math.trunc);
@@ -351,6 +370,15 @@ export class GeneralRules {
         this.slaveMinerSlaveScan = Math.trunc(Math.trunc(ini.getDouble('SlaveMinerSlaveScan', 14) * 256) / 256);
         this.harvesterUnit = ini.getArray('HarvesterUnit');
         this.harvestersPerRefinery = ini.getNumberArray('HarvestersPerRefinery').map(Math.trunc);
+        this.aiExtraRefineries = ini.getNumberArray('AIExtraRefineries').map(Math.trunc);
+        this.aiPickWallDefensePercent = ini.getNumberArray('AIPickWallDefensePercent').map(Math.trunc);
+        this.wallTower = ini.getString('WallTower');
+        this.baseDefenseCounts = ['Allied', 'Soviet', 'Third'].map(side =>
+            ini.getNumberArray(side + 'BaseDefenseCounts').map(Math.trunc));
+        this.maximumBuildingPlacementFailures = ini.getNumber('MaximumBuildingPlacementFailures', 3);
+        this.aiRestrictReplaceTime = ini.getNumber('AIRestrictReplaceTime', 400);
+        this.aiNavalYardAdjacency = ini.getNumber('AINavalYardAdjacency', 20);
+        this.shipyard = ini.getArray('Shipyard');
         this.aiSlaveMinerNumber = ini.getNumberArray('AISlaveMinerNumber').map(Math.trunc);
         this.hover = new HoverRules().readIni(ini);
         this.infantryBlinkDisguiseTime = ini.getNumber('InfantryBlinkDisguiseTime');

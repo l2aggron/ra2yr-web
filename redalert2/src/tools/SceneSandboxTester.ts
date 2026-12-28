@@ -625,7 +625,6 @@ export class SceneSandboxTester {
             gameOpts,
             gameModes as any,
             true,
-            {},
             undefined,
             new BoxedVar(false),
             new BoxedVar(0),

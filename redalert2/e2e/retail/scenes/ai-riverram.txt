@@ -1,0 +1,31 @@
+# River Ram, a Brutal Russian house for 26000 frames: does its plan pass the Iron Curtain (NAIRON)? Two MCVs keep the human alive.
+seed 12345
+ini Skirmish Slot01 4,8,-2
+ini Skirmish GameSpeed 0
+ini Skirmish SuperWeaponsAllowed yes
+ini Skirmish CratesAppear no
+ini Skirmish ScenIndex 170
+limit 5400
+house 1
+buildings
+housefield difficulty 0x184 4
+housefield mode 0x1E4 4
+housefield aimode 0x250 4
+housefield iq 0x24C 4
+housefield credits 0x30C 4
+housefield enemy 0x5600 4
+housefield triggers 0x1F2 1
+housefield naval 0x1F0 1
+housefield building 0x564C 4
+housefield unit 0x5650 4
+housefield infantry 0x5654 4
+housefield aircraft 0x5658 4
+housefield spawn 0x5490 4
+housefield centre 0x5750 4
+housefield latime 0x54D8 4
+at 1 create keep1 AMCV 0 84 54
+at 1 create keep2 AMCV 0 86 57
+at 2 health keep1 1000000
+at 2 health keep2 1000000
+dump 0 26000 40
+end 26000

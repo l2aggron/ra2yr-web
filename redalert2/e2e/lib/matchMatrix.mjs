@@ -6,7 +6,7 @@ import { SideType } from '../../src/game/SideType.ts';
 const win = (player, bot) => ({ player, bot, outcome: 'win', difficulty: 'easy' });
 const lose = (player, bot) => ({ player, bot, outcome: 'lose', difficulty: 'normal' });
 
-/** Win cells first (player x bot over the three countries), then one lose cell per bot side. Start 0 = player, 1 = bot. */
+/** Win cells first (player x AI house over the three countries), then one lose cell per AI side. Start 0 = player, 1 = bot. */
 export const MATRIX_CELLS = Object.freeze([
     win('Americans', 'Americans'), win('Americans', 'Russians'), win('Americans', 'YuriCountry'),
     win('Russians', 'Americans'), win('Russians', 'Russians'), win('Russians', 'YuriCountry'),

@@ -212,7 +212,8 @@ test.skipIf(!res.dir || process.env.SKIRMISH_CASE === 'replay')(large ? 'AC-68/6
     const replay = new Replay();
     const a = await start(engine, large ? replay : undefined);
     try {
-        expect(a.game.botManager.bots.size).toBe(large ? 7 : 3);
+        expect(a.game.getCombatants().filter((p: any) => p.isAi).length).toBe(large ? 7 : 3);
+        expect(a.game.botManager.bots.size).toBe(dummy ? 1 : 0);
         const save = large || effects ? 9000 : tick;
         const launches: number[] = [], pickups: number[] = [];
         if (effects) a.game.events.subscribe((event: any) => {
@@ -228,7 +229,8 @@ test.skipIf(!res.dir || process.env.SKIRMISH_CASE === 'replay')(large ? 'AC-68/6
                 const candidates = [];
                 for (const { obj } of crates) {
                     const tile = game.getObjectById(obj).tile;
-                    for (const bot of game.botManager.bots.values()) {
+                    for (const bot of game.getCombatants()) {
+                        if (!bot.isAi) continue;
                         for (const unit of game.getPlayerByName(bot.name).getOwnedObjects()) {
                             if (unit.name === 'SLAV' || !unit.isInfantry() || !unit.tile) continue;
                             const distance = (unit.tile.rx - tile.rx) ** 2 + (unit.tile.ry - tile.ry) ** 2;
@@ -239,7 +241,7 @@ test.skipIf(!res.dir || process.env.SKIRMISH_CASE === 'replay')(large ? 'AC-68/6
                 candidates.sort((a, b) => a.distance - b.distance || a.unit.id - b.unit.id || a.obj - b.obj);
                 if (!candidates.length) continue;
                 const { bot, unit, tile } = candidates[0];
-                bot.actionsApi.orderUnits([unit.id], OrderType.Move, tile.rx, tile.ry);
+                game.botManager.actionsFor(game, bot).orderUnits([unit.id], OrderType.Move, tile.rx, tile.ry);
             }
         }
         expect(a.game.currentTick).toBe(save);
@@ -288,7 +290,8 @@ test.skipIf(!res.dir || !!process.env.SKIRMISH_CASE || !!phase || large)('AC-70 
     try {
         const { game, queue } = match;
         match.turns.doGameTurn(0);
-        expect(game.botManager.bots.size).toBe(4);
+        expect(game.getCombatants().filter((p: any) => p.isAi).length).toBe(4);
+        expect(game.botManager.bots.size).toBe(1);
         Object.assign(replay, { gameId: game.id, gameTimestamp: SEED_TIMESTAMP / 1000, gameOpts: game.gameOpts });
         const pausedAtSpeed = game.speed.value;
         game.speed.value = Number.EPSILON;

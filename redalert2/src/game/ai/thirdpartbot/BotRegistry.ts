@@ -52,11 +52,6 @@ export class BotRegistry {
      * Unregister a third-party bot by ID.
      */
     unregister(botId: string): boolean {
-        const meta = this.bots.get(botId);
-        if (meta?.builtIn) {
-            console.warn(`[BotRegistry] Cannot unregister built-in bot "${botId}".`);
-            return false;
-        }
         this.botSources.delete(botId);
         return this.bots.delete(botId);
     }
@@ -76,10 +71,10 @@ export class BotRegistry {
     }
 
     /**
-     * Get all user-uploaded (non-built-in) bots.
+     * Get all user-uploaded bots.
      */
     getUploadedBots(): ThirdPartyBotMeta[] {
-        return [...this.bots.values()].filter(b => !b.builtIn);
+        return this.getAll();
     }
 
     /**

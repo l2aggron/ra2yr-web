@@ -1,3 +1,4 @@
+import { isRetailAiHouse } from './house/isRetailAiHouse';
 import { CompositeDisposable } from '../util/disposable/CompositeDisposable';
 import { AppLogger } from '@/util/logger';
 import { ActionQueue } from './action/ActionQueue';
@@ -30,13 +31,16 @@ export class BotManager {
         this.bots = new Map();
         this.disposables = new CompositeDisposable();
     }
+    actionsFor(game: any, player: { name: string }): ActionsApi {
+        return new ActionsApi(game, this.actionFactory, this.actionQueue, {
+            name: player.name, getDebugMode: () => false,
+        });
+    }
+
     init(game: any): void {
         this.gameApi = new GameApi(game, true);
         const eventsApi = new EventsApi(game.events);
-        // A campaign's computer houses are map houses, not skirmish seats: no
-        // Supalosa bot drives them (retail runs their triggers and teams,
-        // queue rows 1.4 and 1.6).
-        const aiCombatants = game.isCampaign ? [] : game.getCombatants().filter((c: any) => c.isAi);
+        const aiCombatants = game.isCampaign ? [] : game.getCombatants().filter((c: any) => c.isAi && !isRetailAiHouse(c, game));
         logger.info(`[BotManager] Initializing ${aiCombatants.length} AI player(s)`);
         for (const combatant of aiCombatants) {
             try {

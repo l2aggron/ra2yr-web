@@ -350,7 +350,6 @@ export class BotSandbox {
                         dispose: () => bot.dispose?.(),
                     };
                 },
-                builtIn: false,
                 sourceFile: sourceFileName,
             };
 

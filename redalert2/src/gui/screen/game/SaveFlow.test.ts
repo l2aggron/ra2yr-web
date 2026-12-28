@@ -371,7 +371,7 @@ for (const kind of ['uploaded', 'missing', 'deleted']) test('AC-70 named replay 
         const seat = { countryId: -2, colorId: -2, startPos: -2, teamId: -2 };
         const ai = { ...seat, difficulty: AiDifficulty.Custom, customBotId: kind === 'deleted' ? 'deleted' : undefined };
         Object.assign(game.gameOpts, { humanPlayers: [{ ...seat, name: 'Player' }], aiPlayers: [undefined, ai, ...Array(6).fill(undefined)] });
-        game.botManager.bots.set('ai', new BotFactory(undefined).create({
+        game.botManager.bots.set('ai', new BotFactory().create({
             name: 'ai', isAi: true, aiDifficulty: ai.difficulty, customBotId: ai.customBotId, country: { name: 'Americans' },
         }));
     }

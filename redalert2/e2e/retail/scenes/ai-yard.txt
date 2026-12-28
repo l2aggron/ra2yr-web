@@ -1,0 +1,10 @@
+# When does a deployed yard start to work? Every object, every frame.
+seed 12345
+ini Skirmish Slot01 4,8,-2
+ini Skirmish GameSpeed 0
+ini Skirmish SuperWeaponsAllowed yes
+ini Skirmish CratesAppear no
+limit 900
+house 1
+dump 0 480 1
+end 480

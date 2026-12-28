@@ -455,14 +455,14 @@ export class Warhead {
         }
         const hitPointsBefore = healthTrait.getHitPoints();
         const beforeLevel = healthTrait.level;
-        const attacker = damage >= 0 && gameWorld.isCampaign && target.isTechno() && weaponInfo?.obj;
+        const attacker = damage >= 0 && gameWorld.houseProduction && target.isTechno() && weaponInfo?.obj;
         // Building 0x4422BC runs before the common ReceiveDamage body, even on a fatal hit.
         if (attacker && target.isBuilding() && !buildingAnswered) gameWorld.houseProduction?.respondToAttack(target, attacker);
         healthTrait.inflictDamage(damage, weaponInfo, gameWorld);
         if (attacker && healthTrait.health && healthTrait.getHitPoints() < hitPointsBefore) {
             // 0x7027E9 needs damage state 1. A ToProtect building asks here again, after its own call.
             // Whiner alone never requests defence.
-            if (target.rules.toProtect && beforeLevel === healthTrait.level) {
+            if ((!gameWorld.isCampaign || target.rules.toProtect) && beforeLevel === healthTrait.level) {
                 gameWorld.houseProduction?.respondToAttack(target, attacker);
             }
         }
@@ -848,7 +848,7 @@ export class Warhead {
                     damage = 0;
                 }
             }
-            const buildingAnswered = gameWorld.isCampaign && obj.isBuilding();
+            const buildingAnswered = !!gameWorld.houseProduction && obj.isBuilding();
             if (buildingAnswered && baseDamage >= 0 && sourceObj) gameWorld.houseProduction?.respondToAttack(obj, sourceObj);
             if (!damage)
                 continue;

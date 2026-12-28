@@ -24,6 +24,11 @@
  *                                       6 building, 15 infantry. An offset above 0x6C0 needs it: in
  *                                       another class it is another field, or a pointer of this run
  *   global NAME ADDRESS OFFSET SIZE     *(ADDRESS) + OFFSET, one value of each frame
+ *   house INDEX                         write this house on each dump: the base nodes [type, x, y, built, attempts]
+ *                                       (0x5700), and the fields below
+ *   housefield NAME OFFSET SIZE         one more field of every house that `house` names
+ *   buildings                           write the id and index of each BuildingType once, for the node types
+ *   ini SECTION KEY VALUE, limit SECONDS    for scene.sh: the lobby in RA2MD.INI, the time limit of the run
  *   only                                write the objects that the scene created, not the whole map
  *   end F                               stop the process after frame F
  */
@@ -40,6 +45,8 @@
 enum { FRAME = 0xA8ED84, FIXED_SEED = 0xA8ED98, SCENARIO_INIT = 0xA8E7AC, MAP = 0x87F7E8,
        TECHNO_ITEMS = 0xA8EC78 + 4, TECHNO_COUNT = 0xA8EC78 + 16,
        TYPE_ITEMS = 0xA8EB00 + 4, TYPE_COUNT = 0xA8EB00 + 16,
+       BUILDING_TYPE_ITEMS = 0xA83C68 + 4, BUILDING_TYPE_COUNT = 0xA83C68 + 16,
+       HOUSE_NODES = 0x5708, HOUSE_NODE_COUNT = 0x5714,
        HOUSE_ITEMS = 0xA80228 + 4, HOUSE_COUNT = 0xA80228 + 16,
        CELL_ITEMS = 0x87F924, FLOOR_HEIGHT = 0x578080,
        VT_WHAT_AM_I = 0x2C, VT_TYPE = 0x88, VT_UNLIMBO = 0xD8, VT_QUEUE_MISSION = 0x1E8, VT_SET_TARGET = 0x3C8,
@@ -49,7 +56,8 @@ enum { FRAME = 0xA8ED84, FIXED_SEED = 0xA8ED98, SCENARIO_INIT = 0xA8E7AC, MAP = 
 typedef struct { int frame; char verb[12], a[32], b[32]; int n[5]; int done; } action_t;
 typedef struct { char name[24]; uint32_t base, offset; int size, class_id; } field_t;
 static action_t g_action[256];
-static field_t g_field[64], g_global[16];
+static field_t g_field[64], g_global[16], g_house_field[32];
+static int g_house[8], g_houses, g_house_fields, g_buildings;
 static struct { char name[32]; uint32_t object, id; } g_named[128];
 static int g_actions, g_fields, g_names, g_from, g_to = -1, g_step = 1, g_end = -1, g_first = -1, g_seeded, g_globals, g_only;
 static uint32_t g_seed;
@@ -99,6 +107,19 @@ static void load(void) {
                 if (ok) g_global[g_globals++] = x;
             }
             ok = ok && (x.size == 1 || x.size == 2 || x.size == 4 || x.size == 8);
+        } else if (!strcmp(word, "housefield")) {
+            field_t x = {0};
+            ok = g_house_fields < 32 && sscanf(line, "%*s %23s %i %d %n", x.name, (int *)&x.offset, &x.size, &n) == 3 &&
+                 (x.size == 1 || x.size == 2 || x.size == 4 || x.size == 8);
+            if (ok) g_house_field[g_house_fields++] = x;
+        } else if (!strcmp(word, "house")) {
+            ok = g_houses < 8 && sscanf(line, "%*s %d %n", &g_house[g_houses], &n) == 1 && g_house[g_houses] >= 0;
+            g_houses += ok;
+        } else if (!strcmp(word, "ini") || !strcmp(word, "limit")) {
+            continue;                  /* scene.sh reads these */
+        } else if (!strcmp(word, "buildings")) {
+            sscanf(line, "%*s %n", &n);
+            ok = g_buildings = 1;
         } else if (!strcmp(word, "only")) {
             sscanf(line, "%*s %n", &n);
             ok = g_only = 1;
@@ -256,6 +277,27 @@ static void dump(int frame) {
     /* The picture was drawn before this frame's logic and counter increment, so the draw read clock - 1. */
     fprintf(g_out, "{\"frame\":%d,\"clock\":%u,", frame, M32(FRAME));
     for (int k = 0; k < g_globals; k++) value(&g_global[k], M32(g_global[k].base) + g_global[k].offset), fputc(',', g_out);
+    if (g_buildings) {
+        g_buildings = 0;
+        fputs("\"buildings\":[", g_out);
+        for (uint32_t i = 0; i < M32(BUILDING_TYPE_COUNT); i++)
+            fprintf(g_out, "%s\"%.24s\"", i ? "," : "", (char *)(uintptr_t)(M32(M32(BUILDING_TYPE_ITEMS) + 4 * i) + 0x24));
+        fputs("],", g_out);
+    }
+    if (g_houses) fputs("\"houses\":[", g_out);
+    for (int i = 0; i < g_houses; i++) {
+        if ((uint32_t)g_house[i] >= M32(HOUSE_COUNT)) die("no such house", "dump");
+        uint32_t h = M32(M32(HOUSE_ITEMS) + 4 * g_house[i]);
+        fprintf(g_out, "%s{\"house\":%d", i ? "," : "", g_house[i]);
+        for (int k = 0; k < g_house_fields; k++) fputc(',', g_out), value(&g_house_field[k], h + g_house_field[k].offset);
+        fputs(",\"nodes\":[", g_out);
+        for (uint32_t k = 0; k < M32(h + HOUSE_NODE_COUNT); k++) {
+            uint32_t n = M32(h + HOUSE_NODES) + 16 * k;
+            fprintf(g_out, "%s[%d,%d,%d,%d,%d]", k ? "," : "", (int)M32(n), *(int16_t *)(uintptr_t)(n + 4), *(int16_t *)(uintptr_t)(n + 6), M8(n + 8), (int)M32(n + 12));
+        }
+        fputs("]}", g_out);
+    }
+    if (g_houses) fputs("],", g_out);
     fputs("\"objects\":[", g_out);
     int written = 0;
     for (uint32_t i = 0; i < M32(TECHNO_COUNT); i++) {

@@ -1,3 +1,4 @@
+import { isRetailAiHouse } from './isRetailAiHouse';
 import type { Game } from '../Game';
 import type { Player } from '../Player';
 import type { Tile } from '../map/Tile';
@@ -108,6 +109,7 @@ export function recordShieldEvents(game: Game, target: Tile): void {
     const rules = game.rules.general;
     for (const house of [...game.getAllPlayers()].reverse()) {
         if (!house.isAi || house.isNeutral || !house.superWeaponsTrait) continue;
+        if (!game.isCampaign && !isRetailAiHouse(house, game)) continue;
         const base = game.houseProduction?.base(house).tile;
         if (!base || distance3(coordsOf(base), coordsOf(target)) > rules.aiSuperDefenseDistance) continue;
         if (game.generateRandomInt(0, 99) > rules.aiSuperDefenseProbability[house.difficultyIndex]) continue;

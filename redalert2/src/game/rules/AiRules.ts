@@ -1,7 +1,14 @@
 export class AiRules {
     public computerBaseDefenseResponse = 3;
+    public baseDefenses: string[][] = [];
+    public concreteWalls: string[] = [];
+    public aiForcePredictionFudge: number[] = [];
     public buildConst: string[] = [];
-    private buildPower: string[] = [];
+    public aiBaseSpacing = 1;
+    public buildBarracks: string[] = [];
+    public buildWeapons: string[] = [];
+    public buildRadar: string[] = [];
+    public buildPower: string[] = [];
     private buildRefinery: string[] = [];
     // [AI] BuildTech: the battle labs. Retail HouseClass::CanBuild (0x4F7870)
     // reads this list to exempt them from the Superweapons-off build ban,
@@ -26,7 +33,14 @@ export class AiRules {
     }
     readIni(ini: any): AiRules {
         this.computerBaseDefenseResponse = ini.getNumber("ComputerBaseDefenseResponse", this.computerBaseDefenseResponse);
+        this.baseDefenses = ['Allied', 'Soviet', 'Third'].map(side => ini.getArray(side + 'BaseDefenses'));
+        this.concreteWalls = ini.getArray('ConcreteWalls');
+        this.aiForcePredictionFudge = ini.getNumberArray('AIForcePredictionFudge').map(Math.trunc);
         this.buildConst = ini.getArray("BuildConst");
+        this.aiBaseSpacing = ini.getNumber("AIBaseSpacing", 1);
+        this.buildBarracks = ini.getArray("BuildBarracks");
+        this.buildWeapons = ini.getArray("BuildWeapons");
+        this.buildRadar = ini.getArray("BuildRadar");
         this.buildPower = ini.getArray("BuildPower");
         this.buildRefinery = ini.getArray("BuildRefinery");
         this.buildTech = ini.getArray("BuildTech");

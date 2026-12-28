@@ -109,7 +109,7 @@ check(3, 'capture updates both caches', ({ add, hp, house, game }) => {
         obj.owner = next;
         this.buildings.add(obj);
     } };
-    Object.assign(b, { owner: house, isBuilding: () => true, onOwnerChange() {} });
+    Object.assign(b, { owner: house, isBuilding: () => true, isTechno: () => true, onOwnerChange() {} });
     Game.prototype.changeObjectOwner.call(game, b, next, next);
     expect([hp.base(house).tile.rx, hp.base(next).tile.rx]).toEqual([10,30]);
 });

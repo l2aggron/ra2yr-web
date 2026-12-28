@@ -1,4 +1,4 @@
-// Bot-owned miners at a bot refinery in a real skirmish against the built-in
+// Bot-owned miners at a bot refinery in a real skirmish against the retail
 // bot at game speed 6: none may stand still holding a live task while there is
 // work for it (yr-ai-harvester-unload-queue-stall, rework round 2).
 //
@@ -15,19 +15,13 @@
 // poll and stayed put on every poll -- a live task, a full bin, a free dock,
 // for ever. That is the one cause of the freeze: the capture shows a live
 // ReturnOreTask with no bot mission and no bot order. The bot never orders a
-// miner. Act A also pins a defensive guard on the AI side: aimd.ini names HARV
-// and CMIN in TaskForces (stock: only in guard-script teams, which never become
-// attack missions), and the bot's MissionController must never hand a working
-// miner to a mission that asks for one by type -- retail never recruits a unit
-// on the Harvest mission ([Harvest] Recruitable=no). On the stock wiring that
-// half cannot fail; the probe makes it testable.
+// miner. Act A checks retail team membership during harvesting.
 //
 // The scene (one grouped run; the scenario never orders a bot unit):
 //   A  skirmish against the bot (lib/match.mjs `toMatch`), a home guard for the
 //      local player, wait for the bot's first refinery; the AI-side guard
-//      (AC-13): a probe mission asks the bot's MissionController for miners by
-//      type for 10 s and must get none; the bot's action queue is tapped for the
-//      whole run for any action that selects a miner.
+//      (AC-13): observe retail team membership for
+//      10 s and record any miner recruited during the whole run.
 //   B  AC-11: ONE full bot miner on an outer ring cell (Chebyshev <= 4 from the
 //      art QueueingCell, more than 5 cells from the pad), handed to the
 //      LookingForRefinery scan exactly as an unordered bot miner would be. It
@@ -85,7 +79,7 @@ const installTap = (page, stallTicks) => page.evaluate((stall) => {
     const game = debug.game;
     const me = debug.localPlayer;
     const botPlayer = game.playerList.getCombatants().find((p) => p !== me && !p.isObserver);
-    const bot = game.botManager.bots.get(botPlayer);
+    const production = game.houseProduction;
     const taskTree = (task, depth = 0) => {
         if (!task || depth > 6) return null;
         const node = { t: task.constructor?.name ?? '?' };
@@ -97,43 +91,20 @@ const installTap = (page, stallTicks) => page.evaluate((stall) => {
     const refineries = () => [...botPlayer.buildings].filter((b) => b.rules.refinery && b.dockTrait && b.isSpawned);
     const padOf = (r) => game.map.tiles.getByMapCoords(r.tile.rx + r.getFoundation().width - 1, r.tile.ry + Math.floor(r.getFoundation().height / 2));
     const rec = {
-        bot: botPlayer.name, botClass: bot?.constructor?.name ?? null, stallTicks: stall,
+        bot: botPlayer.name, botClass: production?.constructor?.name ?? null, stallTicks: stall,
         tooFar: game.rules.general.harvesterTooFarDistance,
         installTick: game.currentTick, lastTick: game.currentTick,
         actions: [], captures: [], timeline: [], unloads: {}, maxStill: {}, minersSeen: [], samples: 0,
         farWaits: {}, // miner id -> longest still run (ticks) while waiting (MovingToRefinery/LookingForRefinery) beyond tooFar of every pad
     };
     const still = new Map();
-    const lastSelect = new Map();
-    // Bot actions: SelectUnits carries unitIds, the OrderUnits that follows
-    // carries the order. Recorded only when a miner is in the selection.
-    const queue = game.botManager.actionQueue;
-    const push = queue.push.bind(queue);
-    queue.push = (...actions) => {
-        for (const action of actions) {
-            try {
-                const owner = action.player?.name;
-                const minerIds = new Set(miners().map((m) => m.id));
-                if (action.unitIds) {
-                    lastSelect.set(owner, action.unitIds.filter((id) => minerIds.has(id)));
-                    if (lastSelect.get(owner).length) {
-                        rec.actions.push({ tick: game.currentTick, kind: action.constructor?.name, miners: lastSelect.get(owner) });
-                    }
-                } else if (lastSelect.get(owner)?.length) {
-                    rec.actions.push({ tick: game.currentTick, kind: action.constructor?.name, orderType: action.orderType, miners: lastSelect.get(owner) });
-                }
-            } catch (error) {
-                rec.tapError = String(error);
-            }
-        }
-        return push(...actions);
-    };
+    const recruited = new Set();
     const describe = (m) => ({
         id: m.id, tile: `${m.tile.rx},${m.tile.ry}`, status: m.harvesterTrait.status,
         ore: m.harvesterTrait.ore, gems: m.harvesterTrait.gems, hp: m.healthTrait?.health,
         tasks: m.unitOrderTrait.getTasks().map((t) => flat(taskTree(t))),
         lastMoveResult: m.moveTrait?.lastMoveResult,
-        mission: (bot?.innerBot ?? bot)?.missionController?.unitIdToMission?.get(m.id)?.getUniqueName?.() ?? null,
+        mission: m.team?.type.name ?? null,
         botActions: rec.actions.filter((a) => a.miners.includes(m.id)).slice(-6),
         docks: refineries().map((r) => ({
             id: r.id, pad: `${padOf(r).rx},${padOf(r).ry}`,
@@ -145,6 +116,14 @@ const installTap = (page, stallTicks) => page.evaluate((stall) => {
     game.update = () => {
         original();
         rec.lastTick = game.currentTick;
+        for (const team of game.teams) {
+            if (team.owner !== botPlayer) continue;
+            for (const member of team.members) {
+                if (!member.harvesterTrait || recruited.has(member.id)) continue;
+                recruited.add(member.id);
+                rec.actions.push({ tick: game.currentTick, team: team.type.name, miners: [member.id] });
+            }
+        }
         if (game.currentTick % 15 !== 0) return;
         rec.samples++;
         const refs = refineries();
@@ -369,10 +348,6 @@ export async function run({ page, expect: strictExpect, table, section, log }) {
     section('A  the bot builds its refinery; AI-side guard (AC-13)');
     const taskForces = await harvesterTaskForces(page);
     log(`  aimd.ini TaskForces: ${JSON.stringify(taskForces)}`);
-    // aimd.ini does name miners (0ECCF03C-G: HARV, 0ECC96CC-G: CMIN), but only
-    // in teams whose scripts are guard loops, so the stock wiring never turns
-    // them into attack missions (aiTriggerDb now drops harvester TaskForces
-    // outright). The probe below exercises the grant guard directly.
     expect(!taskForces.error && taskForces.count > 0, 'the bot parsed aimd.ini TaskForces (count, and those naming a miner, logged)', taskForces);
     expect(tap.tooFar === TOO_FAR, `the rules read HarvesterTooFarDistance=${TOO_FAR} (retail rulesmd.ini)`, { got: tap.tooFar });
     let refinery = null;
@@ -384,45 +359,20 @@ export async function run({ page, expect: strictExpect, table, section, log }) {
     expect(!!refinery && !!refinery.queueingCell, `the bot owns a refinery with an art QueueingCell within ${REFINERY_WAIT_TICKS} ticks (${secs(REFINERY_WAIT_TICKS)} s)`, { refinery });
     log(`  bot refinery ${JSON.stringify(refinery)} at tick ${await matchTick(page)}`);
 
-    // AC-13 guard, live: a probe mission in the bot's own MissionController requests
-    // every miner type by type at a priority above any attack mission, for
-    // 10 s (600 ticks). The controller must grant it no miner. The probe
-    // issues no order and leaves (isActive false) afterwards.
-    const probe = await page.evaluate(async (tpsLive) => {
-        const debug = window.__ra2debug;
-        const game = debug.game;
-        const botPlayer = game.playerList.getCombatants().find((p) => p !== debug.localPlayer && !p.isObserver);
-        const adapter = game.botManager.bots.get(botPlayer);
-        const controller = (adapter.innerBot ?? adapter).missionController;
-        if (!controller) return { error: 'no missionController on the bot' };
-        let active = true;
-        const unitIds = [];
-        const mission = {
-            getUniqueName: () => 'e2e_probe_harvester_request',
-            isActive: () => active,
-            onAiUpdate: () => ({ type: 'request', unitNameToPriority: { HARV: 1000, CMIN: 1000, SMIN: 1000 } }),
-            getUnitIds: () => unitIds,
-            addUnit: (id) => unitIds.push(id),
-            removeUnit: (id) => { const i = unitIds.indexOf(id); if (i >= 0) unitIds.splice(i, 1); },
-            isUnitsLocked: () => true,
-            getPriority: () => 1000,
-            endMission: () => undefined,
-            getGlobalDebugText: () => 'e2e probe',
-        };
-        const accepted = controller.addMission(mission);
-        const granted = new Set();
+    // Check the actual retail teams over the same ten-second interval.
+    const recruited = await page.evaluate(async ticks => {
+        const game = window.__ra2debug.game;
         const start = game.currentTick;
-        while (game.currentTick - start < 10 * tpsLive) {
-            await new Promise((resolve) => setTimeout(resolve, 100));
-            for (const id of unitIds) granted.add(id);
+        while (game.currentTick - start < ticks) {
+            for (const team of game.teams) {
+                const miner = team.members.find(m => m.harvesterTrait);
+                if (miner) return { team: team.type.name, id: miner.id };
+            }
+            await new Promise(requestAnimationFrame);
         }
-        active = false;
-        const miners = botPlayer.getOwnedObjects().filter((o) => o.isSpawned && o.harvesterTrait).map((o) => o.id);
-        return { accepted: !!accepted, ticks: game.currentTick - start, granted: [...granted], minersOwned: miners };
-    }, tps);
-    log(`  probe mission: ${JSON.stringify(probe)}`);
-    expect(!probe.error && probe.accepted && probe.minersOwned.length > 0 && probe.granted.length === 0,
-        `AC-13 (guard): a mission requesting HARV/CMIN by type for 10 s (${10 * tps} ticks) was granted none of the bot's ${probe.minersOwned?.length} miners`, probe);
+        return null;
+    }, 10 * tps);
+    expect(!recruited, 'AC-13 no retail team recruited a working miner', recruited);
 
     section('B  one full bot miner parked beyond HarvesterTooFarDistance (AC-11)');
     const far = await spawnBotMiners(page, refinery.id, 1, 'far', 'farMiner');
@@ -612,12 +562,12 @@ export async function run({ page, expect: strictExpect, table, section, log }) {
     }
     state = await tapState(page);
     const elapsed = state.lastTick - start;
-    log(`  window ${elapsed} ticks (${secs(elapsed)} s); samples ${state.samples}; bot miners seen ${state.minersSeen.length}; bot actions on miners ${state.actions.length}`);
+    log(`  window ${elapsed} ticks (${secs(elapsed)} s); samples ${state.samples}; bot miners seen ${state.minersSeen.length}; miners recruited ${state.actions.length}`);
     table('  bot miners now', state.now.map((m) => ({
         id: m.id, tile: m.tile, status: m.status, ore: m.ore, tasks: m.tasks.join(' | '), mission: m.mission,
         unloads: state.unloads[m.id] ?? 0, maxStillS: secs(state.maxStill[m.id] ?? 0),
     })), ['id', 'tile', 'status', 'ore', 'tasks', 'mission', 'unloads', 'maxStillS']);
-    if (state.actions.length) log(`  bot actions on miners: ${JSON.stringify(state.actions.slice(-20))}`);
+    if (state.actions.length) log(`  miners recruited: ${JSON.stringify(state.actions.slice(-20))}`);
     for (const c of state.captures) log(`  STALL ${JSON.stringify(c)}`);
     if (state.tapError) log(`  tap error: ${state.tapError}`);
     if (pageErrors.length) log(`  page errors: ${JSON.stringify(pageErrors)}`);
@@ -633,6 +583,6 @@ export async function run({ page, expect: strictExpect, table, section, log }) {
     expect(state.captures.length === 0,
         `AC-8: no bot miner stood still with a live task for ${STALL_SECONDS} s (${stallTicks} ticks) while there was work for it`,
         { stalls: state.captures.map((c) => ({ id: c.id, tick: c.tick, status: c.status, tasks: c.tasks, docks: c.docks })) });
-    expect(state.actions.length === 0, 'AC-13 (guard): the bot issued no action that selected a miner, for the whole run', { actions: state.actions.slice(0, 10) });
+    expect(state.actions.length === 0, 'AC-13 (guard): no retail team recruited a miner during the run', { actions: state.actions.slice(0, 10) });
     strictExpect(softFailures.length === 0, 'every expectation above held (the summary E2E_BOTHARV_SOFT=1 relies on)', { failed: softFailures });
 }

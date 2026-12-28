@@ -1,3 +1,4 @@
+import { isRetailAiHouse } from '@/game/house/isRetailAiHouse';
 import { ObjectType } from "@/engine/type/ObjectType";
 import type { Game } from "@/game/Game";
 import type { Building } from "@/game/gameobject/Building";
@@ -62,7 +63,7 @@ export function kickOut(game: Game, b: Building, man: any, origin: Tile, exits: 
     const { width, height } = b.getFoundation();
     const guard = !r.weaponsFactory && (r.hospital || !isHumanControlled(b.owner, game.isCampaign));
     if (barracks && r.factory === FactoryType.InfantryType && !r.cloning) {
-        FactoryTrait.cloneAtVats(b, { rules: man.rules }, game, guard && !!game.houseProduction);
+        FactoryTrait.cloneAtVats(b, { rules: man.rules }, game, guard && !!game.houseProduction && (game.isCampaign || isRetailAiHouse(b.owner, game)));
     }
     man.position.subCell = subCell;
     man.direction = FacingUtil.fromMapCoords(new Vector2(x + 0.5 - width / 2, y + 0.5 - height / 2));

@@ -101,7 +101,7 @@ export class SuperWeaponsTrait {
                 a.resetTimer();
             }
             this.activateEffect(a.rules, e, i, r, s);
-            if (i.isCampaign && a.rules.aiDefendAgainst) recordShieldEvents(i, r);
+            if (a.rules.aiDefendAgainst) recordShieldEvents(i, r);
         }
     }
     private activateEffect(e: any, i: any, r: any, s: any, a: any, n: boolean = false) {

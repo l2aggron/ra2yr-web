@@ -67,6 +67,8 @@ export class Player {
     public allyNames: string[] = [];
     // SPEC-HSCN-73. ceiling: campaign factory AI (c:68167) and the AI trigger driver
     // (c:623445) will read these orders when row 3.4 supplies those readers.
+    public hateUntil = 0;
+    public quietAi = false;
     public productionBegun = false;
     // Action 6 sets HouseClass+0x249.
     public allToHunt = false;
@@ -390,6 +392,8 @@ export class Player {
             out.push(count);
         }
         if (this.previousSelection.length) out.push(0x1f3, this.previousSelection.length, ...this.previousSelection);
+        if (this.hateUntil) out.push(0x5640, this.hateUntil);
+        if (this.quietAi) out.push(0x514149);
         if (this.productionBegun) out.push(0x1ee);
         if (this.allToHunt) out.push(0x249);
         if (this.aiTriggersActive) out.push(0x1f2);
@@ -410,6 +414,7 @@ export class Player {
             cheerCooldownTicks: this.cheerCooldownTicks,
             limitedUnitsBuiltByName: [...this.limitedUnitsBuiltByName],
             ...(this.previousSelection.length ? { previousSelection: [...this.previousSelection] } : {}),
+            ...(this.hateUntil ? { hateUntil: this.hateUntil } : {}),
             ...(this.productionBegun ? { productionBegun: true } : {}),
             ...(this.allToHunt ? { allToHunt: true } : {}),
             cloakSensors: this.cloakSensors?.debugGetState() ?? [],

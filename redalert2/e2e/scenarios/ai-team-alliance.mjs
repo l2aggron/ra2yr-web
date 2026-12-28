@@ -121,8 +121,8 @@ export async function run({ page, config, expect, table, section, log }) {
                     tap.allyTargets.push({ tick: game.currentTick, from: obj.owner.name, obj: obj.name, to: t.owner.name, target: t.name });
                 }
             }
-            // AC-2 through the bots' own API: what each ally's "enemy" query returns.
-            const api = game.botManager?.gameApi;
+            // The shared GameApi exists even when no seat has an adapter.
+            const api = game.botManager.gameApi;
             if (api) {
                 const [n1, n2] = tap.names;
                 for (const [a, b] of [[n1, n2], [n2, n1]]) {

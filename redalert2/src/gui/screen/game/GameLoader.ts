@@ -98,7 +98,7 @@ export class GameLoader {
         if (!this.devMode && botsLib.version !== this.appVersion) {
             throw new Error(`Bot library version mismatch. Expected ${this.appVersion}, but got ${botsLib.version}`);
         }
-        const { game, theater, dataDigest } = await this.createGame(gameId, timestamp, gameOptions, mapFile, isSinglePlayer, botsLib, saveMap, pending);
+        const { game, theater, dataDigest } = await this.createGame(gameId, timestamp, gameOptions, mapFile, isSinglePlayer, saveMap, pending);
         if (pending) pending.game = game;
         let hudSide = SideType.GDI;
         let localPlayer: any;
@@ -271,7 +271,7 @@ export class GameLoader {
             onProgress?.(100);
         }
     }
-    private async createGame(gameId: string, timestamp: number, gameOptions: any, mapFile: any, isSinglePlayer: boolean, botsLib: any, saveMap?: Uint8Array, pending?: PendingSnapshot): Promise<{
+    private async createGame(gameId: string, timestamp: number, gameOptions: any, mapFile: any, isSinglePlayer: boolean, saveMap?: Uint8Array, pending?: PendingSnapshot): Promise<{
         game: any;
         theater: any;
         dataDigest?: string;
@@ -297,7 +297,7 @@ export class GameLoader {
             : undefined;
         const tileSets = new TileSets(theaterIni);
         tileSets.loadTileData(Engine.getTileData(), theaterSettings.extension);
-        const game = GameFactory.create(mapFile, tileSets, data?.rules ?? rules, data?.art ?? art, data?.ai ?? ai, rulesIni, mixinRulesInis, gameId, timestamp, gameOptions, this.gameModes, isSinglePlayer, botsLib, this.iniLogger, this.speedCheat, this.debugBotIndex, this.actionLogger);
+        const game = GameFactory.create(mapFile, tileSets, data?.rules ?? rules, data?.art ?? art, data?.ai ?? ai, rulesIni, mixinRulesInis, gameId, timestamp, gameOptions, this.gameModes, isSinglePlayer, this.iniLogger, this.speedCheat, this.debugBotIndex, this.actionLogger);
         return { game, theater, dataDigest: data?.dataDigest };
     }
     private async loadBotsLib(): Promise<any> {

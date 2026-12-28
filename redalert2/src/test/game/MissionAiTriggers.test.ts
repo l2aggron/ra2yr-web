@@ -18,6 +18,7 @@ import { ObjectType } from '@/engine/type/ObjectType';
 import { readMapHouse } from '@/game/MapHouses';
 import { Game } from '@/game/Game';
 import { activeCount } from '@/game/team/aiTriggerConditions';
+import { canField } from '@/game/team/aiTriggerConditions';
 import { readAiTriggers } from '@/game/team/AiTriggerType';
 import { AiTriggerSelection } from '@/game/team/AiTriggerSelection';
 
@@ -119,7 +120,7 @@ test('3.4 AC-42 skirmish', async () => {
     const mapFile = loadMapFile(await loadHeadlessEngine(locateGameRes().dir!), MAP_NAME);
     const game = await createHeadlessGame({ mapFile, gameOpts: skirmishOpts(),
         gameId: 'mission-ai-triggers', timestamp: 1765670400000, localPlayerName: 'Human' });
-    expect(game.aiTriggers).toBeUndefined();
+    expect(game.aiTriggers?.lines.length).toBeGreaterThan(0);
 }, 120000);
 const MAP_NAME = 'xeb5.map';
 function skirmishOpts(): GameOpts {
@@ -498,4 +499,22 @@ test('3.4 AC-17 eviction feeds back before the next draw', () => {
     };
     expect(f.pick()).toEqual([f.b]);
     expect(f.draws).toHaveLength(2);
+});
+
+test('skirmish AC-10 enable keys ignore values and TechLevel -1 counts as 11', () => {
+    const { g, a } = fixture();
+    a.taskForce.entries = [E1(1)];
+    g.rules.getObject('E1').techLevel = -1;
+    const map = new IniFile('[AITriggerTypes]\nY=' + row + '\n[AITriggerTypesEnable]\nY=no');
+    const [line] = readAiTriggers(undefined, map, g.teamData, g.rules, false);
+    expect([line.isEnabled, line.techLevel]).toEqual([true, 11]);
+});
+
+test('skirmish AC-10 a recruit cannot replace a factory', () => {
+    const { g, h, a } = fixture();
+    a.taskForce.entries = [E1(1)];
+    inf(h);
+    expect(canField(g, h, a)).toBeTrue();
+    g.isCampaign = false;
+    expect(canField(g, h, a)).toBeFalse();
 });

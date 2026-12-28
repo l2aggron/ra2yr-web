@@ -1,3 +1,4 @@
+import { SlotOccupation } from '@/gui/screen/mainMenu/lobby/component/viewmodel/lobby';
 import { describe, expect, test } from 'bun:test';
 import { PregameController } from '@/gui/screen/mainMenu/lobby/PregameController';
 import { SlotType as NetSlotType } from '@/network/gameopt/SlotInfo';
@@ -9,7 +10,7 @@ import { NO_TEAM_ID, OBS_COUNTRY_ID, RANDOM_COLOR_ID, RANDOM_COUNTRY_ID, RANDOM_
 // a bot's slot is the teamId Game.createInitialTeams receives. The skirmish
 // screen starts the game with PregameController.getGameOpts() as is
 // (SkirmishScreen.handleStartGame), so the controller's gameOpts ARE what Game
-// is handed. Two paths write a bot's team: the slot's team dropdown
+// is handed. Users choose teams through the slot's team dropdown
 // (handleTeamSelect) and the previous lobby's bots (_r_lastBots, read back
 // through parseSavedBots + sanitizeLastBotSettings when the lobby is built).
 // Retail rulesmd [MultiplayerDialogSettings] has AlliesAllowed=no and the
@@ -95,4 +96,36 @@ describe('lobby bot teams reach Game (yr-ai-team-alliance-missing AC-3)', () => 
         lobby.sanitizeLastBotSettings(bots, undefined, undefined, 4, lobby.getEffectiveMpDialogSettings(FREE_FOR_ALL), true);
         expect(teamsOf(bots)).toEqual([NO_TEAM_ID, NO_TEAM_ID, NO_TEAM_ID]);
     });
+});
+
+for (const [mode, team] of [[BATTLE, 3], [FREE_FOR_ALL, NO_TEAM_ID]]) {
+    test('new computer seats use the mode default in mode ' + mode, () => {
+        const { lobby } = makeLobby(4);
+        lobby.gameOpts.gameMode = mode;
+        for (const index of [1, 2, 3]) {
+            lobby.handleSlotChange(SlotOccupation.Closed, index);
+            lobby.handleSlotChange(SlotOccupation.Occupied, index, AiDifficulty.Brutal);
+        }
+        expect(teamsOf(lobby.getGameOpts().aiPlayers)).toEqual([team, team, team]);
+        expect(lobby.meetsMinimumTeams()).toBe(team === NO_TEAM_ID);
+    });
+}
+
+test('Battle preserves saved no team and defaults missing teams to D', () => {
+    const { lobby, prefs } = makeLobby(4);
+    lobby.handleTeamSelect(NO_TEAM_ID, 1);
+    const bots = lobby.parseSavedBots(prefs.get(StorageKey.LastBots)!);
+    delete bots[2].teamId;
+    lobby.sanitizeLastBotSettings(bots, undefined, undefined, 4, lobby.getEffectiveMpDialogSettings(BATTLE), true);
+    expect(teamsOf(bots)).toEqual([NO_TEAM_ID, 3, NO_TEAM_ID]);
+});
+
+test('switching from Free For All to Battle sets computers to D and leaves the human unteamed', () => {
+    const { lobby } = makeLobby(4);
+    lobby.gameOpts.gameMode = FREE_FOR_ALL;
+    lobby.mapList = { getByName: () => ({ fileName: 'test', maxSlots: 4, getFullMapTitle: () => 'test' }) };
+    lobby.currentMapFile = { getBytes: () => new Uint8Array(), getSize: () => 0 };
+    lobby.applyMapSelection({ mapName: 'test', gameMode: { id: BATTLE } });
+    expect(teamsOf(lobby.getGameOpts().aiPlayers)).toEqual([3, 3, 3]);
+    expect(lobby.getGameOpts().humanPlayers[0].teamId).toBe(NO_TEAM_ID);
 });

@@ -22,7 +22,11 @@ export class AiTriggerSelection {
         game.getAllPlayers().forEach((house: Player, index: number) => {
             const delay = game.rules.general.teamDelays[house.difficultyIndex];
             // ceiling: action 76 can change the ratio in retail. Row 3.2 owns that writer.
-            this.houses.set(house, { start: 0, left: delay + 175 * index, ratio: ratios[index] ?? 100, defenceTeams: 0 });
+            // 0x500B40 (asm 457040-457059) runs for the houses of every mode. A run of the
+            // retail code shows 2175 for a Brutal house 1 in a skirmish.
+            this.houses.set(house, { start: 0,
+                left: delay + 175 * index,
+                ratio: game.isCampaign ? ratios[index] ?? 100 : 100, defenceTeams: 0 });
         });
     }
 
@@ -75,7 +79,7 @@ export class AiTriggerSelection {
         if (count >= cap) return [];
 
         const candidates: { line: AiTriggerType; cumulative: number }[] = [];
-        const ctx = { game, difficulty: this.difficulty, ignoreGlobal: this.ignoreGlobal, defenceTeams: state.defenceTeams };
+        const ctx = { game, difficulty: game.isCampaign ? this.difficulty : 2 - house.difficultyIndex, ignoreGlobal: this.ignoreGlobal, defenceTeams: state.defenceTeams };
         let total = 0;
         let priority = false;
         for (const line of this.lines) {

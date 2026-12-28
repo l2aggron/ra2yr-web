@@ -457,11 +457,12 @@ for (const field of ['choice', 'stage', 'retry']) {
         expect(hash()).not.toBe(before);
     });
 }
-test('3.4b AC-34 skirmish', async () => {
+test('3.4b AC-34 skirmish starts without campaign base nodes', async () => {
     const mapFile = loadMapFile(await engine(), 'xeb5.map');
     const game = await createHeadlessGame({ mapFile, gameOpts: skirmishOpts(),
         gameId: 'house-team-production', timestamp: 1765670400000, localPlayerName: 'Human' });
-    expect(game.houseProduction).toBeUndefined();
+    expect(game.houseProduction?.nodes.size).toBe(0);
+    game.dispose();
 }, 120000);
 test('3.4b AC-35 event 60', () => {
     const f = fixture();

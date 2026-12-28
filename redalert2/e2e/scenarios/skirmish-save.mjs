@@ -101,36 +101,31 @@ export async function run({ page, config, expect, log }) {
         log(JSON.stringify({ saved, loaded, freshMs, overheadMs: loaded.ms - freshMs }));
         expect(loaded.tick === saved.tick && loaded.hash === saved.hash, 'AC-74 loaded hash');
         expect(loaded.ms - freshMs <= 4000, 'AC-75 at most four extra seconds');
-        await caption(page, 'Skirmish | AC-74 | Compare hashes at 600 ticks and count bot orders over 1800 ticks (30 s)');
+        await caption(page, 'Skirmish | AC-74 | Compare hashes at 600 ticks and count new AI teams over 1800 ticks (30 s)');
         const result = await page.evaluate(async () => {
-            const { ActionType } = await import('/src/game/action/ActionType.ts');
             const { game, gameScreen } = window.__ra2debug;
             const turns = gameScreen.gameTurnMgr;
-            const queue = game.botManager.actionQueue;
-            const dequeue = queue.dequeueAll;
-            let orders = 0, production = 0, hash;
-            queue.dequeueAll = function () {
-                const actions = dequeue.call(this);
-                for (const action of actions) {
-                    if (action.actionType === ActionType.OrderUnits) orders++;
-                    if (action.actionType === ActionType.UpdateQueue) production++;
-                }
-                return actions;
-            };
+            const teams = new Set(game.teams);
+            const items = new Set(game.houseProduction.items.values());
+            let newTeams = 0, production = 0, hash;
             turns.setMoviePlaying('skirmish-save', false);
-            try {
-                for (let i = 1; i <= 1800; i++) {
-                    turns.doGameTurn(0);
-                    if (i === 600) hash = game.getHash();
+            for (let i = 1; i <= 1800; i++) {
+                turns.doGameTurn(0);
+                if (i === 600) hash = game.getHash();
+                for (const team of game.teams) if (!teams.has(team)) {
+                    teams.add(team);
+                    newTeams++;
                 }
-                return { tick: game.currentTick, hash, orders, production };
-            } finally {
-                delete queue.dequeueAll;
+                for (const item of game.houseProduction.items.values()) if (!items.has(item)) {
+                    items.add(item);
+                    production++;
+                }
             }
+            return { tick: game.currentTick, hash, newTeams, production };
         });
         log(JSON.stringify({ original, result, ticks: 1800, seconds: 30 }));
         expect(original.tick === 9600 && original.hash === result.hash, 'AC-74 same hash after 600 ticks');
-        expect(result.tick === 10800 && result.orders > 0 && result.production > 0, 'AC-74 orders and production');
+        expect(result.tick === 10800 && result.newTeams > 0 && result.production > 0, 'AC-74 new teams and production');
     } finally {
         await page.evaluate(async name => {
             const { campaignStorage } = await import('/src/gui/save/SaveActions.ts');

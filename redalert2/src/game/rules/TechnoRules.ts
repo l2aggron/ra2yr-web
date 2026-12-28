@@ -53,6 +53,10 @@ export class TechnoRules extends ObjectRules {
         return Math.min(255, Math.trunc((clamped * 256) / 100));
     }
     declare owner: string[];
+    declare planningSideRaw: number;
+    declare aiBuildThis: boolean;
+    declare protectWithWall: boolean;
+    declare wantsExtraSpace: boolean;
     declare aiBasePlanningSide?: number;
     declare requiredHouses: string[];
     declare forbiddenHouses: string[];
@@ -115,6 +119,9 @@ export class TechnoRules extends ObjectRules {
     declare unitReload: boolean;
     declare unitSell: boolean;
     declare toProtect: boolean;
+    declare antiAirValue: number;
+    declare antiArmorValue: number;
+    declare antiInfantryValue: number;
     declare isBaseDefense: boolean;
     // Retail YR Industrial Plant ([NAINDP] FactoryPlant=yes): per-category
     // purchase-price multipliers, default 1, stacking multiplicatively across
@@ -465,6 +472,10 @@ export class TechnoRules extends ObjectRules {
         super.parse();
         this.owner = this.ini.getArray("Owner");
         const aiBasePlanningValue = this.ini.getNumber("AIBasePlanningSide");
+        this.planningSideRaw = this.ini.getNumber("AIBasePlanningSide", -1);
+        this.aiBuildThis = this.ini.getBool("AIBuildThis");
+        this.protectWithWall = this.ini.getBool("ProtectWithWall");
+        this.wantsExtraSpace = this.ini.getBool("WantsExtraSpace");
         this.aiBasePlanningSide = (-1 !== aiBasePlanningValue && void 0 !== SideType[aiBasePlanningValue]) ? aiBasePlanningValue : void 0;
         this.requiredHouses = this.ini.getArray("RequiredHouses");
         this.forbiddenHouses = this.ini.getArray("ForbiddenHouses");
@@ -512,6 +523,9 @@ export class TechnoRules extends ObjectRules {
         this.unitReload = this.ini.getBool("UnitReload");
         this.unitSell = this.ini.getBool("UnitSell");
         this.toProtect = this.ini.getBool("ToProtect");
+        this.antiAirValue = this.ini.getNumber("AntiAirValue");
+        this.antiArmorValue = this.ini.getNumber("AntiArmorValue");
+        this.antiInfantryValue = this.ini.getNumber("AntiInfantryValue");
         this.isBaseDefense = this.ini.getBool("IsBaseDefense");
         this.superWeapon = this.parseWeaponName(this.ini.getString("SuperWeapon"));
         this.chargedAnimTime = X87Chop.toFloat32(this.ini.getDouble("ChargedAnimTime"));

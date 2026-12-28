@@ -350,6 +350,16 @@ shot on the base where the action happens (the bot's; the player's for
 off-camera and is checked only through the engine's `defeated` flag, and the
 score screen is GUI, not world. Decided by the orchestrator, 2026-11-22.
 
+## Retail AI attacks
+
+| scenario | grain | ACs |
+|---|---|---|
+| `retail-ai-attack` | Three Brutal bots in separate matches on xeb5.map at speed 6. An aimd.ini team vehicle reaches the idle American base within 24000 ticks. | AC-15 |
+
+Run `bun run e2e retail-ai-attack`. Set `E2E_AI_ATTACK_BOT` to `Americans`, `Russians` or
+`YuriCountry` for one match. With `E2E_AI_ATTACK_BREAK=quiet` the bot stops after
+deploying its yard and the contact check should fail.
+
 ## Every side pairing: `match-matrix`
 
 The grouped grain of `skirmish-full-match` (task `match-matrix`, yr-port 5.7): 12 full

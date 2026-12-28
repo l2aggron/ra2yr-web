@@ -1,3 +1,5 @@
+import { isQuietAi } from '../house/isRetailAiHouse';
+import { isHumanControlled } from "../house/isHumanControlled";
 import { cellObject } from "@/game/team/cellObject";
 import { ObjectType } from "@/engine/type/ObjectType";
 import { Coords } from "@/game/Coords";
@@ -52,6 +54,7 @@ import { pushHashString } from "@/util/math";
 
 /** What a team reads of a house (Player satisfies it). */
 export interface TeamHouse extends TriggerHouse {
+    quietAi?: boolean;
     enemyHouse?: TeamHouse;
     isAi: boolean;
     /** HouseClass+0x24C IQ (Player.iq): EnterIdleMode compares it with `[IQ] GuardArea`. */
@@ -275,6 +278,7 @@ export interface TeamTileObject extends Partial<TeamTargetObject> {
 
 /** What a team reads of the game (Game satisfies it). */
 export interface TeamGame {
+    orderFireSale?(house: TeamHouse): void;
     isValidTarget(obj: unknown): boolean;
     alliances: { haveSharedIntel(a: unknown, b: unknown): boolean };
     aiTriggers?: import("./AiTriggerSelection").AiTriggerSelection;
@@ -353,17 +357,7 @@ const NEXT_ACTION_ARRIVES = 3;
 /** The best cost the building search starts from (c:618326). */
 const NO_COST = 0x7fffffff;
 
-/**
- * HouseClass::IsHumanControlled 0x50B730 (c:225012-225021): the human flag (+0x1EC); in a
- * campaign also PlayerControl (+0x1ED). The spec cited 0x50B6F0 before 1.6b-1; that is
- * ControlledByPlayer.
- * +0x1EC is 0 from the constructor (c:207841) and set to 1 only for a session player
- * (c:537823) and the campaign player house (c:539893), so a neutral house is not human. The
- * port's skirmish `@@NEUTRAL@@` house has `isAi` false, hence the `isNeutral` test.
- */
-export function isHumanControlled(house: TeamHouse, isCampaign: boolean): boolean {
-    return (!house.isAi && !house.isNeutral) || (isCampaign && house.isInPlayerControl);
-}
+export { isHumanControlled };
 
 /**
  * The owner of a team made with no house passed: the TeamType's `House=` (+0xC4), or the house
@@ -524,6 +518,9 @@ export function distance3(a: Coord3, b: Coord3): number {
     return Math.trunc(Math.sqrt(dx * dx + dz * dz + dy * dy));
 }
 
+/** Leptons: two objects can each stand up to 91 leptons (64 per axis) off the centre of their cell. */
+const SUB_CELL_MARGIN = 192;
+
 /** ObjectClass::DistanceTo 0x5F6360 (c:419624-419655), including the foundation allowance. */
 export function distanceTo(from: TeamMember, to: TeamTarget | undefined): number {
     if (!to) return 0;
@@ -591,7 +588,7 @@ export function missionOf(obj: TeamMember): Mission {
 /** FootClass::CanBeRecruited 0x4DA230. The production count ignores the team's join exceptions. */
 export function canBeRecruited(obj: TeamMember, house: TeamHouse, game: TeamGame, defense = false): boolean {
     return obj.owner === house && !isInLimbo(obj) && (!obj.team || (defense && obj.team.type.isBaseDefense)) && obj.recruitableA
-        && game.rules.missionControl(missionOf(obj)).recruitable;
+        && ((defense && !game.isCampaign) || game.rules.missionControl(missionOf(obj)).recruitable);
 }
 
 export { isLive };
@@ -1389,10 +1386,12 @@ export class Team {
         obj.unitOrderTrait?.cancelAllTasks();
         // A blocked walker stops inside CloseEnough (2.25 cells, c:707019), and a member counts as
         // arrived inside Stray (2.0 cells). Between the two he would stop and be sent again for ever,
-        // so the smaller one is his limit.
+        // so the smaller one is his limit. MoveTask measures whole cells and the arrival test measures
+        // leptons between two sub-cells, so the stray loses SUB_CELL_MARGIN: a walker outside the stray
+        // keeps his NavCom, and `regroup` does not wait for a member that has one.
         // ceiling: retail keeps CloseEnough here; its path search avoids a standing friend, ours may not.
         const { closeEnoughLeptons } = this.game.rules.general;
-        const closeEnoughTiles = Math.min(closeEnoughLeptons, this.stray()) / Coords.LEPTONS_PER_TILE;
+        const closeEnoughTiles = Math.max(0, Math.min(closeEnoughLeptons, this.stray() - SUB_CELL_MARGIN)) / Coords.LEPTONS_PER_TILE;
         obj.unitOrderTrait?.addTask(new MoveTask(this.game as unknown as Game, tile as Tile, false, { closeEnoughTiles }));
     }
 
@@ -2019,7 +2018,11 @@ export class Team {
         }
         const line = this.cursor === -1 ? undefined : lines[this.cursor];
         const action = line?.action ?? -1;
-        if (action >= 0 && action < SCRIPT_ACTION_COUNT) {
+        // 0x6E99E1 sets AIMode, leaving the sale itself to the next house step.
+        if (action === 30 && !this.game.isCampaign && this.owner.isAi && this.game.orderFireSale) {
+            this.game.orderFireSale(this.owner);
+            this.stepCompleted = true;
+        } else if (action >= 0 && action < SCRIPT_ACTION_COUNT) {
             scriptActions[action]?.(this, line!, firstCall);
         }
     }
@@ -2063,7 +2066,7 @@ export function updateTeams(game: TeamGame): void {
         return;
     }
     for (const team of [...game.teams]) {
-        if (!team.isDestroyed) {
+        if (!team.isDestroyed && !isQuietAi(team.owner, game)) {
             team.update();
         }
     }

@@ -314,14 +314,8 @@ export const installRoster = (k) => {
         /** The support base: placed once, kept for the whole run. */
         baseLost: () => st.baseLost,
 
-        /** The bots issue no new action; their order api stays, liftDummies uses it. */
         muteBots() {
-            const bots = [...game.botManager.bots.values()];
-            for (const bot of bots) {
-                bot.onGameTick = () => {};
-                bot.onGameEvent = () => {};
-            }
-            return bots.length;
+            return window.__ra2debug.quietAi();
         },
 
         placeBase(names) {
@@ -485,11 +479,10 @@ export const installRoster = (k) => {
             });
         },
 
-        /** An air dummy hovers: the bot's own order api moves it, then it is held in place. */
+        /** Issue orders as the hostile owner through the simulation action queue. */
         liftDummies({ cells, order }) {
             const enemy = enemyHouse();
-            const api2 = game.botManager?.bots?.get(enemy)?.actionsApi;
-            if (!api2) return { error: 'the hostile house has no running bot to order the air dummy' };
+            const api2 = game.botManager.actionsFor(game, enemy);
             for (const { id, rx, ry } of cells) api2.orderUnits([id], order, rx, ry);
             return { ok: true };
         },

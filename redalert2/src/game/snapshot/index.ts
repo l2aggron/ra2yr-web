@@ -19,8 +19,6 @@ interface Row {
     length?: number;
     countAttached?: boolean;
     holes?: string;
-    // Column-major triples: last update, raw distance, live distance.
-    distances?: (number | null)[];
 }
 
 export interface Snapshot {
@@ -82,14 +80,6 @@ export function encode(game: Game): Snapshot {
         if (!type) throw Error('Unknown class at ' + path + ' (' + value.constructor?.name + ')');
         const row: Row = { type, anchor };
         objects.push(row);
-        if (anchor?.endsWith('.distance')) {
-            row.distances = [];
-            for (const column of value.cells) {
-                for (const cell of column) {
-                    row.distances.push(cell.lastUpdatedTick, cell.value.rawValue, cell.value.liveValue);
-                }
-            }
-        }
         if (value instanceof ArrayBuffer) {
             const bytes = new Uint8Array(value);
             let binary = '';
@@ -169,18 +159,6 @@ export function restore(game: Game, snapshot: Snapshot): void {
     if (snapshot.version !== VERSION) throw Error('Unsupported snapshot version');
     const { anchors, keep } = bindings(game);
     const fresh = reverse(anchors);
-    for (const { anchor, distances } of snapshot.objects) {
-        if (!anchor?.endsWith('.distance')) continue;
-        const grid = fresh.get(anchor);
-        if (!grid || !Array.isArray(distances) || distances.length !== 3 * grid.width * grid.height) {
-            throw Error('Invalid build space grid');
-        }
-        for (let i = 0; i < distances.length; i++) {
-            if (typeof distances[i] !== 'number' && !(i % 3 === 0 && distances[i] === null)) {
-                throw Error('Invalid build space grid');
-            }
-        }
-    }
     // Replay lazy rule lookups in their original insertion order before indexing paths.
     for (const name of snapshot.ruleSections) game.rules.getIni().getOrCreateSection(name);
     for (const name of snapshot.artSections) game.art.getIni().getOrCreateSection(name);
@@ -258,18 +236,8 @@ export function restore(game: Game, snapshot: Snapshot): void {
         }
         for (const key in fields) unpack(fields[key]);
     });
-    snapshot.objects.forEach(({ fields, items, countAttached, distances, anchor }, i) => {
+    snapshot.objects.forEach(({ fields, items, countAttached }, i) => {
         const target = objects[i];
-        if (anchor?.endsWith('.distance')) {
-            let offset = 0;
-            for (const column of target.cells) {
-                for (const cell of column) {
-                    cell.lastUpdatedTick = distances![offset++];
-                    cell.value.rawValue = distances![offset++];
-                    cell.value.liveValue = distances![offset++];
-                }
-            }
-        }
         const preserved = keep.get(target);
         if (preserved) {
             for (const key of Object.keys(target)) {

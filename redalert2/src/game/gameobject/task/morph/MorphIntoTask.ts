@@ -8,6 +8,7 @@ import { ObjectMorphEvent } from "@/game/event/ObjectMorphEvent";
 import { BuildingPlaceEvent } from "@/game/event/BuildingPlaceEvent";
 import { TurnTask } from "@/game/gameobject/task/TurnTask";
 import { PackBuildingTask } from "@/game/gameobject/task/morph/PackBuildingTask";
+
 /**
  * True when mind control forbids this morph: retail refuses the Construction
  * Yard morph in both directions while MindControlledBy (+0x2C0) is set.
@@ -85,6 +86,7 @@ export class MorphIntoTask extends Task {
                 // 0x7393C0 checks the cell with a null house for every type (gamemd.exe.c:679720).
                 ignoreShroud: true
             })) {
+                this.game.houseProduction?.clearYardFoundation(unit);
                 return true;
             }
             unit.tag = undefined;
@@ -92,6 +94,7 @@ export class MorphIntoTask extends Task {
             unit.dispose();
             [newObject] = constructionWorker.placeAt(this.morphInto.name, tile);
             newObject.healthTrait.health = unit.healthTrait.health;
+            if (!this.game.isCampaign && morphTarget.constructionYard) this.game.houseProduction?.yardDeployed(newObject);
             unit.slaveMinerTrait?.handOver(newObject, this.game);
             // Retail TechnoClass::Deploy 0x7393C0 (asm:1421102-1421115) plays the vehicle's
             // own DeploySound here; BuildingSlam belongs to sidebar placement only.

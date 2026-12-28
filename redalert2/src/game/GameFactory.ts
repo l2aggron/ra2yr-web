@@ -83,7 +83,7 @@ interface MultiplayerCountry {
     name: string;
 }
 export class GameFactory {
-    static create(gameOptions: GameCreationOptions, mapData: any, baseRules: IniFile, baseArt: IniFile, aiConfig: any, modRules: IniFile, additionalRules: IniFile[], randomSeed1: number | string, randomSeed2: number, gameOpts: GameOpts, gameModeRegistry: GameModeRegistry, skipStalemate: boolean, botConfig: any, logger: any, speedCheat: any, debugBotIndex?: any, actionLogger?: any): Game {
+    static create(gameOptions: GameCreationOptions, mapData: any, baseRules: IniFile, baseArt: IniFile, aiConfig: any, modRules: IniFile, additionalRules: IniFile[], randomSeed1: number | string, randomSeed2: number, gameOpts: GameOpts, gameModeRegistry: GameModeRegistry, skipStalemate: boolean, logger: any, speedCheat: any, debugBotIndex?: any, actionLogger?: any): Game {
         const mergedRules: IniFile = baseRules.clone().mergeWith(modRules);
         for (const additionalRule of additionalRules) {
             mergedRules.mergeWith(additionalRule);
@@ -110,7 +110,7 @@ export class GameFactory {
         const tickCounter: BoxedVar<number> = new BoxedVar<number>(1);
         const objectFactory: ObjectFactory = new ObjectFactory(gameMap.tiles, gameMap.tileOccupation, gameMap.bridges, tickCounter);
         const actionFactory: ActionFactory = new ActionFactory();
-        const botFactory: BotFactory = new BotFactory(botConfig);
+        const botFactory: BotFactory = new BotFactory();
         const botManager: BotManager = BotManager.factory(actionFactory, botFactory, debugBotIndex, actionLogger);
         const game: Game = new Game(world, gameMap, rules, art, ai, randomSeed1, randomSeed2, gameOpts, gameMode.type, playerList, unitSelection, alliances, tickCounter, objectFactory, botManager);
         // aimd.ini, then the map, in every game mode (scenario loader 0x686B20 c:537384-537389).
@@ -139,6 +139,9 @@ export class GameFactory {
         ].filter(isNotNullOrUndefined) as any;
         this.createPlayers(game, allPlayers, playerFactory, multiplayerCountries, multiplayerColors, rules, generatedCountries, generatedColors, generatedStartLocations);
         game.addPlayer(playerFactory.createNeutral(rules, "@@NEUTRAL@@"));
+        const lines = readAiTriggers(aiConfig, gameOptions, game.teamData, rules, false);
+        game.houseProduction = new HouseProduction(game);
+        game.aiTriggers = new AiTriggerSelection(game, lines, 0, !!gameOptions.basic?.ignoreGlobalAITriggers);
         return game;
     }
     private static setupGameTraits(game: Game, rules: Rules, gameMap: GameMap, alliances: Alliances, gameOpts: GameOpts, skipStalemate: boolean, speedCheat: any): void {

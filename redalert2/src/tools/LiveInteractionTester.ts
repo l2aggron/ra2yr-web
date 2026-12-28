@@ -856,7 +856,6 @@ export class LiveInteractionTester {
             gameOpts,
             gameModes,
             true,
-            {},
             undefined,
             speedCheat,
             debugBotIndex,

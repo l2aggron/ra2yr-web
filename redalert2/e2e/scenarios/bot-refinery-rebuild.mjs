@@ -1,11 +1,10 @@
 // Two bots lose every refinery at 0 credits; each must build a refinery again
 // and mine again (task bot-refinery-rebuild, yr-port 5.6d; AC-10..AC-13 of its
-// doc; SPEC-BOT-18..21 in kflow/specs/skirmish-bot.md).
+// doc; the economy rescue SPEC-SKAI-111..124 in kflow/specs/skirmish-ai.md).
 //
-// The cause it covers: a bot that lost its only refinery at 0 credits never
-// rebuilt it in bot-full-game runs 2 and 4. Its emergency sell counted a live
-// ore collector as income, its sell ladder held only luxury buildings an early
-// base does not own, and its unit queues drew the refinery's credits.
+// What it covers: a computer house without a working economy and without money
+// sells buildings from the last plan node back until it can pay for a refinery.
+// The scene was written for the Supalosa bot, which never rebuilt at 0 credits.
 //
 // The scene: the local player observes; two Brutal bots (default Americans
 // against Russians) on riverram.map at game speed 6 (60 ticks/s). The free
@@ -168,8 +167,8 @@ const stageLoss = (page, actOfSlot, every, timelineEvery) => page.evaluate(([act
             // finished from a queue that was running at the loss tick (one GGI
             // in the swap run of 2026-12-06) walked to the act-A Russians and
             // razed their base. A combat unit either bot gets after the loss
-            // is removed at once; the refinery hold keeps the bots from buying
-            // many of them anyway (SPEC-BOT-20).
+            // is removed at once; the house spends on the refinery first
+            // anyway (SPEC-SKAI-124).
             if (now > lossTick) {
                 for (const o of armyOf(p)) destroy(o);
             }

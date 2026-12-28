@@ -32,7 +32,7 @@ export class AiTriggerType {
     constructor(readonly id: string) {}
 
     /** 0x41F580 updates an existing line up to the first missing field. */
-    read(line: string, data: TeamData, rules: Rules): boolean {
+    read(line: string, data: TeamData, rules: Rules, campaign = true): boolean {
         const fields = strtok(line, ",");
         const lookupId = (text: string) => text.slice(0, 23).trim();
         const team = (text: string) => {
@@ -84,7 +84,7 @@ export class AiTriggerType {
         for (const type of [this.team1, this.team2]) {
             for (const entry of type?.taskForce?.entries ?? []) {
                 const member = rules.getObject(entry.typeName, entry.type) as TechnoRules;
-                this.techLevel = Math.max(this.techLevel, member.techLevel);
+                this.techLevel = Math.max(this.techLevel, !campaign && member.techLevel === -1 ? 11 : member.techLevel);
             }
         }
         return true;
@@ -110,7 +110,7 @@ export class AiTriggerType {
     }
 }
 
-export function readAiTriggers(ai: TeamIni | undefined, map: TeamIni, data: TeamData, rules: Rules): AiTriggerType[] {
+export function readAiTriggers(ai: TeamIni | undefined, map: TeamIni, data: TeamData, rules: Rules, campaign = true): AiTriggerType[] {
     const lines = new Map<string, AiTriggerType>();
     function read(ini: TeamIni | undefined, global: boolean) {
         for (const [id, value] of ini?.getSection?.("AITriggerTypes")?.entries ?? []) {
@@ -120,7 +120,7 @@ export function readAiTriggers(ai: TeamIni | undefined, map: TeamIni, data: Team
             lines.set(key, line);
             line.isGlobal = global;
             if (global) line.isEnabled = true;
-            line.read(value, data, rules);
+            line.read(value, data, rules, campaign);
         }
     }
     read(ai, true);
@@ -128,7 +128,7 @@ export function readAiTriggers(ai: TeamIni | undefined, map: TeamIni, data: Team
     const enable = map.getSection?.("AITriggerTypesEnable");
     for (const id of enable?.entries.keys() ?? []) {
         const line = lines.get(asciiLower(id));
-        if (line) line.isEnabled = iniReadBool(enable, id, false);
+        if (line) line.isEnabled = !campaign || iniReadBool(enable, id, false);
     }
     return [...lines.values()];
 }

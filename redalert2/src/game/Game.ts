@@ -1,3 +1,4 @@
+import { isRetailAiHouse } from './house/isRetailAiHouse';
 import { BunkerWallsEvent } from '@/game/event/BunkerWallsEvent';
 import { CloakSensorMap } from './player/CloakSensorMap';
 import { ConstructionWorker } from "./ConstructionWorker";
@@ -261,7 +262,14 @@ export class Game {
         // (GameFactory.createCampaignHouses, 0x500B40 c:217006); only a
         // session game takes the lobby money.
         if (!this.isCampaign) {
-            this.playerList.getAll().forEach((player: any) => (player.credits = this.gameOpts.credits));
+            for (const player of this.playerList.getAll()) {
+                player.credits = this.gameOpts.credits;
+                if (isRetailAiHouse(player, this)) {
+                    const bonus = this.rules.general.multiplayerAICM[player.difficultyIndex];
+                    player.credits += Math.round(player.credits * bonus * 0.01);
+                    player.hateUntil = this.currentTick + this.rules.general.aiHateDelays[player.difficultyIndex];
+                }
+            }
         }
         if (!this.isCampaign && this.rules.mpDialogSettings.alliesAllowed) {
             this.createInitialTeams();
@@ -723,7 +731,7 @@ export class Game {
             throw new Error(`Object ${obj.name}#${obj.id} has no limboData attached`);
         }
         obj.limboData = undefined;
-        this.doSpawnObject(obj, tile, !!limboData.keepRendered);
+        this.doSpawnObject(obj, tile, !!limboData.keepRendered, !!limboData.inTankBunker);
         const selection = this.getUnitSelection();
         if (limboData.selected && !skipSelection) {
             selection.addToSelection(obj);
@@ -732,7 +740,7 @@ export class Game {
             selection.addUnitsToGroup(limboData.controlGroup, [obj], false);
         }
     }
-    private doSpawnObject(obj: any, tile: any, alreadyInWorld: boolean = false) {
+    private doSpawnObject(obj: any, tile: any, alreadyInWorld: boolean = false, fromBunker = false) {
         obj.position.tile = tile;
         // Every Unlimbo reads the flag from the cell (0x6F6CA0, c:628158; SPEC-HSCN-72). A unit that
         // the map places outside the limits may walk in.
@@ -758,14 +766,19 @@ export class Game {
         if (obj.art.canHideThings) {
             this.map.tileOcclusion.addOccluder(obj);
         }
+        if (!fromBunker && obj.isTechno()) this.houseProduction?.trackForce(obj.owner, obj.rules, 1);
         obj.onSpawn(this);
         this.traits.filter(NotifySpawn).forEach((trait: NotifySpawn) => {
             trait[NotifySpawn.onSpawn](obj, this);
         });
-        if (this.houseProduction && obj.isBuilding() && obj.owner) this.houseProduction.recalculate(obj.owner);
+        if (this.houseProduction && obj.isBuilding() && obj.owner) {
+            this.houseProduction.trackBuilding(obj, true);
+            this.houseProduction.recalculate(obj.owner);
+        }
         this.events.dispatch(new ObjectSpawnEvent(obj));
     }
     private doUnspawnObject(obj: any, keepInWorld: boolean = false) {
+        if (obj.isTechno() && !obj.limboData?.inTankBunker) this.houseProduction?.trackForce(obj.owner, obj.rules, -1);
         const tile = obj.tile;
         if (!obj.isProjectile() && !obj.isDebris()) {
             this.map.tileOccupation.unoccupyTileRange(tile, obj);
@@ -785,7 +798,10 @@ export class Game {
         this.traits.filter(NotifyUnspawn).forEach((trait: NotifyUnspawn) => {
             trait[NotifyUnspawn.onUnspawn](obj, this);
         });
-        if (this.houseProduction && obj.isBuilding() && obj.owner) this.houseProduction.recalculate(obj.owner);
+        if (this.houseProduction && obj.isBuilding() && obj.owner) {
+            this.houseProduction.trackBuilding(obj, false);
+            this.houseProduction.recalculate(obj.owner);
+        }
         this.events.dispatch(new ObjectUnspawnEvent(obj));
     }
     /**
@@ -894,6 +910,7 @@ export class Game {
         }
         this.events.dispatch(new ObjectDestroyEvent(obj, killer, skipEvents));
         if (obj.isBuilding() && obj.rules.leaveRubble && obj.deathType !== DeathType.Temporal) {
+            this.houseProduction?.trackBuilding(obj, false);
             obj.owner.removeOwnedObject(obj);
             this.unitSelection.cleanupUnit(obj);
             const tiles = this.map.tileOccupation.calculateTilesForGameObject(obj.tile, obj);
@@ -917,6 +934,7 @@ export class Game {
                 throw new Error(`Object with ID "${obj.id}" should be in limbo but has no limboData`);
             }
             obj.owner.removeOwnedObject(obj);
+            if (obj.limboData.inTankBunker) this.houseProduction?.trackForce(obj.owner, obj.rules, -1);
             if (obj.limboData.keepRendered) {
                 // Kept in the world by limboObject, so nothing else will drop it.
                 this.world.removeObject(obj);
@@ -975,7 +993,13 @@ export class Game {
             oldOwner.removeOwnedObject(obj);
         }
         newOwner.addOwnedObject(obj);
+        if (oldOwner && oldOwner !== newOwner && obj.isTechno() && (obj.isSpawned || obj.limboData?.inTankBunker)) {
+            this.houseProduction?.trackForce(oldOwner, obj.rules, -1);
+            this.houseProduction?.trackForce(newOwner, obj.rules, 1);
+        }
         if (this.houseProduction && oldOwner && oldOwner !== newOwner && obj.isSpawned && obj.isBuilding()) {
+            // Capture (asm 135010-135088) changes ownership without either foundation call.
+            // Spacer bits stay with the previous house until a foundation update.
             this.houseProduction.recalculate(oldOwner);
             this.houseProduction.recalculate(newOwner);
         }
@@ -1049,6 +1073,10 @@ export class Game {
             HouseAngerTrait.makeEnemy(house, other, this, allied, false);
         }
     }
+    orderFireSale(house: Player): void {
+        if (!this.isCampaign && this.houseProduction) this.houseProduction.state(house).aiMode = 4;
+    }
+
     onAllianceChange(alliance: any, initiator: any, formed: boolean) {
         this.events.dispatch(new AllianceChangeEvent(alliance, formed ? AllianceEventType.Formed : AllianceEventType.Broken, initiator));
         this.traits.filter(NotifyAllianceChange).forEach((trait: NotifyAllianceChange) => {
@@ -1096,7 +1124,6 @@ export class Game {
             this.currentTick >= this.savourEndTick) {
             this.end();
         }
-        if (this.houseProduction) updateComputerHouses(this);
         // Retail LogicClass::Update 0x55AFB0 updates every house at the end of
         // the frame, after the object, locomotion and team loops
         // (asm:614110-614129). HouseClass::Update 0x4F8440 runs the defeat
@@ -1104,9 +1131,12 @@ export class Game {
         // (asm:443026-443100). SPEC-END-1. Where GameMode is 0 (a campaign)
         // the defeat check does not run (asm:443027-443037); a mission ends by
         // its triggers (queue row 1.5).
-        if (this.status !== GameStatus.Ended && this.currentTick !== 0 && !this.isCampaign) {
-            this.checkGameEndConditions();
+        const checkDefeat = this.status !== GameStatus.Ended && this.currentTick !== 0 && !this.isCampaign;
+        const beforeDefeat = checkDefeat && this.houseProduction ? this.getCombatants() : undefined;
+        if (this.houseProduction) {
+            updateComputerHouses(this, house => this.traits.get(HouseAngerTrait).updateHouse(house, this), checkDefeat);
         }
+        if (checkDefeat) this.checkGameEndConditions(beforeDefeat);
         this.currentTick++;
         this.currentTime += 1000 / GameSpeed.BASE_TICKS_PER_SECOND;
     }
@@ -1118,9 +1148,9 @@ export class Game {
     afterTick(action: AfterTickEntry['action'], kind: string, subject?: { id: number }) {
         this.afterTickCallbacks.push({ kind, subjectId: subject?.id ?? -1, action });
     }
-    checkGameEndConditions() {
-        const combatants = this.playerList.getCombatants();
-        this.updateDefeatedPlayers(combatants);
+    checkGameEndConditions(beforeDefeat?: Player[]) {
+        const combatants = beforeDefeat ?? this.playerList.getCombatants();
+        if (!beforeDefeat) this.updateDefeatedPlayers(combatants);
         if (this.resultFlagTick === undefined) {
             const decision = this.acceptDefeat();
             if (decision) {

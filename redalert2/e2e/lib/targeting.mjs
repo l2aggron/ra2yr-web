@@ -86,15 +86,9 @@ export const installProbe = (page, corridor = 20) => page.evaluate((length) => {
         hit(victim, attacker, damage = 20) {
             victim.healthTrait.inflictDamage(damage, { obj: attacker, weapon: attacker.primaryWeapon }, game);
         },
-        /**
-         * Order `units` through the hostile bot's OWN ActionsApi -- the object
-         * the built-in bot issues every order with (BotManager.init gives each
-         * bot one) -- so the order reaches the unit by the bot's route.
-         */
+        /** Issue the order as the hostile house through the normal queue. */
         botOrder(units, orderType, rx, ry) {
-            const bot = game.botManager?.bots?.get(enemy);
-            if (!bot?.actionsApi) throw new Error(`the hostile house ${enemy.name} has no running bot`);
-            bot.actionsApi.orderUnits(units.map((unit) => unit.id), orderType, rx, ry);
+            game.botManager.actionsFor(game, enemy).orderUnits(units.map(unit => unit.id), orderType, rx, ry);
         },
         /** Count every order that reaches `unit` from now on, whoever issued it. */
         countOrders(unit) {

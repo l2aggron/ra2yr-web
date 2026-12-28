@@ -266,6 +266,31 @@ class Suite(unittest.TestCase):
 
 
 class Runner(unittest.TestCase):
+    def test_huge_report_is_cut_and_the_verdicts_stay(self):
+        spec = importlib.util.spec_from_file_location("runner", ROOT / "lib/chunk_runner.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        dump = "  field: [Function: field],\n" * 100_000
+        out = f"{A}:\n{dump}(fail) big [1ms]\n\n{B}:\n(pass) small\nRan 2 tests across 2 files.\n"
+        failures = f'<failure message="{"x>" * 1_000_000}"/>', f"<failure>{'&lt;y ' * 1_000_000}<![CDATA[<b>]]></failure>"
+        case = '<testsuite file="{}" tests="1" failures="{}"><testcase name="t">{}</testcase></testsuite>'
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "1.log"
+            log.write_text(out, encoding="utf8")
+            lean = module.lean_output(log)
+            self.assertLess(len(lean), 20_000)
+            log.write_text("short", encoding="utf8")
+            self.assertEqual(module.lean_output(log), b"short")
+        for failure in failures:
+            xml = "<testsuites>" + case.format(A, 1, failure) + case.format(B, 0, "") + "</testsuites>"
+            small = module.lean_junit(xml)
+            self.assertLess(len(small), 1000)
+            result = dict(code=1, junit=small, timings={}, output=base64.b64encode(zlib.compress(lean)).decode())
+            verdicts = c.judge([A, B], result)
+            self.assertEqual((verdicts[A].fail, verdicts[A].kind, verdicts[B].kind), (1, "red", "ok"))
+            self.assertEqual(module.lean_junit(small), small)
+        self.assertIn("(fail) big", c.sections(c.output(result))[A])
+
     def test_protocol(self):
         root = Path(self.enterContext(workspace()))
         (root / "redalert2").mkdir()

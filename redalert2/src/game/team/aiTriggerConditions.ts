@@ -43,9 +43,10 @@ export function activeCount(house: Player | undefined, name: string | undefined,
 }
 
 /** FindFactory(1, 1, 0, house). The last zero skips CanBuild, including prerequisites. */
-function hasFactory(house: Player, kind: ObjectType, member: TechnoRules): boolean {
+export function hasFactory(house: Player, kind: ObjectType, member: TechnoRules): boolean {
     const naval = kind === ObjectType.Vehicle && !!member.naval;
-    const factory = kind === ObjectType.Infantry ? FactoryType.InfantryType
+    const factory = kind === ObjectType.Building ? FactoryType.BuildingType
+        : kind === ObjectType.Infantry ? FactoryType.InfantryType
         : kind === ObjectType.Aircraft ? FactoryType.AircraftType
         : naval ? FactoryType.NavalUnitType : FactoryType.UnitType;
     for (const obj of house.buildings) {
@@ -66,6 +67,7 @@ export function canField(game: Game, house: Player, type: TeamType): boolean {
     return type.taskForce.entries.every(entry => {
         const member = game.rules.getObject(entry.typeName, entry.type) as TechnoRules;
         if (hasFactory(house, entry.type, member)) return true;
+        if (!game.isCampaign) return false;
         return house.getOwnedObjectsByType(entry.type).some(object => {
             const obj = object as unknown as TeamMember;
             return obj.name === entry.typeName && obj.team?.type !== type && obj.owner === house
@@ -114,6 +116,7 @@ export function conditionMet(line: AiTriggerType, house: Player, enemy: Player |
     } else if (!enemy || (general.useMinDefenseRule && ctx.defenceTeams < general.minimumAIDefensiveTeams[house.difficultyIndex])) {
         return false;
     }
+    if (!game.isCampaign && !line.isForSkirmish) return false;
     if ((line.isGlobal && ctx.ignoreGlobal) || !line.isEnabled || line.enabled[ctx.difficulty] === false) return false;
     if (!line.owner || (line.owner !== "<all>" && rules.getCountryNames()[Number(house.country?.id)] !== line.owner)) return false;
     if (sides[line.side] !== undefined && sides[line.side] !== Number(house.country?.side)) return false;
