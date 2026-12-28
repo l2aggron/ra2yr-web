@@ -9,8 +9,8 @@ The theme throughout is *retail fidelity*: Yuri's Revenge rules keys that the
 Chrono Divide-lineage engine never parsed, and behaviours that diverged from what
 the retail binary actually does. Where a change cites an address
 (`SomeClass::Method @0x4711A0`), it was read out of a Ghidra decompile of the
-retail `gamemd.exe` rather than inferred — no retail code or data is included in
-this repository.
+retail `gamemd.exe` rather than inferred — no retail code is included,
+and tests quote short INI fragments.
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning is [semantic](https://semver.org/spec/v2.0.0.html).

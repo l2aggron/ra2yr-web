@@ -73,6 +73,7 @@ type DamageTarget = Pick<GameObject,
     "isBuilding" | "zone" | "onBridge" | "tileElevation"
 > & {
     rules: Pick<GameObjectRules, "armor" | "wall">;
+    // Only overlays have isBridge, and computeDamage calls it only after isOverlay().
     isBridge?(): boolean;
 };
 

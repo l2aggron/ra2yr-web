@@ -4,8 +4,8 @@ This repository is a derivative work. Everything below is vendored, bundled, or
 incorporated, with its licence and copyright as published by its author. Where a
 component declares no licence, that is stated plainly rather than guessed at.
 
-Modifications by this project are dated **2 August 2026** and are isolated to
-the commits after `c43e987`; reproduce the exact set with
+Modifications by this project are dated **2 August 2026**. We also changed
+`ra2cd.mix` on **28 December 2026**. All changes are in the commits after `c43e987`; reproduce the exact set with
 `git diff c43e987 HEAD --stat`.
 
 ---
@@ -81,7 +81,7 @@ with it.
 Run `scripts/setup.sh` with your own copy of Red Alert 2 + Yuri's Revenge
 ([Steam](https://store.steampowered.com/app/2229850/)).
 
-We set out to remove twelve Westwood files from `redalert2/public/res/ra2cd.mix`.
+We set out to remove twelve whole Westwood files from `redalert2/public/res/ra2cd.mix`.
 A filename hash error in `scripts/strip-retail-from-mix.py` missed two,
 `MAJOR.PCX` and `MPFREEFORALLMD.INI`. We removed both on 28 December 2026.
 Releases 0.2.0 to 0.7.1 still contain those two, and the repository history
@@ -91,6 +91,13 @@ still contains all twelve.
 Three of the 13 remaining members are Chrono Divide's edits of Westwood
 tables. They are `MPMODESCD.INI`, `UI.INI` and a map list based on `missions.pkt`.
 Their bytes differ from the retail files. Their licence is unsettled.
+
+Three nested archives in `ra2cd.mix` also contain 17 small pictures. Seven
+are 60x48 unit icons. Five of those share 84 to 95 percent of their pixels
+with Westwood's icons and are edited Westwood art. The other ten pictures
+are two sets of the same five 52x32 command bar buttons based on the retail
+button. All 17 remain in the archive. Their licence is unsettled. The byte
+check cannot detect edited files.
 
 Unit tests quote short INI fragments. The iOS app icon shows the game's
 faction emblems. Its origin is undocumented.

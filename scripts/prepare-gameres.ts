@@ -12,7 +12,7 @@
  * ffmpeg on PATH converts music and videos. Without it the import warns
  * and continues. Use --movies-only to add missing clips without
  * changing the seed manifest or other assets.
- * No game assets are committed to this repo — this script exists so a fresh
+ * The output is never committed — this script exists so a fresh
  * clone plus a legally-owned copy of the game can produce a working build.
  */
 import { execFileSync } from "node:child_process";

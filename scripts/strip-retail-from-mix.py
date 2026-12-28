@@ -74,13 +74,16 @@ def main(path: Path = MIX) -> int:
     kept, dropped = [], []
     for h, blob in members(original):
         if h in strip:
-            dropped.append((strip.pop(h), len(blob)))
+            dropped.append((strip[h], len(blob)))
         else:
             kept.append((h, blob))
     for name, size in dropped:
         print(f"  dropped {name:22} {size:6,}B")
 
+    removed = {name for name, _ in dropped}
     for name in strip.values():
+        if name in removed:
+            continue
         print(f"  not present {name}")
 
     rebuilt = build_mix(kept) if dropped else original

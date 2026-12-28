@@ -351,7 +351,7 @@ Two related gaps, stated rather than buried:
 - Vendored third-party components and their notices are listed in
   [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
-**No built binary is distributed here, and none will be.** GPL-3.0 §6's
+**No iOS build is distributed here.** GPL-3.0 §6's
 Installation Information requirement cannot be satisfied under iOS code signing,
 so this ships as source you build with your own signing identity.
 
@@ -436,7 +436,7 @@ It now contains 13 members and is 104,818 bytes long. On 28 December 2026
 we removed two retail files, `MAJOR.PCX` and `MPFREEFORALLMD.INI`. Releases
 0.2.0 to 0.7.1 still contain both. The history of this repository still contains
 them and the ten retail files that were removed earlier.
-See [Third-party notices](THIRD-PARTY-NOTICES.md) for the edited tables
+See [Third-party notices](THIRD-PARTY-NOTICES.md) for the edited tables and pictures
 and other material that remains.
 
 Upstream's `ini.mix` bundle was removed here after verifying the local

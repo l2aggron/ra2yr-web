@@ -37,7 +37,7 @@ class StripRetailTest(unittest.TestCase):
             path = Path(folder) / ARCHIVE.name
             original = ARCHIVE.read_bytes()
             path.write_bytes(strip.build_mix([
-                *strip.members(original), (0xC9993215, b"test"),
+                *strip.members(original), (0xC9993215, b"test"), (0xC9993215, b"again"),
             ]))
             for _ in range(2):
                 self.assertEqual(strip.main(path), 0)
