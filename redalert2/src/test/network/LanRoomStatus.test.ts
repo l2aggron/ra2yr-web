@@ -8,7 +8,7 @@ test('guest status follows links to the host and other guests, while host status
     const room = {
         isRoomActive: true, isHost: false, canStart: false, mesh: { isInRoom: true },
         members: [host, { ...peer, isSelf: true }, peer],
-        roomState: { gameOpts: { mapOfficial: true } },
+        roomState: { gameOpts: { mapOfficial: true, humanPlayers: [{ countryId: 0, teamId: 3 }], aiPlayers: [{ countryId: 1, teamId: 0 }] } },
     } as LanRoomSnapshot;
     const status = () => setup.describeCompactRoomState(room);
     expect(status()).toBe('All connected');
@@ -23,6 +23,9 @@ test('guest status follows links to the host and other guests, while host status
     expect(status()).toBe('Waiting for members to connect');
     room.roomState!.gameOpts.mapOfficial = false;
     expect(status()).toBe('Waiting for map sync');
+    room.roomState!.gameOpts.aiPlayers[0]!.teamId = 3;
+    expect(status()).toBe(setup.ONE_SIDE);
+    expect(setup.describeRoomTone(room)).toBe('warn');
     room.canStart = true;
     expect(status()).toBe('All connected');
     room.isRoomActive = false;

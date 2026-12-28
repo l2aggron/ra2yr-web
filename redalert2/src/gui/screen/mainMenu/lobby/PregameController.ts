@@ -1,5 +1,6 @@
 import { StorageKey } from '@/LocalPrefs';
 import { GameOpts, AiDifficulty } from '@/game/gameopts/GameOpts';
+import { meetsMinimumTeams } from '@/game/gameopts/meetsMinimumTeams';
 import {
     RANDOM_COUNTRY_ID,
     RANDOM_COLOR_ID,
@@ -234,20 +235,7 @@ export class PregameController {
     }
 
     meetsMinimumTeams(): boolean {
-        const gameOpts = this.requireGameOpts();
-        const allPlayers = [
-            ...gameOpts.humanPlayers,
-            ...gameOpts.aiPlayers,
-        ]
-            .filter(Boolean)
-            .filter((player: any) => player.countryId !== OBS_COUNTRY_ID);
-
-        if (!allPlayers.length) {
-            return false;
-        }
-
-        const firstTeamId = allPlayers[0].teamId;
-        return firstTeamId === NO_TEAM_ID || allPlayers.some((player: any) => player.teamId !== firstTeamId);
+        return meetsMinimumTeams(this.requireGameOpts());
     }
 
     updateSelfName(playerName: string): void {

@@ -1,6 +1,7 @@
 import { VirtualFile } from '@/data/vfs/VirtualFile';
 import { MapDigest } from '@/engine/MapDigest';
 import { GameOpts } from '@/game/gameopts/GameOpts';
+import { meetsMinimumTeams } from '@/game/gameopts/meetsMinimumTeams';
 import { NO_TEAM_ID, OBS_COUNTRY_ID, RANDOM_COLOR_ID, RANDOM_COUNTRY_ID, RANDOM_START_POS } from '@/game/gameopts/constants';
 import { SlotInfo, SlotType as NetSlotType } from '@/network/gameopt/SlotInfo';
 import { LanPeerIdentity } from '@/network/lan/LanQrPayload';
@@ -984,6 +985,9 @@ export class LanRoomSession {
         }
         const connectedMembers = this.lastMeshSnapshot.members.filter((member) => member.isSelf || member.status === 'connected');
         if (connectedMembers.length !== this.lastMeshSnapshot.members.length) {
+            return false;
+        }
+        if (!meetsMinimumTeams(this.roomState.gameOpts)) {
             return false;
         }
         if (!this.roomState.gameOpts.mapOfficial) {

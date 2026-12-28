@@ -1,3 +1,4 @@
+import { NO_TEAM_ID, OBS_COUNTRY_ID } from '@/game/gameopts/constants';
 import { describe, expect, test } from 'bun:test';
 import { LanMeshSession, LanMeshLogEntry } from '@/network/lan/LanMeshSession';
 import { LanRoomSession } from '@/network/lan/LanRoomSession';
@@ -247,7 +248,7 @@ describe('a peer is listed only after its hello matched', () => {
         room.roomState = {
             hostPeerId: self.id,
             humanAssignments: [{ peerId: self.id, slotIndex: 0, name: self.name }, { peerId: 'b', slotIndex: 1, name: 'B' }],
-            gameOpts: { mapOfficial: true },
+            gameOpts: { mapOfficial: true, humanPlayers: [{ countryId: 0, teamId: NO_TEAM_ID }, { countryId: 1, teamId: NO_TEAM_ID }], aiPlayers: [{ countryId: 2, teamId: 3 }] },
             mapTransferStateByPeerId: {},
         };
         const members = [{ ...self, isSelf: true, isDirect: true, status: 'self' }, { ...peer('b'), isSelf: false, isDirect: true, status: 'connected' }];
@@ -255,6 +256,15 @@ describe('a peer is listed only after its hello matched', () => {
         expect(room.canStart()).toBe(false);
         room.lastMeshSnapshot = { ...session.getSnapshot(), members, pendingPeerCount: 0 };
         expect(room.canStart()).toBe(true);
+        // Both players join the computer's team D: no hostile pair is left. An observer is no side.
+        const { humanPlayers } = room.roomState.gameOpts;
+        for (const player of humanPlayers) player.teamId = 3;
+        expect(room.canStart()).toBe(false);
+        expect(() => room.startGame(undefined)).toThrow('not ready');
+        humanPlayers[1].teamId = 0;
+        expect(room.canStart()).toBe(true);
+        humanPlayers[1].countryId = OBS_COUNTRY_ID;
+        expect(room.canStart()).toBe(false);
     });
 
     test('a mismatching hello never lists the joiner', async () => {

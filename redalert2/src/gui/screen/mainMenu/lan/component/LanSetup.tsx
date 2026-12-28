@@ -9,6 +9,7 @@ import { LanMeshSession, LanMeshSnapshot } from '@/network/lan/LanMeshSession';
 import { RoomCodeSession, untilRoomCodeState, type RoomCodeSnapshot } from '@/network/signalling/RoomCodeSession';
 import { RoomCodeChip, RoomCodeJoinPanel } from '@/gui/screen/mainMenu/lan/component/RoomCodePanels';
 import { LanRoomSession, LanRoomSnapshot } from '@/network/lan/LanRoomSession';
+import { meetsMinimumTeams } from '@/game/gameopts/meetsMinimumTeams';
 import { PregameController } from '@/gui/screen/mainMenu/lobby/PregameController';
 import { QrCodeCard } from '@/gui/screen/mainMenu/lan/component/QrCodeCard';
 import { QrScannerPanel } from '@/gui/screen/mainMenu/lan/component/QrScannerPanel';
@@ -84,6 +85,12 @@ function shouldSurfaceSystemLog(text: string): boolean {
     return /fail|error|not support|unsupport|unable|cannot|timed out|interrupt|disconnect|closed|denied|not allow|unrecogniz|exception/i.test(text);
 }
 
+export const ONE_SIDE = 'Every player is on one team';
+
+export function hasOneSide(roomSnapshot: LanRoomSnapshot): boolean {
+    return !!roomSnapshot.roomState && !meetsMinimumTeams(roomSnapshot.roomState.gameOpts);
+}
+
 // Only the host carries canStart; a guest reads the links of the members.
 function guestLinksUp(roomSnapshot: LanRoomSnapshot): boolean {
     return !roomSnapshot.isHost && roomSnapshot.isRoomActive
@@ -111,6 +118,9 @@ export function describeCompactRoomState(roomSnapshot: LanRoomSnapshot): string 
     }
     if (roomSnapshot.canStart) {
         return 'All connected';
+    }
+    if (hasOneSide(roomSnapshot)) {
+        return ONE_SIDE;
     }
     if (roomSnapshot.roomState && !roomSnapshot.roomState.gameOpts.mapOfficial) {
         return 'Waiting for map sync';

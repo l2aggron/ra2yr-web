@@ -1,7 +1,7 @@
 import { MainMenuScreen } from '@/gui/screen/mainMenu/MainMenuScreen';
 import { HtmlView } from '@/gui/jsx/HtmlView';
 import { jsx } from '@/gui/jsx/jsx';
-import { LanSetup } from '@/gui/screen/mainMenu/lan/component/LanSetup';
+import { hasOneSide, LanSetup, ONE_SIDE } from '@/gui/screen/mainMenu/lan/component/LanSetup';
 import { MusicType } from '@/engine/sound/Music';
 import { LanMatchSession } from '@/network/lan/LanMatchSession';
 import { LanMeshSession } from '@/network/lan/LanMeshSession';
@@ -373,7 +373,9 @@ export class LanSetupScreen extends MainMenuScreen {
             return;
         }
         if (!roomSnapshot.canStart) {
-            this.messageBoxApi.show('Some members have not finished connecting or syncing the map yet.');
+            this.messageBoxApi.show(hasOneSide(roomSnapshot)
+                ? ONE_SIDE
+                : 'Some members have not finished connecting or syncing the map yet.');
             return;
         }
         this.roomSession.startGame({
@@ -435,7 +437,7 @@ export class LanSetupScreen extends MainMenuScreen {
             tooltip: roomSnapshot.isHost
                 ? roomSnapshot.canStart
                     ? 'Broadcast the game start to all members'
-                    : 'Waiting for connections and map sync to finish'
+                    : hasOneSide(roomSnapshot) ? ONE_SIDE : 'Waiting for connections and map sync to finish'
                 : 'Only the host can start the game',
             disabled: !roomSnapshot.isHost || !roomSnapshot.canStart,
             onClick: () => {
