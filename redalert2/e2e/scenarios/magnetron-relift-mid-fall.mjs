@@ -13,11 +13,11 @@
 // Magnetron that dropped it (AC-6). This scenario is the one check that runs
 // the whole chain live: lift, Stop mid-air, re-attack while the release is
 // confirmed still falling, and watch every sample the rest of the way down.
-// [MagneticBeam]'s own travel/rearm time can outlast the fall itself
-// (measured ~40 vs ~27 ticks), so the re-attack's beam sometimes actually
-// connects a few ticks after touchdown rather than strictly mid-air; the
-// property this scenario exists to guard - never at rest on the Magnetron's
-// own cell - is checked across the whole watch either way.
+// The second beam connects only after touchdown: a falling victim is illegal for
+// the non-AA MagneticBeam (AC-6), so the order waits, and the Magnetron moves one
+// cell before it fires. Measured 2026-12-28 at speed 6: falling at tick 802, on the
+// ground by 823, lifted again by 906. The property this scenario guards - never at
+// rest on the Magnetron's own cell - is checked across the whole watch.
 import {
     ObjectType, spawnCast, castAttack, castStop, castSelect, markAction,
     revealCast, frameCast, caption,
@@ -74,11 +74,8 @@ export async function run({ page, config, expect, table, section, log }) {
     // Wait for the climb to reach its cruise height (jumpjetHeight, ~4.8 here
     // - it plateaus once arrived), not just a partial climb: measured live,
     // a Stop only slightly above the ground falls to elevation 0 in ~6 ticks,
-    // well under [MagneticBeam]'s own travel time (~13-15 ticks from this
-    // range) - so the second beam always arrives AFTER a low Stop's fall has
-    // already finished, hitting a landed vehicle instead of a falling one.
-    // Stopping near the top gives the fall (~27 ticks, measured) enough room
-    // for the second beam to land while the victim is still genuinely airborne.
+    // too short for a poll to catch the tank in the air. Stopping near the top
+    // leaves a fall long enough to issue the second order during it.
     let lifted = null;
     let previousElev = 0;
     for (let i = 0; i < LIFT_POLLS && !lifted; i++) {
@@ -117,13 +114,9 @@ export async function run({ page, config, expect, table, section, log }) {
 
     // The re-attack order the recorded replay's second beam corresponds to,
     // issued while the tank is confirmed still falling (the check above).
-    // [MagneticBeam]'s own travel/rearm time (measured ~40 ticks over this
-    // range) can outlast even a from-cruise-height fall (measured ~27 ticks),
-    // so the beam itself sometimes lands a handful of ticks AFTER touchdown
-    // rather than strictly mid-air; either way it is the same rapid
-    // re-engagement the replay reproduces, and the property that matters -
-    // never at rest on the Magnetron's own cell - is checked across the
-    // WHOLE watch below regardless of which tick the beam actually connects.
+    // AC-6 refuses the falling tank as a target, so the beam connects after
+    // touchdown (measured: ground by tick 823, lifted again by 906). The resting
+    // cell is checked across the WHOLE watch below, whatever the tick of the hit.
     section('the second hit, mid-fall');
     await caption(page, 'magnetron-relift-mid-fall\nthe beam re-engages the same tank moments after release (AC-1, AC-6)');
     const secondWeapon = await castAttack(page, 'lifter', 'victim');
