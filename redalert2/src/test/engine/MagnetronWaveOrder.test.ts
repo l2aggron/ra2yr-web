@@ -1,12 +1,17 @@
 import { expect, test } from 'bun:test';
 import * as THREE from 'three';
-import { MagnetronWaveRegistry } from '@/engine/renderable/fx/MagnetronWave';
+import { RenderableManager } from '@/engine/RenderableManager';
+(globalThis as any).window ??= globalThis;
+(globalThis as any).THREE ??= THREE;
+const { DamageSmokeFx } = await import('@/engine/renderable/fx/DamageSmokeFx');
+import { MAGNETIC_WAVE_Z_BIAS } from '@/engine/renderable/fx/MagneticWaveFx';
+import { MagnetronWaveRegistry, magnetronWaves } from '@/engine/renderable/fx/MagnetronWave';
 import { ShpRenderable } from '@/engine/renderable/ShpRenderable';
 import { LocomotorType } from '@/game/type/LocomotorType';
 import { Coords } from '@/game/Coords';
 
 function wave(registry: MagnetronWaveRegistry, key: number) {
-    const near = new THREE.Vector3(400, 0, key - 400);
+    const near = new THREE.Vector3(400, 1000, key - 400);
     const target = { obj: { isVehicle: () => true }, getWorldCoords: () => near };
     const firer = { isSpawned: true, attackTrait: { currentTarget: target } };
     const fx = registry.acquire(firer, target, new THREE.Vector3(), { value: 1 })!;
@@ -58,12 +63,12 @@ for (const lifted of [false, true]) {
         const body = unit(type, 499, lifted);
         const order = registry.drawSlot(body)!;
         expect(early.fx.get3DObject()!.renderOrder).toBe(0);
-        expect(early.mesh.renderOrder).toBe(6 + 999 / 4);
+        expect(early.mesh.renderOrder).toBe(6);
         expect(order - 0.125).toBeGreaterThan(early.mesh.renderOrder);
         expect(order).toBeLessThan(late.mesh.renderOrder);
         early.near.z++;
         early.fx.update(0);
-        expect(early.mesh.renderOrder).toBe(order);
+        expect(early.mesh.renderOrder).toBe(6);
         expect(registry.drawSlot(body)).toBeUndefined();
     });
 
@@ -105,4 +110,94 @@ test('AC-4/5/6 a faded sprite keeps its shadow slot and returns to the current b
     update();
     expect(mesh.renderOrder).toBe(2);
     expect(mesh.material).toMatchObject({ opacity: 0.5, transparent: true });
+});
+
+test('AC-8 disposing the match renderable manager releases its live band', () => {
+    const event = { unsubscribe() {} };
+    const manager = new RenderableManager({ onObjectSpawned: event, onObjectRemoved: event } as any,
+        { add() {}, remove() {}, onCameraUpdate: event } as any, {} as any, {} as any);
+    const { fx } = wave(magnetronWaves, 999);
+    try {
+        manager.addEffect(fx);
+        manager.dispose();
+        expect((magnetronWaves as any).live.size).toBe(0);
+    } finally {
+        fx.dispose();
+    }
+});
+
+test('AC-9 moving within a gap keeps the batch order and crossing bands swap ranks', () => {
+    const registry = new MagnetronWaveRegistry();
+    const a = wave(registry, 900);
+    const b = wave(registry, 1200);
+    const body = unit(LocomotorType.Jumpjet, 100);
+    const order = registry.drawSlot(body);
+    body.position.worldPosition.x += 50;
+    expect(registry.drawSlot(body)).toBe(order);
+    expect(order).toBe(6.5);
+    a.near.z += 400;
+    a.fx.update(0);
+    b.fx.update(0);
+    expect(a.fx.get3DObject()!.children.map(mesh => mesh.renderOrder)).toEqual([7, 7]);
+    expect(b.mesh.renderOrder).toBe(6);
+    expect(registry.drawSlot(body)).toBeUndefined();
+    body.position.worldPosition.y = 500;
+    expect(registry.drawSlot(body)).toBe(7.5);
+});
+
+test('AC-10 only a preceding wave above the body can change its material and order', () => {
+    const registry = new MagnetronWaveRegistry();
+    const a = wave(registry, 900);
+    const b = wave(registry, 1200);
+    const body = unit(LocomotorType.Jumpjet, 100);
+    const mesh = new THREE.Mesh();
+    const builder = { build: () => mesh, setForceTransparent: (v: boolean) => mesh.material.transparent = v };
+    a.near.y = 100 - MAGNETIC_WAVE_Z_BIAS;
+    registry.updateBodyOrder(body, undefined, [builder]);
+    expect(mesh.material.transparent).toBe(false);
+    expect(mesh.renderOrder).toBe(0);
+    b.near.y = 0;
+    body.position.worldPosition.y = 500;
+    expect(registry.drawSlot(body)).toBeUndefined();
+    b.near.y = 600;
+    expect(registry.drawSlot(body)).toBe(7.5);
+});
+
+test('AC-1/3 fractional heights round to whole leptons at ground and cruise', () => {
+    const registry = new MagnetronWaveRegistry();
+    wave(registry, 2000);
+    expect(registry.drawSlot(unit(LocomotorType.Aircraft, 0.4))).toBeUndefined();
+    expect(registry.drawSlot(unit(LocomotorType.Jumpjet, 499.6))).toBe(6.5);
+});
+
+test('AC-11 damage smoke follows the hull in the same frame in either update order', () => {
+    const body = unit(LocomotorType.Jumpjet, 100);
+    const hull = new THREE.Mesh();
+    const shp = { numImages: 4, height: 10, width: 10 };
+    const art = { getBool: () => false, getNumber: (_: string, value: number) => value, getNumberArray: () => [] };
+    Object.assign(body.rules, { damageSmokeOffset: new THREE.Vector3() });
+    // Avoid canvas conversion in Bun, but build the actual particle group.
+    const cache = DamageSmokeFx['textureCache'];
+    cache.set(shp, new THREE.Texture());
+    const smoke = new DamageSmokeFx(body, { art }, shp, {}, { value: 1 });
+    const builder = { build: () => hull, setForceTransparent() {} };
+    const update = () => magnetronWaves.updateBodyOrder(body, undefined, [builder]);
+    const { fx } = wave(magnetronWaves, 900);
+    try {
+        smoke.create3DObject();
+        const mesh = smoke.get3DObject()!;
+        smoke.update(1);
+        update();
+        expect(mesh.renderOrder).toBeGreaterThan(hull.renderOrder);
+        expect(mesh.renderOrder).toBeLessThan(7);
+        fx.dispose();
+        update();
+        smoke.update(2);
+        expect(mesh.renderOrder).toBe(0);
+    } finally {
+        fx.dispose();
+        smoke.dispose();
+        cache.get(shp)?.dispose();
+        cache.delete(shp);
+    }
 });

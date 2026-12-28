@@ -1,14 +1,38 @@
-// One lepton separates adjacent Air keys by more than both voxel pass offsets.
-// Top clears every map coordinate but stays below the overlays at 999995.
-export function airDrawSlot(layer: 'Wave', key: number): number;
-export function airDrawSlot(layer: 'Top' | 'Air', key: number, waveKeys: Iterable<number>): number | undefined;
-export function airDrawSlot(layer: 'Top' | 'Air' | 'Wave', key: number, waveKeys: Iterable<number> = []): number | undefined {
-    const order = 6 + key / 4;
-    if (layer === 'Wave') return order;
-    for (const near of waveKeys) {
-        if (layer === 'Top') return 999994;
-        // Equal keys include the wave's own victim, protected by its depth plane.
-        if (key > near) return order;
+const FIRST_WAVE = 6;
+
+interface Band {
+    readonly sortingOrigin: { x: number; y: number; z: number };
+}
+
+// Equal keys retain registration order, so each band still has its own rank.
+export function waveDrawSlot(band: Band, waves: Iterable<Band>): number {
+    const near = band.sortingOrigin;
+    const key = Math.round(near.x + near.z);
+    let rank = 0;
+    let before = true;
+    for (const wave of waves) {
+        if (wave === band) {
+            before = false;
+            continue;
+        }
+        const { x, z } = wave.sortingOrigin;
+        const other = Math.round(x + z);
+        if (other < key || (before && other === key)) rank++;
     }
-    return undefined;
+    return FIRST_WAVE + rank;
+}
+
+export function airDrawSlot(layer: 'Top' | 'Air', key: number, height: number,
+    waves: Iterable<Band>, bias: number): number | undefined {
+    let count = 0;
+    let exposed = false;
+    for (const wave of waves) {
+        const { x, y, z } = wave.sortingOrigin;
+        if (layer === 'Air' && key <= Math.round(x + z)) continue;
+        count++;
+        if (height < y + bias) exposed = true;
+    }
+    // Count every preceding band, even those already masked by depth.
+    // Half a slot leaves room for both voxel passes before the body.
+    return exposed ? FIRST_WAVE + count - 0.5 : undefined;
 }

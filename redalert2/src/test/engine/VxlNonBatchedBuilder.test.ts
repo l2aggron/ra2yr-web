@@ -32,8 +32,8 @@ test('AC-4/5 both voxel passes follow the wave and restore the latest bucket on 
         obj: { isVehicle: () => true }, getWorldCoords: () => new THREE.Vector3(400, 0, 599),
     }, new THREE.Vector3(), { value: 1 })!;
     update();
-    expect(mesh.children[0].renderOrder).toBe(256 - 0.125);
-    expect(mesh.renderOrder).toBe(256 - 0.0625);
+    expect(mesh.children[0].renderOrder).toBe(6.5 - 0.125);
+    expect(mesh.renderOrder).toBe(6.5 - 0.0625);
     expect(mesh.children[0].visible).toBe(true);
     fx.dispose();
     update();

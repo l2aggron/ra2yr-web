@@ -5,7 +5,7 @@ import { LocomotorType } from '@/game/type/LocomotorType';
 import { setBucketRenderOrder } from '../entity/unit/bridgeRenderOrder';
 import type { ShpRenderable } from '../ShpRenderable';
 import { airDrawSlot } from './airDrawSlot';
-import { MagneticWaveFx, MagneticWaveEndpoints, magneticWaveFits } from '@/engine/renderable/fx/MagneticWaveFx';
+import { MAGNETIC_WAVE_Z_BIAS, MagneticWaveFx, MagneticWaveEndpoints, magneticWaveFits } from '@/engine/renderable/fx/MagneticWaveFx';
 import { Vector2 } from '@/game/math/Vector2';
 import * as geometry from '@/game/math/geometry';
 import * as THREE from 'three';
@@ -43,8 +43,23 @@ export class MagnetronWaveRegistry {
     private live = new Set<MagneticWaveFx>();
     private bodyOrders = new WeakMap<object, number>();
 
-    *waveKeys(): Iterable<number> {
-        for (const wave of this.live) yield wave.nearKey;
+    private smokeMeshes = new WeakMap<object, Set<THREE.Object3D>>();
+    private smokeOrders = new WeakMap<object, number>();
+
+    trackSmoke(unit: object, mesh: THREE.Object3D): () => void {
+        let meshes = this.smokeMeshes.get(unit);
+        if (!meshes) this.smokeMeshes.set(unit, meshes = new Set());
+        meshes.add(mesh);
+        mesh.renderOrder = this.smokeOrders.get(unit) ?? 0;
+        return () => meshes.delete(mesh);
+    }
+
+    clear(): void {
+        // Disposal unregisters each band from both the live set and its firer.
+        for (const wave of this.live) wave.dispose();
+        this.bodyOrders = new WeakMap();
+        this.smokeOrders = new WeakMap();
+        this.smokeMeshes = new WeakMap();
     }
 
     drawSlot(unit: WaveUnit, occupation?: BridgeTileOccupation): number | undefined {
@@ -55,18 +70,18 @@ export class MagnetronWaveRegistry {
         const { x, y, z } = unit.position.worldPosition;
         const key = Math.round(x + z);
         // Rocket always draws in Air (0x663460), even at launch.
-        if (motor === LocomotorType.Missile) return airDrawSlot('Air', key, this.waveKeys());
+        if (motor === LocomotorType.Missile) return airDrawSlot('Air', key, y, this.live, MAGNETIC_WAVE_Z_BIAS);
         const tile = unit.tile;
         const deck = occupation?.getBridgeOnTile(tile)?.tileElevation;
         const ramp = tile.rampType ? rampHeightAt(x / Coords.LEPTONS_PER_TILE - tile.rx,
             z / Coords.LEPTONS_PER_TILE - tile.ry, tile.rampType) : 0;
         const surface = deck !== undefined && y >= Coords.tileHeightToWorld(tile.z + deck) ? deck : ramp;
-        const height = y - Coords.tileHeightToWorld(tile.z + surface);
+        const height = Math.round(y - Coords.tileHeightToWorld(tile.z + surface));
         if (height <= 0) return;
         // Fly (0x4CFCF0) leaves Ground directly for Top. Jumpjet (0x54B8D0)
         // uses its linked height, while MagnetizedTrait climbs to the raw type value.
         const cruise = lifted ? unit.rules.jumpjetHeight : Math.max(unit.rules.jumpjetHeight, Coords.tileHeightToWorld(2));
-        return airDrawSlot(motor === LocomotorType.Aircraft || height >= cruise ? 'Top' : 'Air', key, this.waveKeys());
+        return airDrawSlot(motor === LocomotorType.Aircraft || height >= cruise ? 'Top' : 'Air', key, y, this.live, MAGNETIC_WAVE_Z_BIAS);
     }
 
     updateBodyOrder(unit: WaveUnit, occupation: BridgeTileOccupation | undefined,
@@ -78,6 +93,11 @@ export class MagnetronWaveRegistry {
         if (order === this.bodyOrders.get(body) && !(bucketChanged && order !== undefined)) return;
         if (order === undefined) this.bodyOrders.delete(body);
         else this.bodyOrders.set(body, order);
+        // Smoke may update first, or attach after this body has already moved.
+        const smokeOrder = order === undefined ? 0 : order + 0.125;
+        if (order === undefined) this.smokeOrders.delete(unit);
+        else this.smokeOrders.set(unit, smokeOrder);
+        this.smokeMeshes.get(unit)?.forEach(mesh => mesh.renderOrder = smokeOrder);
         // Only the body moves. Its shadows and the unit's UI keep their own slots.
         for (const builder of voxels) {
             builder.setForceTransparent(order !== undefined);
@@ -126,7 +146,7 @@ export class MagnetronWaveRegistry {
         if (!initial || !magneticWaveFits(initial.near, initial.far)) {
             return undefined;
         }
-        const fx = new MagneticWaveFx(initial.near, initial.far, gameSpeed, link);
+        const fx = new MagneticWaveFx(initial.near, initial.far, gameSpeed, link, this.live);
         this.waves.set(firer, fx);
         this.live.add(fx);
         fx.setOnDispose(() => {

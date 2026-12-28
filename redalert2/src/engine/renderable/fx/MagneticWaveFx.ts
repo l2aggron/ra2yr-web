@@ -1,4 +1,4 @@
-import { airDrawSlot } from './airDrawSlot';
+import { waveDrawSlot } from './airDrawSlot';
 import { Coords } from '@/game/Coords';
 import { GameSpeed } from '@/game/GameSpeed';
 import * as THREE from 'three';
@@ -263,7 +263,7 @@ export class MagneticWaveFx {
      */
     constructor(nearPos: THREE.Vector3, farPos: THREE.Vector3, gameSpeed: {
         value: number;
-    }, link?: MagneticWaveLink) {
+    }, link?: MagneticWaveLink, private readonly bands: Iterable<MagneticWaveFx> = []) {
         this.nearPos = nearPos.clone();
         this.farPos = farPos.clone();
         this.farPos.y += FAR_END_LIFT;
@@ -305,11 +305,10 @@ export class MagneticWaveFx {
         return this.waveEc;
     }
 
-    get nearKey(): number {
+    get sortingOrigin(): Readonly<THREE.Vector3> {
         // Units can update before this effect. Use this frame's endpoint until
         // retraction freezes the geometry at its last drawn position.
-        const near = !this.ending && this.link?.alive() ? this.link.endpoints()?.near ?? this.nearPos : this.nearPos;
-        return Math.round(near.x + near.z);
+        return !this.ending && this.link?.alive() ? this.link.endpoints()?.near ?? this.nearPos : this.nearPos;
     }
 
     getProgress(): { head: number; tail: number } {
@@ -411,7 +410,7 @@ export class MagneticWaveFx {
         const group = new THREE.Group();
         // Two draws of the same quad and material: (1 + s) applied twice is the
         // gain retail applies once, without a float render target to square in.
-        const order = airDrawSlot('Wave', this.nearKey);
+        const order = waveDrawSlot(this, this.bands);
         for (let i = 0; i < 2; i++) {
             const mesh = new THREE.Mesh(geometry, material);
             mesh.renderOrder = order;
@@ -430,7 +429,7 @@ export class MagneticWaveFx {
             this.positions[3 * i + 2] = points[i].z;
         }
         if (this.group) {
-            const order = airDrawSlot('Wave', this.nearKey);
+            const order = waveDrawSlot(this, this.bands);
             for (const mesh of this.group.children) mesh.renderOrder = order;
             const geometry = (this.group.children[0] as THREE.Mesh).geometry;
             (geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;

@@ -1,3 +1,4 @@
+import { magnetronWaves } from './renderable/fx/MagnetronWave';
 import { OctreeContainer } from '@/engine/gfx/OctreeContainer';
 import { World } from '@/game/World';
 import { WorldScene } from '@/engine/renderable/WorldScene';
@@ -122,6 +123,7 @@ export class RenderableManager {
         this.worldScene.add(effect);
     }
     dispose(): void {
+        magnetronWaves.clear();
         this.worldScene.remove(this.container);
         this.container = undefined;
         this.worldScene.onCameraUpdate.unsubscribe(this.onCameraUpdate);
