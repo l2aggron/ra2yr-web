@@ -177,5 +177,6 @@ for (const stencil of [true, false]) test('the picture has the stencil and sampl
     expect(targets.length).toBe(1);
     expect(targets[0].stencilBuffer).toBe(stencil);
     expect(targets[0].samples).toBe(4);
+    expect([targets[0].resolveDepthBuffer, targets[0].resolveStencilBuffer]).toEqual([false, false]);
     pass.dispose();
 });

@@ -2,7 +2,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Coords } from '../../src/game/Coords.ts';
-import { ObjectType, spawnCast, revealCast, frameCast, markAction, caption, panTo } from '../lib/game.mjs';
+import { ObjectType, spawnCast, revealCast, revealMap, frameCast, markAction, caption, panTo } from '../lib/game.mjs';
 import { setUiScale } from '../lib/layout.mjs';
 import { probe, castInRect, coverMap, setZoom, canvasCentre, configureGrid } from '../lib/scroll-grid.mjs';
 
@@ -121,6 +121,8 @@ export async function run({ page, config, expect, log }) {
             const result = await page.evaluate(measure, 'mark');
             expect(result.hit && result.error <= 1, 'AC-15 centroid and pointer agree', { error: result.error, hit: result.hit });
             await writeFile(join(dir, `${dsf}-${zoom}.png`), Buffer.from(result.png, 'base64'));
+            // The same place as Scaled drew it before SPEC-PX-27: the zoom on the device grid, no filter.
+            await writeFile(join(dir, `${dsf}-${zoom}-grid.png`), Buffer.from(result.grid, 'base64'));
             if (zoom === 1) {
                 await caption(page, 'AC-11 Frame time over 120 synchronized draws per path');
                 const cost = await page.evaluate(measure, 'cost');
@@ -135,6 +137,27 @@ export async function run({ page, config, expect, log }) {
         const restored = await page.evaluate(measure, 'restore');
         expect(restored.lit && restored.over <= restored.bytes / 2000 && restored.worst <= 32,
             'AC-19 first restored frame matches within MSAA noise', restored);
+        await revealMap(page);
+        await setZoom(page, 1);
+        await caption(page, 'AC-12/14 Scaled: scroll and wheel over open ground');
+        await page.evaluate(async () => {
+            const { cameraPan } = window.__ra2debug.worldScene;
+            const from = cameraPan.getPan();
+            const start = performance.now();
+            for (let t = 0; t < 6000; t = performance.now() - start) {
+                const way = 900 * Math.sin(Math.PI * t / 6000);
+                cameraPan.setPan({ x: from.x - way, y: from.y + way / 2 });
+                await new Promise(requestAnimationFrame);
+            }
+            cameraPan.setPan(from);
+        });
+        await page.mouse.move(pointer.x, pointer.y);
+        for (let i = 1; i <= 12; i++) {
+            const wanted = (i <= 6 ? 10 + i : 22 - i) / 10;
+            await page.mouse.wheel(0, i <= 6 ? 120 : -120);
+            await page.waitForFunction(z => window.__ra2debug.worldScene.cameraZoom.getZoom() === z, wanted);
+            await page.waitForTimeout(350);
+        }
         const end = await probe(page, { op: 'state' });
         log(`Speed 6, ${end.tick - original.tick} ticks (simulation paused), ${(Date.now() - start) / 1000}s`);
     } finally {
@@ -271,7 +294,20 @@ async function measure(op) {
             const helper = d.worldInteraction.entityIntersectHelper.mapTileIntersectHelper;
             const wanted = helper.getTileCenterScreenPoint(tile, 0);
             const hit = helper.getTileAtScreenPoint(point, 0);
-            return { error: ratio * Math.hypot(point.x - wanted.x, point.y - wanted.y),
+            scene.remove(mark);
+            const Renderer = d.renderer.constructor;
+            const exact = Renderer.exactZoom;
+            const pan = w.cameraPan.getPan();
+            let grid;
+            try {
+                Renderer.exactZoom = false;
+                w.updateCamera(pan, Math.round(zoom * ratio * 15) / (ratio * 15));
+                grid = png(renderRect(), rect, { ...rect, x: 0, y: 0 });
+            } finally {
+                Renderer.exactZoom = exact;
+                w.updateCamera(pan, zoom);
+            }
+            return { grid, error: ratio * Math.hypot(point.x - wanted.x, point.y - wanted.y),
                 hit: hit?.rx === tile.rx && hit?.ry === tile.ry,
                 png: png(before, rect, { ...rect, x: 0, y: 0 }) };
         } finally {
