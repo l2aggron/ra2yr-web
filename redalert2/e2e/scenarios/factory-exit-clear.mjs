@@ -2,6 +2,7 @@
 import { markAction, revealCast, frameCast, caption, captionOff, despawnOwned, spawnCast } from '../lib/game.mjs';
 import { gameSpeedState } from '../lib/browser.mjs';
 
+export const staging = { free: 'The blocked gate test requires a Grizzly and a GI on the gate cell, inside the factory foundation.' };
 export const description = 'GAWEAP leaves a neighbour alone, then waits for a tank and a GI to clear its gate';
 
 export async function run({ page, config, expect, section, log }) {
