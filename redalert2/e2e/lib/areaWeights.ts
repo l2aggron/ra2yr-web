@@ -1,4 +1,4 @@
-// RGBA32F lookup for one axis: first source texel and three overlap fractions.
+// Reference area weights for one axis: first source texel and three overlap fractions.
 // A footprint at most two pixels wide can touch three texels at fractional phase.
 export function areaWeights(source: number, size: number, scale: number, offset = 0, taps = new Float32Array(size * 4)) {
     if (!(scale >= 1 && scale <= 2 && source >= size * scale + 2 * Math.abs(offset) - 1e-8)) {

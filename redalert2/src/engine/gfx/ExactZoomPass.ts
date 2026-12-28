@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { Coords } from '../../game/Coords';
-import { areaWeights } from './areaWeights';
 import type { SceneRect } from './Renderer';
 
 export function cleanZoom(zoom: number, ratio: number) {
@@ -45,58 +44,40 @@ export class ZoomProjection {
     }
 }
 
-class AxisLookup {
-    value: THREE.DataTexture | null = null;
-    private source = 0;
-    private scale = 0;
-    private offset = 0;
-    private taps = new Float32Array(0);
-
-    update(source: number, size: number, scale: number, offset: number) {
-        if (this.taps.length !== size * 4) {
-            this.value?.dispose();
-            this.taps = new Float32Array(size * 4);
-            this.value = new THREE.DataTexture(this.taps, size, 1, THREE.RGBAFormat, THREE.FloatType);
-        } else if (source === this.source && scale === this.scale && offset === this.offset) {
-            return;
-        }
-        areaWeights(source, size, scale, offset, this.taps);
-        this.value!.needsUpdate = true;
-        this.source = source;
-        this.scale = scale;
-        this.offset = offset;
-    }
-}
-
-function filter(xs: AxisLookup, ys: AxisLookup) {
+function filter() {
     return new THREE.ShaderMaterial({
-        uniforms: { source: { value: null }, xs, ys, origin: { value: new THREE.Vector2() } },
+        precision: 'highp',
+        uniforms: {
+            source: { value: null }, origin: { value: new THREE.Vector2() },
+            lo: { value: new THREE.Vector2() }, scale: { value: 1 },
+        },
         blending: THREE.NoBlending, depthTest: false, depthWrite: false, toneMapped: false,
         vertexShader: 'void main() { gl_Position = vec4(position.xy, 0., 1.); }',
         fragmentShader: `
-            uniform sampler2D source, xs, ys;
-            uniform vec2 origin;
+            uniform sampler2D source;
+            uniform vec2 origin, lo;
+            uniform float scale;
             void main() {
-                ivec2 p = ivec2(gl_FragCoord.xy - origin);
-                vec4 x = texelFetch(xs, ivec2(p.x, 0), 0);
-                vec4 y = texelFetch(ys, ivec2(p.y, 0), 0);
-                vec4 sum = vec4(0.);
-                for (int j = 0; j < 3; j++) {
-                    for (int i = 0; i < 3; i++) {
-                        float w = x[i+1] * y[j+1];
-                        if (w > 0.) sum += w * texelFetch(source, ivec2(x.x, y.x) + ivec2(i,j), 0);
-                    }
+                vec2 p = floor(gl_FragCoord.xy - origin);
+                vec2 l = lo + p * scale, o = floor(l);
+                vec2 w0 = 1. - (l - o), r = scale - w0;
+                vec2 w1 = min(r, vec2(1.)), w2 = max(r - 1., 0.);
+                vec2 a = w0 + w1, k = 1. / vec2(textureSize(source, 0));
+                vec2 q = (o + .5 + w1 / a) * k, e = (o + 2.5) * k;
+                vec4 s = a.x * a.y * textureLod(source, q, 0.);
+                if (w2.x > 1e-3) {
+                    s += w2.x * a.y * textureLod(source, vec2(e.x, q.y), 0.);
+                    if (w2.y > 1e-3) s += w2.x * w2.y * textureLod(source, e, 0.);
                 }
-                gl_FragColor = sum;
+                if (w2.y > 1e-3) s += a.x * w2.y * textureLod(source, vec2(q.x, e.y), 0.);
+                gl_FragColor = s / (scale * scale);
             }`,
     });
 }
 
 export class ExactZoomPass {
     private readonly projection = new ZoomProjection();
-    private readonly xs = new AxisLookup();
-    private readonly ys = new AxisLookup();
-    private readonly quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), filter(this.xs, this.ys));
+    private readonly quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), filter());
     private readonly screen = new THREE.Camera();
     private target?: THREE.WebGLRenderTarget;
 
@@ -117,7 +98,9 @@ export class ExactZoomPass {
         if (!this.target) {
             const gl = renderer.getContext();
             this.target = new THREE.WebGLRenderTarget(width, height, {
-                samples: gl.getParameter(gl.SAMPLES), colorSpace: renderer.outputColorSpace as THREE.ColorSpace, internalFormat: 'RGBA8',
+                // Resolve costs a third of the pass. Two samples change only model edges.
+                samples: Math.min(2, gl.getParameter(gl.SAMPLES)),
+                colorSpace: renderer.outputColorSpace as THREE.ColorSpace, internalFormat: 'RGBA8',
                 // The Magnetron's beam skips later hulls by stencil (SPEC-MAG-90).
                 stencilBuffer: gl.getContextAttributes()?.stencil,
                 // The filter reads colour only, and a D3D backend resolves stencil slowly.
@@ -131,9 +114,10 @@ export class ExactZoomPass {
         this.target.setSize(width, height);
         const x = phase(pan.x, clean, ratio, rect.width);
         const y = phase(pan.y, clean, ratio, rect.height);
-        this.xs.update(width, rect.width, scale, x);
-        this.ys.update(height, rect.height, scale, -y);
-        this.quad.material.uniforms.origin.value.set(rect.x, rect.y);
+        const { origin, lo, scale: factor } = this.quad.material.uniforms;
+        origin.value.set(rect.x, rect.y);
+        lo.value.set((width - rect.width * scale) / 2 + x, (height - rect.height * scale) / 2 - y);
+        factor.value = scale;
         try {
             renderer.setRenderTarget(this.target);
             renderer.clear();
@@ -148,8 +132,6 @@ export class ExactZoomPass {
 
     dispose() {
         this.target?.dispose();
-        this.xs.value?.dispose();
-        this.ys.value?.dispose();
         this.quad.geometry.dispose();
         this.quad.material.dispose();
     }

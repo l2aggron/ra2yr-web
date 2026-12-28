@@ -6,7 +6,7 @@ import { ObjectType, spawnCast, revealCast, revealMap, frameCast, markAction, ca
 import { setUiScale } from '../lib/layout.mjs';
 import { probe, castInRect, coverMap, setZoom, canvasCentre, configureGrid } from '../lib/scroll-grid.mjs';
 
-export const description = 'Scaled wheel, shroud, pan, pointer, wave and context restore (AC-11..19)';
+export const description = 'Scaled wheel, shroud, pan, pointer, wave, context restore, GPU cost, area filter and samples (AC-11..22)';
 export const frame = false;
 export const shell = false;
 
@@ -123,11 +123,21 @@ export async function run({ page, config, expect, log }) {
             await writeFile(join(dir, `${dsf}-${zoom}.png`), Buffer.from(result.png, 'base64'));
             // The same place as Scaled drew it before SPEC-PX-27: the zoom on the device grid, no filter.
             await writeFile(join(dir, `${dsf}-${zoom}-grid.png`), Buffer.from(result.grid, 'base64'));
+            await caption(page, `AC-21/22 Area average and sample count at zoom ${zoom}`);
+            const filter = await page.evaluate(measure, 'filter');
+            if (filter.direct) {
+                log(`AC-21/22 skipped at clean zoom ${zoom}`);
+            } else {
+                expect(filter.max <= 2, 'AC-21 RGB within two levels of the area average', filter);
+                expect(filter.samples === Math.min(2, filter.canvasSamples), 'AC-22 off-screen samples', filter);
+            }
             if (zoom === 1) {
-                await caption(page, 'AC-11 Frame time over 200 synchronized draws per path, taking turns');
+                await caption(page, 'AC-20 GPU time for 24 pairs of direct and filtered draws');
                 const cost = await page.evaluate(measure, 'cost');
                 log(JSON.stringify(cost));
                 await writeFile(join(dir, `${dsf}-cost.json`), JSON.stringify(cost, null, 2));
+                if (cost.unavailable) log('AC-20 was not measured: GPU timer unavailable');
+                else expect(cost.over <= 0.15 * cost.direct, 'AC-20 median GPU overhead at most 15%', cost);
                 await caption(page, 'AC-16 Ion blast wave over the tanks');
                 const wave = await page.evaluate(measure, 'wave');
                 expect(wave.changed > 0 && wave.error === 0, 'AC-16 visible wave without GL errors', wave);
@@ -208,37 +218,87 @@ async function measure(op) {
     }
 
 
-    return worldProbe({}, async ({ worldScene: w, scene, camera, gl, rect, ratio, zoom, renderRect }) => {
+    return worldProbe({}, async ({ worldScene: w, scene, camera, three, gl, rect, ratio, zoom, renderRect }) => {
+        if (op === 'filter') {
+            const { cleanZoom, phase } = await import('/src/engine/gfx/ExactZoomPass.ts');
+            const { areaWeights } = await import('/e2e/lib/areaWeights.ts');
+            const clean = cleanZoom(zoom, ratio);
+            const scale = clean / zoom;
+            if (scale <= 1 + 1e-6) return { direct: true };
+            const canvas = renderRect();
+            const target = d.renderer.exactPass.target;
+            const { width, height } = target;
+            const source = new Uint8Array(width * height * 4);
+            three.readRenderTargetPixels(target, 0, 0, width, height, source);
+            const xs = areaWeights(width, rect.width, scale, phase(w.drawnPan.x, clean, ratio, rect.width));
+            const ys = areaWeights(height, rect.height, scale, -phase(w.drawnPan.y, clean, ratio, rect.height));
+            let max = 0, count = 0;
+            for (let y = 0; y < ys.length; y += 4) for (let x = 0; x < xs.length; x += 4) {
+                for (let c = 0; c < 3; c++) {
+                    let sum = 0;
+                    for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) {
+                        const weight = xs[x + i + 1] * ys[y + j + 1];
+                        if (weight) sum += weight * source[4 * ((ys[y] + j) * width + xs[x] + i) + c];
+                    }
+                    const diff = Math.abs(canvas[y * rect.width + x + c] - Math.round(sum));
+                    if (diff) count++;
+                    max = Math.max(max, diff);
+                }
+            }
+            return { max, count, samples: target.samples, canvasSamples: gl.getParameter(gl.SAMPLES) };
+        }
         if (op === 'cost') {
+            const info = gl.getExtension('WEBGL_debug_renderer_info');
+            const gpu = gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+            const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
+            if (!ext) return { gpu, unavailable: true };
             const Renderer = d.renderer.constructor;
             const exact = Renderer.exactZoom;
             const pan = w.cameraPan.getPan();
-            // A long series slows down by itself: the same direct draw took 6.9 ms first and 17.4 ms
-            // after one more series (2026-12-28). So the two ways take turns, after a warm-up.
-            function time(filtered) {
+            async function time(filtered) {
                 Renderer.exactZoom = filtered;
                 w.updateCamera(pan, filtered ? zoom : Math.round(zoom * ratio * 15) / (ratio * 15));
                 renderRect(false);
-                gl.finish();
-                const start = performance.now();
-                for (let i = 0; i < 10; i++) {
-                    renderRect(false);
-                    gl.finish();
+                const query = gl.createQuery();
+                try {
+                    gl.beginQuery(ext.TIME_ELAPSED_EXT, query);
+                    try {
+                        for (let i = 0; i < 4; i++) renderRect(false);
+                    } finally {
+                        gl.endQuery(ext.TIME_ELAPSED_EXT);
+                    }
+                    gl.flush();
+                    for (let i = 0; i < 500; i++) {
+                        await new Promise(resolve => setTimeout(resolve, 2));
+                        if (gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) {
+                            return gl.getQueryParameter(query, gl.QUERY_RESULT) / 4e6;
+                        }
+                    }
+                    throw Error('AC-20 GPU timer timed out');
+                } finally {
+                    gl.deleteQuery(query);
                 }
-                return (performance.now() - start) / 10;
             }
-            function turns() {
-                for (let i = 0; i < 12; i++) time(i % 2 === 0);
-                const sum = { grid: 0, exact: 0 };
-                for (let i = 0; i < 20; i++) {
-                    const first = i % 2 === 0;
-                    for (const filtered of [first, !first]) sum[filtered ? 'exact' : 'grid'] += time(filtered) / 20;
-                }
-                return sum;
+            function median(values) {
+                values.sort((a, b) => a - b);
+                const mid = values.length / 2;
+                return (values[mid - 1] + values[mid]) / 2;
             }
             try {
-                const info = gl.getExtension('WEBGL_debug_renderer_info');
-                return { gpu: info && gl.getParameter(info.UNMASKED_RENDERER_WEBGL), frames: 200, meanMs: turns() };
+                const direct = [], filtered = [], diff = [];
+                for (let round = -2; diff.length < 24; round++) {
+                    if (round >= 48) throw Error('AC-20 too many disjoint GPU rounds');
+                    const first = round % 2 === 0;
+                    const a = await time(first);
+                    const b = await time(!first);
+                    if (gl.getParameter(ext.GPU_DISJOINT_EXT) || round < 0) continue;
+                    direct.push(first ? b : a);
+                    filtered.push(first ? a : b);
+                    diff.push(first ? a - b : b - a);
+                }
+                const over = median(diff);
+                return { gpu, direct: median(direct), filtered: median(filtered), over,
+                    q1: median(diff.slice(0, 12)), q3: median(diff.slice(12)) };
             } finally {
                 Renderer.exactZoom = exact;
                 w.updateCamera(pan, zoom);

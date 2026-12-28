@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { areaWeights } from '@/engine/gfx/areaWeights';
+import { areaWeights } from '../../../e2e/lib/areaWeights';
 
 test('area filter averages a checker and preserves clean pixels', () => {
     const checker = [0, 255, 0, 255, 0, 255, 0, 255, 0];
@@ -162,12 +162,13 @@ for (const samples of [null, 0, 4]) test('copy frame samples=' + samples, () => 
     ] : ['copy']);
 });
 
-for (const stencil of [true, false]) test('the picture has the stencil and samples of the canvas, stencil=' + stencil, () => {
+for (const [samples, expected] of [[4, 2], [0, 0]]) test('AC-22 canvas samples=' + samples, () => {
+    const stencil = samples > 0;
     // The Magnetron's beam skips later hulls by stencil (SPEC-MAG-90), in this picture too.
     const targets: THREE.WebGLRenderTarget[] = [];
     const renderer = {
         capabilities: { maxTextureSize: 4096 }, outputColorSpace: THREE.SRGBColorSpace,
-        getContext: () => ({ SAMPLES: 1, getParameter: () => 4, getContextAttributes: () => ({ stencil }) }),
+        getContext: () => ({ SAMPLES: 1, getParameter: () => samples, getContextAttributes: () => ({ stencil }) }),
         setRenderTarget: (target: THREE.WebGLRenderTarget | null) => { if (target) targets.push(target); },
         clear() {}, render() {}, setViewport() {},
     } as unknown as THREE.WebGLRenderer;
@@ -176,7 +177,7 @@ for (const stencil of [true, false]) test('the picture has the stencil and sampl
         new THREE.OrthographicCamera(), { x: 0, y: 0 }, 1.25);
     expect(targets.length).toBe(1);
     expect(targets[0].stencilBuffer).toBe(stencil);
-    expect(targets[0].samples).toBe(4);
+    expect(targets[0].samples).toBe(expected);
     expect([targets[0].resolveDepthBuffer, targets[0].resolveStencilBuffer]).toEqual([false, false]);
     pass.dispose();
 });
