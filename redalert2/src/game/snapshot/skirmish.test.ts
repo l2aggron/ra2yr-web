@@ -295,7 +295,7 @@ test.skipIf(!res.dir || !!process.env.SKIRMISH_CASE || !!phase || large)('AC-70 
         const screen = Object.assign(Object.create(GameScreen.prototype), {
             replay, gameAnimationLoop: {}, engineVersion: 'test', pausedAtSpeed, saveDigest: '00000000',
             missionTimer: { elapsed: () => 100 }, saveCamera: () => ({ x: 0, y: 0 }),
-            activeWorldScene: { cameraZoom: { getZoom: () => 1 } }, sidebarModel: { activeTabId: 0 },
+            activeWorldScene: { cameraZoom: { getRequestedZoom: () => 1 } }, sidebarModel: { activeTabId: 0 },
             inputLock: { isInputLocked: () => false },
         });
         const bytes = await screen.snapshotFile(game, queue, 'Lobby');
