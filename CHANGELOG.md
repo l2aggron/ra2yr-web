@@ -48,8 +48,10 @@ The longest entries, with retail addresses and measurements, are in
   not.
 - **Computer opponents in a skirmish are still the bot, not retail's AI.** The
   computer houses inside a mission do follow retail's teams and scripts.
-- **A room code needs a pairing server, and none is configured.** Without one the
-  code field is disabled. A match is set up with the pasted invite or the QR code.
+- **Play over the internet is not tested between two homes.** Room codes work through a
+  public pairing server, but it gives out no relay addresses yet. Two players behind
+  strict routers may not connect. The server accepts the game only from `localhost:4000`
+  and the iOS app.
 - **A save made during a match does not load in a build with another state
   version.** The save at the start of each mission does.
 - **The mission movies come from the import script.** The import inside the browser
@@ -102,8 +104,9 @@ The longest entries, with retail addresses and measurements, are in
 - **In fixed teams, a living ally takes over the army of a lost player.**
 - **Different builds, rules or mods cannot start a match together.** The room refuses
   them with a reason.
-- **Two players can pair by a six-character room code** where a pairing server is
-  configured. The pasted invite and the QR code still work without one.
+- **Two players pair by a six-character room code** through a public pairing server. The
+  address is in `config.ini`, and an empty one turns the codes off. The pasted invite and
+  the QR code work without a server.
 - **STUN and TURN servers can be set in `config.ini`.** A public STUN server is the
   default. Before, an invite carried only local network addresses.
 
@@ -233,6 +236,10 @@ The longest entries, with retail addresses and measurements, are in
 - **The bot reaches its superweapon and uses it**, and finds room for buildings in a
   dense base.
 - **Bot squads reach your base.** They used to circle on the way.
+- **Bot attacks come in full teams.** A team waits for its units, where it used to leave
+  early with less than half of them, and the free tanks at the base go with it.
+- **A bot plays at full strength in a match with an observer.** It took the observer for
+  an enemy, and its update failed hundreds of times a match.
 - **Bot difficulty changes the rate of fire.** A Brutal bot shoots faster and an Easy
   bot slower.
 
