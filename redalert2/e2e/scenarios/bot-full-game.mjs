@@ -20,7 +20,7 @@
 // (aimed or splash, as in ai-team-alliance), and its defeat.
 //
 // Phases, each captioned on the recording with the criteria in play:
-//   economy       ticks 0..5400: yard, refinery, two collectors, income  AC-3..AC-6
+//   economy       ticks 0..7200: yard, refinery, two collectors, income  AC-3..AC-6
 //   army          the factories produce                                  AC-7
 //   superweapons  from the first superweapon building                    AC-8 AC-18
 //   assault       from the first intrusion near an enemy yard            AC-9 AC-10 (AC-13)
@@ -28,7 +28,8 @@
 // AC-17 (lobby): the match carries the lobby's Superweapons option (E2E_BOT_SUPERWEAPONS).
 // AC-18 (per bot): a main superweapon within 15000 ticks of the first battle
 // lab stand that lasted 15000 ticks without a loss, judged when the bank held
-// 2500 credits in that window (botVerdicts.judgeMainSuperweapon).
+// 2500 credits in that window (botVerdicts.judgeMainSuperweapon). A base with no
+// site for it is reported, not judged: retail stops the same way on River Ram.
 // The verdict table (PASS / FAIL / UNJUDGED with the numbers, botVerdicts.mjs)
 // is printed and written as JSON to the output directory before the
 // expectations run; UNJUDGED is reported, never asserted.
@@ -218,7 +219,7 @@ export async function run({ page, config, expect, table, section, log }) {
         }
         const bots = Object.values(s.bots);
         let want = 0;
-        if (s.tick >= 5400) want = 1;
+        if (s.tick >= LIMITS.collectors) want = 1;
         if (bots.some((b) => Object.keys(b.swBuilt).length)) want = 2;
         if (bots.some((b) => b.intrusion)) want = 3;
         if (s.ended) want = 4;

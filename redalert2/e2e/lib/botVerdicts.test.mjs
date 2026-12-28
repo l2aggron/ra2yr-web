@@ -29,7 +29,7 @@ test('AC-3..AC-10: a bot that does everything in time passes, AC-8 waits for a s
 test('AC-3..AC-6: a silenced bot fails every economy deadline it outlived', () => {
     const silent = bot({ cyTick: null, firstRefineryTick: null, twoCollectorsTick: null,
         income: { base: 0, credited: 0, unloads: 0, firstTick: null } });
-    const v = judgeBot(silent, { lastTick: 6000 });
+    const v = judgeBot(silent, { lastTick: 7200 });
     for (const ac of ['AC-3', 'AC-4', 'AC-5', 'AC-6']) expect([ac, v[ac].verdict]).toEqual([ac, FAIL]);
 });
 
@@ -48,6 +48,11 @@ test('AC-3..AC-6: a deadline the run never reached is not judged', () => {
 
 test('AC-4: a refinery that comes after the limit fails', () => {
     expect(judgeBot(bot({ firstRefineryTick: 5401 }), { lastTick: 43200 })['AC-4'].verdict).toBe(FAIL);
+});
+
+test('AC-5: retail\'s latest second ore miner (6510) passes, one after 7200 fails', () => {
+    expect(judgeBot(bot({ twoCollectorsTick: 6510 }), { lastTick: 43200 })['AC-5'].verdict).toBe(PASS);
+    expect(judgeBot(bot({ twoCollectorsTick: 7201 }), { lastTick: 43200 })['AC-5'].verdict).toBe(FAIL);
 });
 
 test('AC-7: two combat types, or no side-exclusive one, fail a judged run and stay open in a short one', () => {
@@ -176,6 +181,15 @@ describe(`AC-18 (task bot-superweapon-tech, AC-6): a main superweapon within LIM
         expect(late.detail).toContain(`later: YAGNTC@${15540 + W + 1}`);
         // A defeat after the window closes the observation as the run's end does.
         expect(judgeBot({ ...yuri({ NATECH: 10000 }), defeatedTick: 10000 + W + 1000 }, { lastTick: 10000 + W + 1000 })['AC-18'].verdict).toBe(FAIL);
+    });
+
+    test('UNJUDGED: the base has no site for the main superweapon; only one built in the window counts', () => {
+        const judge = (swNoSite) => judgeBot({ ...yuri({ NATECH: 10000 }), swNoSite }, { lastTick: 43200 })['AC-18'];
+        const v = judge({ NAIRON: [10000 + W - 1, 10000 + W + 1] });
+        expect(v.verdict).toBe(UNJUDGED);
+        expect(v.detail).toContain(`NAIRON@${10000 + W - 1} built after NATECH@10000, but the base had no site`);
+        expect(judge({ NAIRON: [10000 + W + 1] }).verdict).toBe(FAIL);
+        expect(judge({ NAFLAK: [12000] }).verdict).toBe(FAIL);
     });
 
     test('UNJUDGED: no battle lab', () => {

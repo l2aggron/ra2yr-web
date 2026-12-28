@@ -16,7 +16,10 @@ export const UNJUDGED = 'UNJUDGED';
 /** The tick limits of the task doc's criteria. */
 export const LIMITS = {
     yard: 1800, // AC-3
-    economy: 5400, // AC-4, AC-5, AC-6
+    economy: 5400, // AC-4, AC-6
+    // AC-5. Retail's own second ore miner comes at 6060, 6080 and 6510 (Brutal, seed
+    // 12345; kflow/sources/retail-oracle-river-ram-2026-12-28.md).
+    collectors: 7200,
     swFire: 1500, // AC-8
     minCombatTypes: 3, // AC-7
     match: 43200, // the full match budget (12 min at speed 6): AC-7, AC-9, AC-10, AC-11
@@ -134,7 +137,9 @@ const standsOf = (bot, name, horizon) => {
  * with the reason otherwise: no lab, no stand of `LIMITS.mainSw` ticks (each
  * lost too early, or the last one younger at the end), or a bank under
  * `LIMITS.mainSwBank` for the whole window (a broke bot spends on survival, not
- * on a superweapon).
+ * on a superweapon), or a main superweapon built in the window and given back,
+ * because the base had no site for it (`bot.swNoSite`). Retail's computer stops
+ * the same way on River Ram.
  */
 export function judgeMainSuperweapon(bot, horizon) {
     const built = Object.entries(bot.swBuilt ?? {});
@@ -179,6 +184,12 @@ export function judgeMainSuperweapon(bot, horizon) {
     const samples = (bot.timeline ?? []).filter((row) => row.tick >= judged.from && row.tick <= windowEnd);
     const richest = samples.reduce((best, row) => (best === null || row.credits > best.credits ? row : best), null);
     const bank = richest ? `${richest.credits} credits at tick ${richest.tick}` : 'no timeline sample';
+    const noSite = Object.entries(bot.swNoSite ?? {})
+        .flatMap(([name, ticks]) => (MAIN_SW.includes(name) ? ticks.map((tick) => [name, tick]) : []))
+        .filter(([, tick]) => tick >= judged.from && tick <= windowEnd);
+    if (noSite.length) {
+        return { verdict: UNJUDGED, detail: `${list(noSite)} built after ${lab}, but the base had no site for it${earlier}${later}` };
+    }
     if (richest && richest.credits >= LIMITS.mainSwBank) {
         return { verdict: FAIL, detail: `no main superweapon within ${LIMITS.mainSw} ticks of ${lab} (window to ${windowEnd}), though the bank held ${bank}${earlier}${later}` };
     }
@@ -210,7 +221,7 @@ export function judgeBot(bot, { lastTick, budget = LIMITS.match, enemyYard = tru
     const out = {};
     out['AC-3'] = deadline(bot.cyTick, LIMITS.yard, lastTick, 'a construction yard', bot.defeatedTick);
     out['AC-4'] = deadline(bot.firstRefineryTick, LIMITS.economy, lastTick, 'a refinery', bot.defeatedTick);
-    out['AC-5'] = deadline(bot.twoCollectorsTick, LIMITS.economy, lastTick, 'two ore collectors', bot.defeatedTick);
+    out['AC-5'] = deadline(bot.twoCollectorsTick, LIMITS.collectors, lastTick, 'two ore collectors', bot.defeatedTick);
     out['AC-6'] = deadline(bot.income.firstTick, LIMITS.economy, lastTick, 'ore income', bot.defeatedTick);
     out['AC-6'].detail += `; income ${bot.income.base} base / ${bot.income.credited} credited in ${bot.income.unloads} unloads`;
     const combat = Object.entries(bot.produced).filter(([, p]) => p.combat);

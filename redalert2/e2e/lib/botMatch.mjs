@@ -274,6 +274,8 @@ export async function recheckFrame(page, { pad, padding }) {
  *       held any building of a name in swBuilt, and the sample where one stood
  *       again, null while none has), swReady [{ name, type, tick, lostTick }],
  *     swActivated [{ type, tick }],
+ *     swNoSite[name] = [ticks] (a finished superweapon building that the house gave
+ *       back, because `placeNode` refused it),
  *     intrusion { tick, unit, dist, yardOf } | null,
  *     structureHits { hits, hp, firstTick, last [rows] } on the strict rule (the
  *       attacker's own target, a hostile tapped bot's building), loose { hits, hp }
@@ -347,7 +349,7 @@ export const installBotTap = (page, { every = 30, radius = 15, timelineEvery = 6
             cyTick: null, hasYard: false, buildings: 0, maxBuildings: 0, types: {},
             refineries: 0, firstRefineryTick: null, collectors: 0, maxCollectors: 0, twoCollectorsTick: null,
             income: { base: 0, credited: 0, unloads: 0, firstTick: null }, credits: p.credits,
-            produced: {}, swBuilt: {}, swLost: {}, swReady: [], swActivated: [],
+            produced: {}, swBuilt: {}, swLost: {}, swNoSite: {}, swReady: [], swActivated: [],
             intrusion: null, structureHits: { hits: 0, hp: 0, firstTick: null, last: [], loose: { hits: 0, hp: 0 } },
             structureDamage: {}, unitDamage: { hits: 0, hp: 0 },
             allyAimed: { count: 0, hp: 0, rows: [] }, allySplash: { count: 0, hp: 0, rows: [] },
@@ -355,6 +357,28 @@ export const installBotTap = (page, { every = 30, radius = 15, timelineEvery = 6
         };
         rec.bots[p.name] = s;
         state.set(p, s);
+    }
+
+    // `updateBuilding` abandons a finished building only when its placement is refused.
+    // An abandon from outside it is the house saving money for a miner: not counted.
+    const production = game.houseProduction;
+    if (production) {
+        const { updateBuilding, abandon } = production;
+        let updating = null;
+        production.updateBuilding = function (building) {
+            updating = building;
+            try {
+                return updateBuilding.call(this, building);
+            } finally {
+                updating = null;
+            }
+        };
+        production.abandon = function (building, house) {
+            const item = this.item(building);
+            const s = state.get(house);
+            if (s && building === updating && item?.isComplete && item.rules.superWeapon) (s.swNoSite[item.rules.name] ??= []).push(game.currentTick);
+            return abandon.call(this, building, house);
+        };
     }
 
     const sample = () => {

@@ -787,13 +787,20 @@ export async function frameCast(page, keys = null, { padding = 0.85, extraTiles 
     // and below 1. Clamping on this side would floor the zoom at 1 and defeat the
     // whole point when the cast is too wide to fit at 1. The only ceiling applied
     // is `maxZoom`, and only above the product clamp does it need the free camera.
-    const zoom = await page.evaluate(([wanted, ceiling]) => {
+    const zoom = await page.evaluate(([wanted, ceiling, fit]) => {
         const debug = window.__ra2debug;
         if (ceiling > 2) debug.runtimeVars.freeCamera.value = true;
         const cameraZoom = debug.worldScene.cameraZoom;
         cameraZoom.setZoom(Math.min(wanted, ceiling));
-        return cameraZoom.getZoom();
-    }, [want, maxZoom]);
+        let got = cameraZoom.getZoom();
+        // setZoom rounds to the NEAREST grid step. Where that step is too near for the
+        // whole box, ask for less until a lower step takes or the zoom is at its floor.
+        for (let ask = wanted; got > fit && ask > 0.1; got = cameraZoom.getZoom()) {
+            ask *= 0.9;
+            cameraZoom.setZoom(ask);
+        }
+        return got;
+    }, [want, maxZoom, want / padding]);
 
     const centre = { rx: (box.minRx + box.maxRx + 1) / 2 - 0.5, ry: (box.minRy + box.maxRy + 1) / 2 - 0.5 };
     const framed = await panTo(page, centre);
