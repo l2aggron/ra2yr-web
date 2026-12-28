@@ -1,3 +1,4 @@
+import { MagnetizedTrait } from '@/game/gameobject/trait/MagnetizedTrait';
 import { expect, test } from 'bun:test';
 import '@/game/gameobject/trait/HarvesterTrait';
 import { ZoneType } from '@/game/gameobject/unit/ZoneType';
@@ -186,4 +187,26 @@ test('AC-8 a launched aircraft crashes even before lift-off, a missile on the ra
     fire();
     expect(gone).toEqual([missile]);
     expect([plane.disposed, plane.crashed, missile.disposed, air.isLaunchingMissiles()]).toEqual([undefined, true, true, false]);
+});
+
+test('Magnetron AC-7/8 crashes aircraft once and refills during the lift', () => {
+    const { target, planes, air, world } = carrier();
+    air.prepareLaunch(target, {}, world).isSpawned = true;
+    const lift = target.magnetizedTrait = new MagnetizedTrait();
+    lift.refresh(target, world, {});
+    expect(planes[0].crashed).toBe(true);
+    expect(planes[1].disposed).toBe(true);
+    air[NotifyTick.onTick](target, world);
+    expect(air.availableSpawns).toBe(2);
+    lift.refresh(target, world, {});
+    expect(air.availableSpawns).toBe(2);
+});
+
+test('Magnetron AC-9 a lifted carrier cannot launch', () => {
+    const { target, air, world } = carrier();
+    target.magnetizedTrait = new MagnetizedTrait();
+    target.magnetizedTrait.refresh(target, world, {});
+    air[NotifyTick.onTick](target, world);
+    expect(air.prepareLaunch(target, {}, world)).toBeUndefined();
+    expect(air.availableSpawns).toBe(2);
 });

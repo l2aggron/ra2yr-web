@@ -1,7 +1,8 @@
 import { NotifyTick } from './interface/NotifyTick';
 import { NotifyUnspawn } from './interface/NotifyUnspawn';
 import { Coords } from '@/game/Coords';
-import { ZoneType, getZoneType } from '@/game/gameobject/unit/ZoneType';
+import { deckBridgeOnTile, placeOnBridgeLevel } from '@/game/map/bridgeLevel';
+import { ZoneType } from '@/game/gameobject/unit/ZoneType';
 import { Vector2 } from '@/game/math/Vector2';
 import { RadialTileFinder } from '@/game/map/tileFinder/RadialTileFinder';
 import { SpeedType } from '@/game/type/SpeedType';
@@ -103,6 +104,12 @@ export class MagnetizedTrait {
         if (lifter) {
             lifter.magnetronVictim = gameObject;
         }
+        gameObject.airSpawnTrait?.releaseForErase(gameObject, game);
+        const host = gameObject.parasiteableTrait;
+        const parasite = host?.getParasite();
+        if (parasite && !parasite.isDestroyed && parasite.rules.naval) {
+            host.exitSuppressed(gameObject, game);
+        }
         this.game = game;
         this.lifter = lifter;
         this.victim = gameObject;
@@ -118,6 +125,7 @@ export class MagnetizedTrait {
             this.disabledAttack = true;
         }
         gameObject.zone = ZoneType.Air;
+        // tileElevation already includes the deck height (MoveTrait).
         gameObject.onBridge = false;
         // Airborne, but STILL occupying its cell. That is this engine's own
         // convention for a unit off the ground - JumpjetLocomotor never touches
@@ -180,6 +188,10 @@ export class MagnetizedTrait {
         }
         const half = Coords.LEPTONS_PER_TILE / 2;
         return new Vector2(found.rx * Coords.LEPTONS_PER_TILE + half, found.ry * Coords.LEPTONS_PER_TILE + half);
+    }
+
+    disablesAttack(): boolean {
+        return this.disabledAttack;
     }
 
     isActive(): boolean {
@@ -383,8 +395,16 @@ export class MagnetizedTrait {
             if (!this.crashRate) {
                 this.crashRate = gameObject.rules.jumpjetCrash;
             }
-            gameObject.position.tileElevation =
-                Math.max(0, current - Coords.worldToTileHeight(this.crashRate));
+            const next = current - Coords.worldToTileHeight(this.crashRate);
+            const tile = gameObject.tile;
+            const bridge = tile?.onBridgeLandType !== undefined
+                ? deckBridgeOnTile(this.game.map.tileOccupation, tile)
+                : undefined;
+            if (bridge && current >= bridge.tileElevation && next < bridge.tileElevation) {
+                this.land(gameObject, bridge);
+                return;
+            }
+            gameObject.position.tileElevation = Math.max(0, next);
             this.crashRate += CRASH_ACCELERATION;
             return;
         }
@@ -397,8 +417,8 @@ export class MagnetizedTrait {
      *
      * What the faller DOES is FallingDamageMultiplier x its strength (current
      * or type, per CurrentStrengthDamage - "the damage a dropped unit does will
-     * be based off of its current strength"), spent as an absolute-damage Crush
-     * bullet on the landing cell (SPEC-MAG-13); on clear ground it takes
+     * be based off of its current strength"), spent on the landing layer
+     * through Crush and C4 (0x746100, 0x41BC30); on clear ground it takes
      * nothing back (SPEC-MAG-21).
      *
      * What the faller TAKES is decided by the cell alone, never by a warhead:
@@ -414,11 +434,11 @@ export class MagnetizedTrait {
      * than through Warhead.inflictDamage on the faller, whose Verses could
      * zero it.
      */
-    private land(gameObject: any): void {
+    private land(gameObject: any, bridge?: { tileElevation: number }): void {
         const game = this.game;
         const lifter = this.lifter;
         this.reset(gameObject);
-        gameObject.zone = getZoneType(gameObject.tile.landType);
+        placeOnBridgeLevel(game.map, gameObject, gameObject.tile, bridge);
         // The cell was never given up (see refresh), so there is nothing to
         // reclaim here - only the zone goes back to the ground.
         game.map.technosByTile.updateObject(gameObject);
@@ -443,11 +463,8 @@ export class MagnetizedTrait {
      * The cell test of the Crashing handler 0x54CA90: a Unit or Building in
      * the cell blocks unconditionally, then IsCellOccupied 0x73F0A0 asks the
      * land's Cost for the faller's own SpeedType, with Wheel standing in for
-     * an aircraft. bridgeLevel is false on purpose: refresh() clears onBridge
-     * and land() reads tile.landType, so the faller comes down at ground level.
-     * Vehicles are named explicitly because Terrain.isBlockerObject never
-     * counts them; buildings, terrain objects and walls come out of the
-     * default blocker check.
+     * an aircraft. Retail reads the ground list even on a deck crossing,
+     * then checks the landing layer for vehicles (0x54CC96, 0x73F0A0).
      */
     private canRestOn(game: any, gameObject: any): boolean {
         const speedType = gameObject.isAircraft() ? SpeedType.Wheel : gameObject.rules.speedType;
@@ -458,9 +475,10 @@ export class MagnetizedTrait {
             return true;
         }
         const tile = gameObject.tile;
-        const passable = game.map.terrain.getPassableSpeed(tile, speedType, gameObject.isInfantry(), false) > 0;
+        const passable = game.map.terrain.getPassableSpeed(tile, speedType, gameObject.isInfantry(), gameObject.onBridge) > 0;
         const occupied = game.map.getGroundObjectsOnTile(tile).some((obj: any) => obj !== gameObject &&
-            !obj.isDestroyed && obj.isTechno() && (obj.isBuilding() || obj.isVehicle()));
+            !obj.isDestroyed && obj.isTechno() && (!obj.onBridge || gameObject.onBridge) &&
+            (obj.isBuilding() || obj.isVehicle()));
         return passable && !occupied;
     }
 
@@ -476,19 +494,8 @@ export class MagnetizedTrait {
         if (damage <= 0) {
             return;
         }
-        // One warhead for the whole landing, not one per victim.
-        const warhead = this.getCrushWarhead(game);
-        if (!warhead) {
-            return;
-        }
-        // Crush is absolute damage versus every armour, so the hit points go in
-        // raw - there is no verses table to scale them by. They are spent
-        // THROUGH the warhead rather than on the health trait because
-        // HealthTrait.inflictDamage only subtracts and dispatches: everything
-        // that kills - the infantry death types, a crashing airborne unit,
-        // destroyObject itself - lives on Warhead.inflictDamage. Handing the
-        // hit points straight to the health trait left a crushed tank standing
-        // on the field at 0 hit points (observed live at game speed 6).
+        let crush: Warhead | undefined;
+        let c4: Warhead | undefined;
         for (const crushed of game.map.getGroundObjectsOnTile(gameObject.tile)) {
             // Not the faller. The Magnetron is excluded as a belt-and-braces
             // guard only: the pull now ends on a FREE cell beside it
@@ -499,40 +506,40 @@ export class MagnetizedTrait {
                 crushed.isDestroyed || !crushed.healthTrait) {
                 continue;
             }
-            warhead.inflictDamage(damage, crushed, source, game, true);
+            const onDeck = crushed.isOverlay()
+                ? gameObject.tile.onBridgeLandType !== undefined && crushed.isBridge()
+                : !!crushed.onBridge;
+            if (onDeck !== gameObject.onBridge) {
+                continue;
+            }
+            const building = crushed.isBuilding();
+            // ceiling: keep a single Crush for vehicles under aircraft until
+            // a retail oracle scene measures the two radius-zero blasts.
+            const first = building && gameObject.isAircraft()
+                ? (c4 ??= this.landingWarhead(game, 'c4Warhead'))
+                : (crush ??= this.landingWarhead(game, 'crushWarhead'));
+            first?.inflictDamage(damage, crushed, source, game, true);
+            if (building && !crushed.isDestroyed) {
+                c4 ??= this.landingWarhead(game, 'c4Warhead');
+                c4?.inflictDamage(damage, crushed, source, game, true);
+            }
         }
     }
 
-    /**
-     * The warhead a landing is spent through: [CombatDamage] CrushWarhead,
-     * =Crush in stock rules - the same absolute-damage warhead a vehicle
-     * crushing infantry uses. Retail reads it from [CombatDamage], not
-     * [General], which is also where FallingDamageMultiplier and
-     * CurrentStrengthDamage live (rulesmd.ini:862-864).
-     *
-     * A missing rule is reported and the crush is skipped rather than fudged
-     * back onto the raw health trait: a half-working crush that damages but
-     * never kills is exactly the defect this path was written to fix.
-     */
-    private getCrushWarhead(game: any): any {
-        const name = game.rules.combatDamage.crushWarhead;
+    private landingWarhead(game: any, key: 'crushWarhead' | 'c4Warhead'): Warhead | undefined {
+        const name = game.rules.combatDamage[key];
         if (!name) {
-            console.error('[MagnetizedTrait] [CombatDamage] CrushWarhead is unset; the landing crushes nothing');
+            console.error(`[MagnetizedTrait] [CombatDamage] ${key} is unset`);
             return undefined;
         }
-        let rules: any;
         try {
-            rules = game.rules.getWarhead(name);
+            const rules = game.rules.getWarhead(name);
+            if (rules) return new Warhead(rules);
+            console.error(`[MagnetizedTrait] ${key} "${name}" resolved to no rules`);
         }
         catch (e) {
-            console.error(`[MagnetizedTrait] CrushWarhead "${name}" has no warhead rules; the landing crushes nothing`, e);
-            return undefined;
+            console.error(`[MagnetizedTrait] Invalid ${key} "${name}"`, e);
         }
-        if (!rules) {
-            console.error(`[MagnetizedTrait] CrushWarhead "${name}" resolved to no rules; the landing crushes nothing`);
-            return undefined;
-        }
-        return new Warhead(rules);
     }
 
     private reset(gameObject: any): void {

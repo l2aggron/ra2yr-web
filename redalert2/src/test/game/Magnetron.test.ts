@@ -7,7 +7,7 @@ import { UnitOrderTrait } from '@/game/gameobject/trait/UnitOrderTrait';
 import { GameSpeed } from '@/game/GameSpeed';
 import { MagnetizedTrait } from '@/game/gameobject/trait/MagnetizedTrait';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
-import { ZoneType } from '@/game/gameobject/unit/ZoneType';
+import { ZoneType, getZoneType } from '@/game/gameobject/unit/ZoneType';
 import { Coords } from '@/game/Coords';
 import { IniFile } from '@/data/IniFile';
 import { CombatDamageRules } from '@/game/rules/CombatDamageRules';
@@ -78,6 +78,7 @@ function fakeMap() {
         byTile,
         // What Warhead.detonate enumerates: the raw set, air and ground alike.
         getObjectsOnTile: (tile: any) => [...(byTile.get(tileKey(tile)) ?? [])],
+        getTileZone: (tile: any, base: boolean) => getZoneType(base ? tile.landType : (tile.onBridgeLandType ?? tile.landType)),
         getGroundObjectsOnTile: (tile: any) => (byTile.get(tileKey(tile)) ?? []).filter((obj: any) => obj.zone !== ZoneType.Air),
         isWithinHardBounds: () => true,
         tiles: { getByMapCoords: (rx: number, ry: number) => tileAt(rx, ry) },
@@ -85,7 +86,8 @@ function fakeMap() {
         // Land-aware the way [Water]/[Clear] speed tables are: water carries
         // only Hover/Float/Amphibious, land carries everything but Float.
         terrain: {
-            getPassableSpeed: (tile: any, speedType: SpeedType) => {
+            getPassableSpeed: (tile: any, speedType: SpeedType, _infantry: boolean, deck: boolean) => {
+                if (deck && tile.onBridgeLandType !== undefined) return 1;
                 // Winged flies over anything - which is exactly why retail
                 // asks Wheel for a dropped aircraft, not Winged.
                 if (speedType === SpeedType.Winged) {
@@ -116,7 +118,9 @@ function fakeMap() {
 
 // The crush warhead the landing spends its damage through. Absolute damage
 // against every armour, and PenetratesBunker the way stock [Crush] has it.
-const CRUSH_INI = new IniFile(`[Crush]
+const CRUSH_INI = new IniFile(`[Super]
+Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
+[Crush]
 InfDeath=4
 PenetratesBunker=yes
 Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
@@ -154,6 +158,7 @@ function fakeGame(overrides: {
         rules: {
             combatDamage: {
                 crushWarhead,
+                c4Warhead: 'Super',
                 fallingDamageMultiplier: overrides.fallingDamageMultiplier ?? 1,
                 currentStrengthDamage: overrides.currentStrengthDamage ?? true,
             },
@@ -1478,7 +1483,7 @@ describe('the faller fate follows the cell (SPEC-MAG-48..50, 52)', () => {
         trait.refresh(victim, game, lifter, lifter.weapon);
         stopAndDropOn(trait, victim, lifter, LandType.Clear);
 
-        expect(building.damage).toHaveLength(1);
+        expect(building.damage.map(hit => hit.amount)).toEqual([300, 300]);
         expect(building.damage[0].amount).toBe(300);
         expect(building.isDestroyed).toBe(false);
         expect(victim.isDestroyed).toBe(true);
@@ -1972,5 +1977,75 @@ describe('a falling victim is illegal for a non-AA weapon, even for the Magnetro
         // is no longer even read (WeaponTargeting reads the trait only).
         magnetron.magnetronVictim = victim;
         expect(targeting.canTarget(victim, context, alliances, false, false)).toBe(false);
+    });
+});
+
+describe('Magnetron lift interactions', () => {
+    test('AC-1/2 aircraft and vehicles strike buildings twice and vehicles once', () => {
+        for (const aircraft of [false, true]) {
+            for (const building of [false, true]) {
+                const game = fakeGame();
+                const victim = aircraft ? fakeAircraft({}) : fakeVictim();
+                const under = fakeBystander(1000, { building, vehicle: !building });
+                game.map.put(victim.tile, victim, under);
+                const names: string[] = [];
+                const resolve = game.rules.getWarhead;
+                game.rules.getWarhead = (name: string) => {
+                    names.push(name);
+                    return resolve(name);
+                };
+                const trait = new MagnetizedTrait();
+                trait.refresh(victim, game, undefined);
+                trait.letGo();
+                tick(trait, victim, 1);
+                expect(under.damage.map(hit => hit.amount)).toEqual(building ? [300, 300] : [300]);
+                expect(names).toEqual(building ? (aircraft ? ['Super'] : ['Crush', 'Super']) : ['Crush']);
+            }
+        }
+    });
+
+    function drop(height: number, occupants: any[] = [], fromDeck = false) {
+        const game = fakeGame();
+        const victim = fakeVictim();
+        victim.position.tileElevation = height;
+        victim.onBridge = fromDeck;
+        victim.tile.landType = occupants.length ? LandType.Clear : LandType.Water;
+        victim.tile.onBridgeLandType = LandType.Road;
+        game.map.tileOccupation.getBridgeOnTile = (tile: any) => tile.onBridgeLandType ? { tileElevation: 4 } : undefined;
+        game.map.put(victim.tile, victim, ...occupants);
+        const trait = new MagnetizedTrait();
+        trait.refresh(victim, game, undefined);
+        expect(victim.onBridge).toBe(false);
+        expect(victim.position.tileElevation).toBe(height);
+        if (fromDeck) {
+            victim.position.moveToLeptons({ x: 512, y: 512 });
+        }
+        trait.letGo();
+        tick(trait, victim, 400);
+        return victim;
+    }
+
+    test('AC-10/11/12 only a crossing from above lands on the deck', () => {
+        const off = drop(4, [], true);
+        expect([off.onBridge, off.position.tileElevation, off.isDestroyed]).toEqual([false, 0, false]);
+        const parked = Object.assign(fakeBystander(1000, { vehicle: true }), { onBridge: true });
+        const below = drop(3, [parked]);
+        expect(parked.damage).toHaveLength(0);
+        expect([below.onBridge, below.position.tileElevation, below.isDestroyed]).toEqual([false, 0, false]);
+        for (const height of [4, 6]) {
+            const landed = drop(height);
+            expect([landed.onBridge, landed.position.tileElevation, landed.zone, landed.isDestroyed])
+                .toEqual([true, 4, ZoneType.Ground, false]);
+        }
+    });
+
+    test('AC-13 either layer blocks a deck landing but only deck objects take damage', () => {
+        for (const kind of ['vehicle', 'building', 'deck']) {
+            const under = Object.assign(fakeBystander(1000, { vehicle: kind !== 'building', building: kind === 'building' }),
+                { onBridge: kind === 'deck' });
+            const victim = drop(5, [under]);
+            expect(victim.isDestroyed).toBe(true);
+            expect(under.damage).toHaveLength(kind === 'deck' ? 1 : 0);
+        }
     });
 });

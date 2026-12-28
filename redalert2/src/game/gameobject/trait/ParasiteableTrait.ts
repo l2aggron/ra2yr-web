@@ -182,7 +182,7 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
     // 0x4D740E and 0x6F4DA6, grinder 0x73A18D); the port does not. No stock effect:
     // the Naval branch never reads it, and a placed Squid is stunned 3 x 99 = 297
     // frames, past the 50. Upgrade path: arm the timer here if a mod shows a gap.
-    private exitSuppressed(host: any, gameState: any): void {
+    exitSuppressed(host: any, gameState: any): void {
         if (this.parasite.rules.naval) {
             const parasite = this.parasite;
             const weapon = this.parasiteWeapon;

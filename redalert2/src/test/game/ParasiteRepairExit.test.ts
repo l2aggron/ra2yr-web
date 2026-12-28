@@ -1,5 +1,6 @@
 // Settles the import order (MoveTask <-> harvester tasks form a cycle).
 import '@/game/gameobject/trait/HarvesterTrait';
+import { MagnetizedTrait } from '@/game/gameobject/trait/MagnetizedTrait';
 import { describe, expect, test } from 'bun:test';
 import { ParasiteableTrait } from '@/game/gameobject/trait/ParasiteableTrait';
 import { NotifyHeal } from '@/game/gameobject/trait/interface/NotifyHeal';
@@ -198,4 +199,16 @@ describe('repair exits a riding parasite as retail ExitUnit does', () => {
         expect(trait.getParasite()).toBeDefined();
         expect(destroyed.length + placed.length).toBe(0);
     });
+});
+
+test('Magnetron AC-3/4 ejects and stuns only a Naval parasite on capture', () => {
+    for (const naval of [false, true]) {
+        const { trait, host, parasite, placed, gameState } = setup({ naval });
+        host.parasiteableTrait = trait;
+        gameState.currentTick = 12;
+        new MagnetizedTrait().refresh(host, gameState, {});
+        expect(trait.getParasite()).toBe(naval ? undefined : parasite);
+        expect(placed).toHaveLength(naval ? 1 : 0);
+        expect(parasite.unitOrderTrait.paralyzedUntil).toBe(naval ? 192 : undefined);
+    }
 });

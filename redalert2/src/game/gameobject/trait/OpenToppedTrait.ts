@@ -73,7 +73,7 @@ export class OpenToppedTrait implements NotifyTick {
             return;
         }
         const canFire = !transport.isDestroyed && transport.isSpawned &&
-            !transport.attackTrait?.isDisabled() &&
+            (!transport.attackTrait?.isDisabled() || transport.magnetizedTrait?.disablesAttack()) &&
             !transport.warpedOutTrait?.isActive();
         const ordered = transport.attackTrait?.currentTarget?.obj;
         const damageMultiplier = game.rules.combatDamage.openToppedDamageMultiplier;

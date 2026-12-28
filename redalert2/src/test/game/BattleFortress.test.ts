@@ -1,3 +1,4 @@
+import { MagnetizedTrait } from '@/game/gameobject/trait/MagnetizedTrait';
 import { describe, expect, test } from 'bun:test';
 // Weapon sits in the task-module import cycle; HarvesterTrait first gives the app's load order.
 import '@/game/gameobject/trait/HarvesterTrait';
@@ -159,4 +160,19 @@ describe('OpenToppedTrait gunners', () => {
         expect(s.trait.getGunners()[0].weapon.rules.name).toBe('M60E');
         expect(s.trait.created).toHaveLength(2);
     });
+});
+
+test('Magnetron AC-5/6 gunners ignore only the lift disable', () => {
+    for (const cause of ['disabled', 'warp', 'lift']) {
+        const { game, transport, trait, tick } = scenario([passenger(1, 'M60', 10)]);
+        trait.scanned = [{ tile: {} }];
+        transport.attackTrait.disabled = cause === 'disabled';
+        transport.attackTrait.setDisabled = (value: boolean) => transport.attackTrait.disabled = value;
+        transport.warpedOutTrait = { isActive: () => cause === 'warp' };
+        transport.magnetizedTrait = new MagnetizedTrait();
+        transport.magnetizedTrait.refresh(transport, game, {});
+        tick(1);
+        expect(transport.attackTrait.isDisabled()).toBe(true);
+        expect(trait.created[0].shots).toHaveLength(cause === 'lift' ? 1 : 0);
+    }
 });

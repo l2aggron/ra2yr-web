@@ -280,6 +280,9 @@ export class AirSpawnTrait implements NotifyDestroy, NotifyOwnerChange, NotifySp
         }
     }
     prepareLaunch(launcher: any, target: any, world: any): any {
+        if (launcher.magnetizedTrait?.isActive()) {
+            return;
+        }
         if (this.storage.length > 0) {
             const spawn = this.storage[0];
             if (!spawn.ammo)

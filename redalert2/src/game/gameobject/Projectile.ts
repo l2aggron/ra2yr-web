@@ -1036,12 +1036,8 @@ export class Projectile extends GameObject {
             shouldDetonate = false;
             const lifter = this.fromObject?.tankBunkerTrait ? this.effectSource : this.fromObject;
             if (lifter && !lifter.isDestroyed) {
-                // Retail releases the firer's CURRENT victim before it even
-                // tests the new target for capture (`if (firer->LocomotorTarget)
-                // ReleaseLocomotor()` at BulletClass::Detonate 0x4690B0:227-229)
-                // - so a beam that lands on a target the capture gate below
-                // refuses (already held or falling) still frees the old victim
-                // on this same hit, not a tick late through shouldLetGo().
+                // BulletClass::Detonate 0x4694F3 releases the previous victim
+                // only for a different target, before checking capture eligibility.
                 const previous = lifter.magnetronVictim;
                 if (previous && previous !== targetObj) {
                     previous.magnetizedTrait?.letGo();
