@@ -46,6 +46,7 @@ test('mode switches preserve the request and steps respect bounds', () => {
         renderer.setPixelRatio(1.25);
         zoom.reset();
         expect(zoom.getZoom()).toBe(19 / 18.75);
+        expect(zoom.getRequestedZoom()).toBe(1);
         renderer.setPixelRatio(1.25, true);
         zoom.refresh();
         expect(zoom.getZoom()).toBe(1);
@@ -71,6 +72,12 @@ test('mode switches preserve the request and steps respect bounds', () => {
     } finally {
         renderer.setPixelRatio(ratio, exact);
     }
+});
+
+// The ratios Chromium reports for 120 % and 160 %: zoom 1 is on the grid and draws direct.
+for (const r of [1.2, 1.2000000476837158, 1.6, 1.600000023841858, 2]) test('no filter at zoom 1, ratio ' + r, () => {
+    expect(cleanZoom(1, r)).toBeLessThanOrEqual(1 + 1e-6);
+    expect(cleanZoom(1.01, r)).toBeGreaterThan(1.01);
 });
 
 test('tile corners and pixel footprints agree on both axes', () => {

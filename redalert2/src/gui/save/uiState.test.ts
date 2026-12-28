@@ -44,7 +44,7 @@ function fixture(status = QueueStatus.Ready) {
 test('screen R7 captures the destination and action 46 lock independently', () => {
     for (const inputLocked of [false, true]) {
         const state = capture({ elapsed: () => saved.timerMs }, () => saved.camera,
-            { getZoom: () => saved.zoom }, { activeTabId: saved.tab }, { isInputLocked: () => inputLocked }, 4);
+            { getRequestedZoom: () => saved.zoom }, { activeTabId: saved.tab }, { isInputLocked: () => inputLocked }, 4);
         expect(state).toEqual({ ...saved, inputLocked });
     }
 });

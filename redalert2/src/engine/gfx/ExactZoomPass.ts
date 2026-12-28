@@ -5,7 +5,8 @@ import type { SceneRect } from './Renderer';
 
 export function cleanZoom(zoom: number, ratio: number) {
     const grid = ratio * Coords.ISO_TILE_SIZE / 2;
-    return Math.ceil(zoom * grid - 1e-8) / grid;
+    // Relative slack: Chromium reports 1.2000000476837158 for 120 %, and zoom 1 is on the grid there.
+    return Math.ceil(zoom * grid * (1 - 1e-6)) / grid;
 }
 
 export function extent(size: number, scale: number) {

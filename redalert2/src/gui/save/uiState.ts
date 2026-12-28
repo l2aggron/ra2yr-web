@@ -16,10 +16,10 @@ export interface UiState {
 }
 
 export function capture(timer: Pick<MissionTimer, 'elapsed'>, saveCamera: () => UiState['camera'],
-    zoom: Pick<CameraZoom, 'getZoom'>, sidebar: Pick<SidebarModel, 'activeTabId'>,
+    zoom: Pick<CameraZoom, 'getRequestedZoom'>, sidebar: Pick<SidebarModel, 'activeTabId'>,
     interaction: Pick<WorldInteraction, 'isInputLocked'>, speed: number): UiState {
     return {
-        timerMs: timer.elapsed(), camera: saveCamera(), zoom: zoom.getZoom(),
+        timerMs: timer.elapsed(), camera: saveCamera(), zoom: zoom.getRequestedZoom(),
         tab: sidebar.activeTabId, inputLocked: interaction.isInputLocked(), speed,
     };
 }

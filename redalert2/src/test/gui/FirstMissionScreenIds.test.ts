@@ -56,7 +56,7 @@ test("campaign screen AC-32 restores action 46 while a pan is in flight", async 
     const source = fixture();
     source.fire(46);
     source.world.setScriptedPanning(true);
-    const state = capture({ elapsed: () => 42 }, () => ({ x: 3, y: 2 }), { getZoom: () => 1 },
+    const state = capture({ elapsed: () => 42 }, () => ({ x: 3, y: 2 }), { getRequestedZoom: () => 1 },
         source.sidebar, source.world, 4);
     const loaded = fixture();
     const player = { powerTrait: { power: 0, drain: 0 }, production: { getAllQueues: () => [] } };

@@ -84,6 +84,10 @@ export class CameraZoom {
     getZoom(): number {
         return this.zoom;
     }
+    /** The zoom before the Native grid moved it; saves keep this one, so a load in the other mode starts right. */
+    getRequestedZoom(): number {
+        return this.requested;
+    }
     setMinZoom(minZoom: number): void {
         this.minZoom = Math.min(1, Math.max(0.1, minZoom));
         if (this.zoom < this.minZoom) {
