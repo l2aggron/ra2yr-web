@@ -1,4 +1,15 @@
-"""Run one snapshot on whichever guarded hosts have room for the next chunk."""
+"""Run one snapshot on whichever guarded hosts have room for the next chunk.
+
+no flag     every file, the landing verdict; exact inputs that are already green answer at once
+--quick     while you edit: the affected files of at most SECONDS, edited tests, the typecheck
+--affected  every affected file, slow ones included
+--train     one full run for HEAD plus the named branches
+--release   every file, always run, on a tree without edits
+--report    what the selector chose in past full runs, and every red it missed
+
+Exit 0 green, 1 red, 2 refused, 3 incomplete, 75 the same inputs run elsewhere now.
+Rules: kflow/specs/test-selection.md.
+"""
 import argparse
 import base64
 from collections import Counter, namedtuple
@@ -18,6 +29,9 @@ import xml.etree.ElementTree as ET
 import zlib
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from lib import test_select as select
+
 spec = importlib.util.spec_from_file_location("hermes", HERE / "hermes-test.py")
 helper = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(helper)
@@ -25,7 +39,7 @@ git = helper.git
 BOOT = "import sys,json;p=json.loads(sys.stdin.buffer.readline());exec(p['code'])"
 GUARD = "python ~/.local/bin/fleet-resource-guard.py"
 TYPE = "typecheck:entry"
-TEST = re.compile(r"(\.test|\.spec|_test|_spec)\.[cm]?[jt]sx?$")
+TEST = select.TEST
 HEAVY = r"createHeadlessGame|gameres|readRetail|retailMap|umd|smd|\.mix\b"
 Verdict = namedtuple("Verdict", "passed skip fail kind")
 Chunk = namedtuple("Chunk", "kind files workers seconds mb limit", defaults=[600])
@@ -259,6 +273,9 @@ class Remote:
     def query(self, attempt):
         return self.request("query", attempt)
 
+    def env(self):
+        return (self.request("env", 0) or {}).get("env")
+
 
 def simulate(hosts, pending, history, heavy):
     budgets = {name: host.budget() for name, host in hosts.items()}
@@ -281,7 +298,7 @@ def simulate(hosts, pending, history, heavy):
     return 0
 
 
-def schedule(hosts, files, heavy, history, folder, path, full, wait, clock=time.monotonic, sleep=None):
+def schedule(hosts, files, heavy, history, folder, path, full, wait, clock=time.monotonic, sleep=None, details=None):
     pending = set(files)
     if full:
         pending.add(TYPE)
@@ -293,6 +310,7 @@ def schedule(hosts, files, heavy, history, folder, path, full, wait, clock=time.
     lost, busy = Counter(), Counter()
     attempt = 0
     types = None
+    used, passed = {}, {}
     failed = False
 
     def finalize(f, verdict):
@@ -307,6 +325,8 @@ def schedule(hosts, files, heavy, history, folder, path, full, wait, clock=time.
 
     def finish(name, chunk, result, budget, number):
         nonlocal types, failed
+        env = result.get("env")
+        used[name] = env if used.get(name, env) == env else None
         text = output(result)
         (folder / f"{number}-{name}.log").write_text(text, encoding="utf8")
         # The peak is sampled once a second: a shorter run gave 8 MB (2026-12-26). No number is better.
@@ -347,6 +367,8 @@ def schedule(hosts, files, heavy, history, folder, path, full, wait, clock=time.
                     pending.add(f)
                     continue
                 finalize(f, v)
+                if v.kind == "ok" and env:
+                    passed[f] = time.time(), name, env
                 if v.fail:
                     lines = parts.get(f, text).splitlines()
                     marks = [i for i, line in enumerate(lines) if "(fail)" in line]
@@ -464,6 +486,8 @@ def schedule(hosts, files, heavy, history, folder, path, full, wait, clock=time.
     print(totals(ledger), f"| {len(ledger)} of {len(files)} files, each once")
     print("typecheck errors:", types if types is not None else "not run")
     print(f"wall {clock()-start:.1f}s", *(f"{h} busy {busy[h]:.1f}s" for h in hosts), "logs", folder)
+    if details is not None:
+        details.update(ledger=ledger, types=types, hosts=used, passed=passed)
     if pending or flight or set(ledger) != set(files):
         print("INCOMPLETE pending", sorted(pending), "unknown", flight)
         return 3
@@ -475,14 +499,31 @@ def totals(ledger):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--host", action="extend", nargs="+", choices=["laptop", "hermes"])
     parser.add_argument("--wait", type=float, default=60)
     parser.add_argument("--seed-timings", nargs=2, metavar=("FILE", "HOST"))
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--quick", nargs="?", const=2, type=float, metavar="SECONDS")
+    modes.add_argument("--affected", action="store_true")
+    modes.add_argument("--train", nargs="+", metavar="BRANCH")
+    modes.add_argument("--release", action="store_true")
+    modes.add_argument("--report", action="store_true")
     parser.add_argument("files", nargs="*")
     args = parser.parse_args()
+    signal = args.quick is not None or args.affected
+    if (signal or args.train or args.release or args.report) and (args.files or args.seed_timings):
+        parser.error("mode excludes FILES and --seed-timings")
     path = Path(git("rev-parse", "--git-common-dir")).resolve() / "test-chunks-history.json"
+    root = path.parent / "test-registry"
+    if args.report:
+        if args.dry_run:
+            select.report(select.load(root, readonly=True)["runs"])
+        else:
+            with select.locked(root):
+                select.report(select.load(root)["runs"])
+        return 0
     history = json.loads(path.read_bytes()) if path.exists() else {}
     if args.seed_timings:
         seed, host = args.seed_timings
@@ -494,7 +535,17 @@ def main():
         parser.error("--wait must be positive")
     sys.stdout.reconfigure(encoding="utf-8")  # an excerpt of a failure holds characters that cp1252 lacks
     os.chdir(git("rev-parse", "--show-toplevel"))
+    changes = {}
     sha = helper.snapshot()
+    if (args.train or args.release) and select.suite_key(select.tree(sha)) != select.suite_key(select.tree("HEAD")):
+        print("Train refused: dirty tree" if args.train else "Release refused: dirty tree")
+        return 2
+    if args.train:
+        try:
+            sha, changes = select.train(git, args.train)
+        except (ValueError, subprocess.CalledProcessError) as exc:
+            print("Train refused:", exc)
+            return 2
     files = {f.removeprefix("redalert2/") for f in git("ls-tree", "-rz", "--name-only", sha, "--",
                                                        "redalert2").split("\0") if TEST.search(f)}
     if args.files:
@@ -511,11 +562,42 @@ def main():
     heavy = {f.removeprefix(sha + ":redalert2/") for f in grep.stdout.decode().split("\0")}
     run = uuid.uuid4().hex
     hosts = {name: Remote(name, sha, run) for name in args.host or ["laptop", "hermes"]}
-    if args.dry_run:
-        return simulate(hosts, files if args.files else files | {TYPE}, history, heavy)
-    folder = Path(tempfile.gettempdir()) / ("test-chunks-" + Path.cwd().name) / run
-    folder.mkdir(parents=True)
-    return schedule(hosts, files, heavy, history, folder, path, not args.files, args.wait * 60)
+    prepared = select.prepare(root, sha, files, hosts, args)
+    if isinstance(prepared, int):
+        return prepared
+    key, prints, selected, new, claim = prepared
+    try:
+        seconds = {f: min(estimate(f, h, history, heavy)[1] for h in hosts) for f in files}
+        if signal:
+            files = select.signal(files, selected, new, prints, seconds, args.quick)
+        if args.dry_run:
+            return simulate(hosts, files if args.files else files | {TYPE}, history, heavy)
+        folder = Path(tempfile.gettempdir()) / ("test-chunks-" + Path.cwd().name) / run
+        folder.mkdir(parents=True)
+        mode = next((m for m in ("train", "release", "affected", "files") if getattr(args, m)),
+                    "quick" if signal else "full")
+        (folder / "snapshot.txt").write_text(
+            f"sha {sha}\nkey {key}\nmode {mode}\nbranches {' '.join(changes)}\n", encoding="utf8")
+        details = {}
+        start = time.monotonic()
+        code = schedule(hosts, files, heavy, history, folder, path, not args.files, args.wait * 60, details=details)
+        record = None
+        if not (signal or args.files):
+            record = dict(at=time.time(), sha=sha, key=key, code=code, totals=totals(details["ledger"]),
+                          release=args.release, folder=str(folder), wall=time.monotonic()-start)
+        try:
+            select.record(root, key, prints, selected, seconds, changes, details, record)
+        except Exception as exc:
+            print("Registry update failed:", repr(exc))
+        return code
+    finally:
+        if claim:
+            try:
+                claim.close()
+            except OSError as exc:
+                print("Registry release failed:", repr(exc))
+        if signal:
+            print("SIGNAL ONLY - no landing verdict")
 
 
 if __name__ == "__main__":

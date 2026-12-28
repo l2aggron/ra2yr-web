@@ -1,5 +1,6 @@
 """Sent over stdin so the checkout can still be on the previous snapshot."""
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -106,8 +107,32 @@ def rss(group):
     return total * os.sysconf("SC_PAGE_SIZE") / 2**20
 
 
+def environment(root, bun):
+    try:
+        version = subprocess.check_output(bun + ["--version"], stdin=subprocess.DEVNULL,
+                                          stderr=subprocess.PIPE, timeout=10).strip()
+        if not version:
+            return None
+        digest = hashlib.sha256(sys.platform.encode() + b"\0" + version)
+        for name in ("gameres-export", "kflow/sources/gamemd-decompile/cache"):
+            for path in sorted((root / name).rglob("*")):
+                if path.is_file():
+                    digest.update(f"\0{path.relative_to(root).as_posix()}\0{path.stat().st_size}".encode())
+        return digest.hexdigest()
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        print("Environment unavailable:", repr(exc), file=sys.stderr)
+        return None
+
+
 def main(packet, stdin, stdout):
     root = Path(packet["checkout"]).expanduser().resolve()
+    def command():
+        bun = packet["bun"]
+        return [os.path.expandvars(os.path.expanduser(bun))] if isinstance(bun, str) else bun
+
+    if packet["mode"] == "env":
+        print("RESULT", json.dumps(dict(state="done", env=environment(root, command()))), file=stdout, flush=True)
+        return 0
     base = root / ".git/test-chunks"
     folder = base / packet["run"]
     folder.mkdir(parents=True, exist_ok=True)
@@ -169,11 +194,9 @@ def main(packet, stdin, stdout):
 
     for target in (listen, beats):
         threading.Thread(target=target, daemon=True).start()
-    bun = packet["bun"]
-    if isinstance(bun, str):
-        bun = [os.path.expandvars(os.path.expanduser(bun))]
-        if not WIN:  # a test starts `bun` by name
-            os.environ["PATH"] = os.path.dirname(bun[0]) + os.pathsep + os.environ["PATH"]
+    bun = command()
+    if not WIN and isinstance(packet["bun"], str):  # a test starts `bun` by name
+        os.environ["PATH"] = os.path.dirname(bun[0]) + os.pathsep + os.environ["PATH"]
     log = state.with_suffix(".log")
     peak = 0
 
@@ -263,7 +286,7 @@ def main(packet, stdin, stdout):
                 return 1
             if code == 75 and REFUSAL.search(output.decode(errors="replace")):
                 return defer("hermes guard")
-            result = save("done", code=code, seconds=seconds, peak_mb=peak or None,
+            result = save("done", code=code, seconds=seconds, peak_mb=peak or None, env=environment(root, bun),
                           junit=xml.read_text(encoding="utf8") if xml.exists() else "",
                           timings=json.loads(timings.read_bytes()) if timings.exists() else {},
                           output=base64.b64encode(zlib.compress(output)).decode())
