@@ -2,7 +2,7 @@ import { BotContext, GameApi, GameObjectData, MapApi, PathNode, PlayerData, Size
 import { calculateConnectedSectorIds, SectorCache } from "./map/sector";
 import { GlobalThreat } from "./threat/threat";
 import { calculateGlobalThreat } from "./threat/threatCalculator";
-import { calculateAreaVisibility, getPointTowardsOtherPoint } from "./map/map";
+import { calculateAreaVisibility, getEnemyStartLocations, getPointTowardsOtherPoint } from "./map/map";
 import { Circle, Quadtree } from "@timohausmann/quadtree-ts";
 import { ScoutingManager } from "./common/scout";
 import { getDiagonalMapBounds, IncrementalGridCache } from "./map/incrementalGridCache";
@@ -284,18 +284,17 @@ export class MatchAwarenessImpl implements MatchAwareness {
         // Update rally point every few ticks.
         if (game.getCurrentTick() >= this.lastRallyPointUpdateAt + RALLY_POINT_UPDATE_INTERVAL_TICKS) {
             this.lastRallyPointUpdateAt = game.getCurrentTick();
-            const enemyPlayers = game
-                .getPlayers()
-                .filter((p) => p !== playerData.name && !game.areAlliedPlayers(playerData.name, p));
-            const enemy = game.getPlayerData(enemyPlayers[0]);
-            this.mainRallyPoint = getPointTowardsOtherPoint(
-                game,
-                playerData.startLocation,
-                enemy.startLocation,
-                10,
-                10,
-                0,
-            );
+            const enemyStart = getEnemyStartLocations(game, playerData.name)[0];
+            if (enemyStart) {
+                this.mainRallyPoint = getPointTowardsOtherPoint(
+                    game,
+                    playerData.startLocation,
+                    enemyStart,
+                    10,
+                    10,
+                    0,
+                );
+            }
         }
 
         // Decide to expand or not

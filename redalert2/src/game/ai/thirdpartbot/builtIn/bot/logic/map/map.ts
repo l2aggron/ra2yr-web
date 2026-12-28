@@ -26,6 +26,19 @@ export function calculateAreaVisibility(
     return { visibleTiles, validTiles, clearTiles };
 }
 
+/**
+ * SPEC-BOT-34: the start locations of the enemies still in the match. `getPlayers()` also lists observers, which have
+ * no start location, and beaten players.
+ */
+export function getEnemyStartLocations(gameApi: GameApi, playerName: string): Vector2[] {
+    return gameApi
+        .getPlayers()
+        .filter((name) => name !== playerName && !gameApi.areAlliedPlayers(playerName, name))
+        .map((name) => gameApi.getPlayerData(name))
+        .filter((player) => player.isCombatant && !!player.startLocation)
+        .map((player) => player.startLocation);
+}
+
 export function getPointTowardsOtherPoint(
     gameApi: GameApi,
     startLocation: Vector2,

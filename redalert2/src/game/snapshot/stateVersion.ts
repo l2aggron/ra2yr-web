@@ -20,4 +20,5 @@
 // 36: players store the yard edge and paradrops launch loaded mission planes.
 // 37: MoveTask drops the forceMove option.
 // 38: buildings remember if they have changed owners for crew ejection.
-export const STATE_VERSION = 38;
+// 39: an attack wave drops its shrinking unit count and remembers if it takes free fighters.
+export const STATE_VERSION = 39;

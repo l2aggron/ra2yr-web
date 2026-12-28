@@ -1,8 +1,9 @@
-import { FactoryType, GameApi, ObjectType, PlayerData, UnitData, Vector2 } from "../../../../game-api";
+import { FactoryType, GameApi, MovementZone, ObjectType, PlayerData, UnitData, Vector2 } from "../../../../game-api";
 import { CombatSquad } from "./squads/combatSquad";
-import { Mission, MissionAction, disbandMission, noop, requestUnits } from "../mission";
+import { Mission, MissionAction, disbandMission, noop, requestSpecificUnits, requestUnits } from "../mission";
 import { MatchAwareness } from "../../awareness";
 import { MissionController } from "../missionController";
+import { isBaseUnderAttack } from "./defenceMission";
 import { RetreatMission } from "./retreatMission";
 import { DebugLogger, isOwnedByNeutral, maxBy } from "../../common/utils";
 import { manageMoveMicro } from "./squads/common";
@@ -40,8 +41,8 @@ const REINFORCE_PRIORITY = 0.75;
 
 const ATTACK_MISSION_PRIORITY_RAMP = 1.01;
 const ATTACK_MISSION_MAX_PRIORITY = 50;
-// While preparing the squad, how many ticks to wait before dropping one unit from the desired squad size. If the squad size drops below the minimum, the attack mission is aborted.
-const REQUESTED_UNIT_COUNT_DECAY_TICKS = 120;
+// A wave takes the free fighters within this many cells of its rally point along (SPEC-BOT-33).
+const JOIN_RADIUS = 35;
 
 /**
  * A mission that tries to attack a certain area.
@@ -53,8 +54,6 @@ export class AttackMission extends Mission<AttackFailReason> {
     private hasPickedNewTarget: boolean = false;
 
     private state: AttackMissionState = AttackMissionState.Preparing;
-    private requestedUnitCount: number;
-    private lastRequestedUnitCountDecayAt: number | null = null;
     private preparingSinceTick: number | null = null;
     private lastReinforceRequestAt = 0;
 
@@ -66,8 +65,7 @@ export class AttackMission extends Mission<AttackFailReason> {
         private radius: number,
         private composition: SideComposition,
         logger: DebugLogger,
-        // Launch with a partial squad after this long assembling; retail teams
-        // don't wait forever for the perfect roster and neither should we.
+        // From this many ticks of assembling on, the minimum roster is enough.
         private launchTimeoutTicks: number = 1350,
         // The team's retail-script hunting preference (harvesters, factories...).
         private targetIntent: TargetIntent = null,
@@ -81,10 +79,10 @@ export class AttackMission extends Mission<AttackFailReason> {
             matchAwareness: MatchAwareness;
             game: GameApi;
         },
+        private takesFreeFighters: boolean = false,
     ) {
         super(uniqueName, logger);
         this.squad = new CombatSquad(rallyArea, attackArea, radius, true, lane);
-        this.requestedUnitCount = composition.maximumUnits;
     }
 
     protected override onFinish(unitIds: number[], reason: AttackFailReason) {
@@ -151,46 +149,64 @@ export class AttackMission extends Mission<AttackFailReason> {
             this.preparingSinceTick = currentTick;
         }
 
-        const timedOut = currentTick > this.preparingSinceTick + this.launchTimeoutTicks;
         const currentUnits = this.getUnitIds().length;
-        const partialLaunchFloor = Math.max(2, Math.ceil(this.composition.minimumUnits * 0.5));
+        const missingUnits = this.getMissingUnits(game, this.getDesiredComposition());
+        if (missingUnits.length === 0) {
+            return this.launchWithFreeFighters(context);
+        }
 
-        if (timedOut) {
-            if (currentUnits >= partialLaunchFloor) {
-                this.logger(`Attack ${this.getUniqueName()} launching after timeout with ${currentUnits} units.`);
-                this.launch(currentTick);
-                return noop();
-            }
+        // SPEC-BOT-31, -32: a retail team starts at full strength only
+        // (TeamClass::Update 0x6E9140) and one that never fills is dissolved
+        // after DissolveUnfilledTeamDelay. The bot settles for the minimum
+        // once its patience ends. It used to drop one unit from the roster
+        // every 120 ticks, less than the build time of any tank, so a wave
+        // left after some 500 ticks with 2 to 5 foot soldiers.
+        const waited = currentTick - this.preparingSinceTick;
+        if (waited > this.launchTimeoutTicks && currentUnits >= this.composition.minimumUnits) {
+            this.logger(`Attack ${this.getUniqueName()} launching after timeout with ${currentUnits} units.`);
+            return this.launchWithFreeFighters(context);
+        }
+        if (waited > game.rulesApi.general.dissolveUnfilledTeamDelay) {
             return disbandMission(AttackFailReason.UnableToAcquireUnits);
         }
 
-        this.decayDesiredCompositionIfNeeded(game);
-        if (this.requestedUnitCount < this.composition.minimumUnits) {
-            if (currentUnits >= partialLaunchFloor) {
-                this.logger(`Attack ${this.getUniqueName()} launching with partial squad (${currentUnits}).`);
-                this.launch(currentTick);
-                return noop();
-            }
-            return disbandMission(AttackFailReason.UnableToAcquireUnits);
-        }
-
-        const desiredComposition = this.getDesiredComposition();
-        const missingUnits = this.getMissingUnits(game, desiredComposition);
-        if (missingUnits.length > 0) {
-            this.priority = Math.min(this.priority * ATTACK_MISSION_PRIORITY_RAMP, ATTACK_MISSION_MAX_PRIORITY);
-            // distribute the priority among the amount of missing units of each type
-            const totalMissingUnits = missingUnits.reduce((sum, [, numMissing]) => sum + numMissing, 0);
-            const unitPriorities = Object.fromEntries(
+        this.priority = Math.min(this.priority * ATTACK_MISSION_PRIORITY_RAMP, ATTACK_MISSION_MAX_PRIORITY);
+        // distribute the priority among the amount of missing units of each type
+        const totalMissingUnits = missingUnits.reduce((sum, [, numMissing]) => sum + numMissing, 0);
+        return requestUnits(
+            Object.fromEntries(
                 missingUnits.map(([unitName, numMissing]) => [
                     unitName,
                     (this.priority * numMissing) / totalMissingUnits,
                 ]),
-            );
-            return requestUnits(unitPriorities);
-        } else {
-            this.launch(currentTick);
+            ),
+        );
+    }
+
+    /**
+     * SPEC-BOT-33: background production fills the base with tanks that no
+     * roster names, and they stood there while infantry attacked alone. They
+     * leave with the wave, unless the base needs them now. The controller
+     * grants only units that belong to no mission.
+     */
+    private launchWithFreeFighters(context: MissionContext): MissionAction {
+        const { game, player, matchAwareness } = context;
+        this.launch(game.getCurrentTick());
+        if (!this.takesFreeFighters || isBaseUnderAttack(context)) {
             return noop();
         }
+        const rally = matchAwareness.getMainRallyPoint();
+        const fighters = game
+            .getVisibleUnits(
+                player.name,
+                "self",
+                (r) => r.isSelectableCombatant && !r.harvester && !r.naval && r.movementZone !== MovementZone.Fly,
+            )
+            .filter((id) => {
+                const tile = game.getGameObjectData(id)?.tile;
+                return !!tile && rally.distanceTo(new Vector2(tile.rx, tile.ry)) <= JOIN_RADIUS;
+            });
+        return fighters.length > 0 ? requestSpecificUnits(fighters, this.priority) : noop();
     }
 
     private handleAttackingState(context: MissionContext) {
@@ -286,21 +302,6 @@ export class AttackMission extends Mission<AttackFailReason> {
         return this.priority;
     }
 
-    private decayDesiredCompositionIfNeeded(game: GameApi): void {
-        const currentTick = game.getCurrentTick();
-        if (this.lastRequestedUnitCountDecayAt === null) {
-            this.lastRequestedUnitCountDecayAt = currentTick;
-            return;
-        }
-
-        if (currentTick <= this.lastRequestedUnitCountDecayAt + REQUESTED_UNIT_COUNT_DECAY_TICKS) {
-            return;
-        }
-
-        this.lastRequestedUnitCountDecayAt = currentTick;
-        this.requestedUnitCount--;
-    }
-
     private getDesiredComposition(): UnitComposition {
         const compositionWeights = this.composition.composition;
         const totalWeights = Object.values(compositionWeights).reduce((a, b) => a + b, 0);
@@ -311,7 +312,7 @@ export class AttackMission extends Mission<AttackFailReason> {
         return Object.fromEntries(
             Object.entries(compositionWeights).map(([unitName, weight]) => [
                 unitName,
-                Math.round((weight * this.requestedUnitCount) / totalWeights),
+                Math.round((weight * this.composition.maximumUnits) / totalWeights),
             ]),
         );
     }
@@ -768,6 +769,7 @@ export class AttackMissionFactory {
                 intent,
                 lane,
                 { factory: this, triggerDb, triggerEntry, missionController, matchAwareness, game },
+                this.config?.difficultyId !== "easy",
             ),
         );
         if (tryAttack) {
