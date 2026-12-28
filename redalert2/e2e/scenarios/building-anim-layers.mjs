@@ -28,6 +28,13 @@
 //          screen rect (anchor, palette, no shadow frame drawn as colour)
 //   AC-U4  a building sold through the game's sell action plays UNBUILD on the
 //          body's plane with the finished sprite hidden, and then leaves the map
+//   AC-G2  a refinery draws exactly one of its ACTIVE ore lamps, the first one while
+//          it holds no ore (yr-building-art-gaps AC-2, SPEC-BAL-9)
+//   AC-G3  a building that declares ZShapePointMove owns the flat depth shape, and an offset wrapper
+//          holds its body and all its layers (yr-building-art-gaps AC-3, SPEC-BAL-12). The wrapper's
+//          offset is compared with the value the art key gives, and each layer's parent is read.
+//          Its depth ORDER against a vehicle is a human look: the DEPTH stage drives one vehicle round
+//          GAWEAP, GADEPT, NADEPT and GAAIRC, behind and in front, and the recording shows it
 //   AC-B9  a unit ordered into the Grinder plays YAGRND_B once: the layer shows,
 //          its frames advance, the ACTIVE layer is hidden and comes back after
 //
@@ -48,8 +55,14 @@ import {
 import fs from 'node:fs';
 import path from 'node:path';
 import { layerPixelProbe, overlapProbe } from '../lib/buildingPixels.mjs';
+import { toSkirmish } from '../lib/browser.mjs';
+import { breakEngine } from '../lib/match.mjs';
+import { BuildStatus } from '../../src/game/gameobject/BuildStatus.ts';
+import { Coords } from '../../src/game/Coords.ts';
 
 export const map = 'bayopigs.map';
+// The scenario boots its own skirmish, to pin the start seat first (START_POS).
+export const boot = 'menu';
 
 export const description =
     'Building anim layers (reactors, radars, MCV, grinder, clone vats, slave miner, yards, war factories) '
@@ -60,6 +73,8 @@ const POLL_MS = 100;
 const BUILDUP_POLLS = 200;
 const PHASE_SAMPLES = 10;
 const PHASE_MS = 500;
+/** The second frame series of AC-B1, at POLL_MS: about 2 s, against the PHASE_MS series' 5 s. */
+const DENSE_FRAME_SAMPLES = 20;
 /** A buildup slot must sit on the body's own plane (retail has no BuildupZAdjust). */
 const BUILDUP_DEPTH_TOLERANCE = 0.2;
 /** A layer's shadow mesh may sit this far (view units) from the body's own shadow plane. */
@@ -85,6 +100,17 @@ const POWER_PLANT_RING = 14;
 /** Where a shipyard goes: water only (WaterBound=yes), with a SEAL for the infantry ring. */
 const OPEN_WATER = { shore: false, infantry: 'GHOST' };
 const SHORE = { shore: true, infantry: 'GHOST' };
+
+/** How far from the MCV a site is searched (Chebyshev rings), and the radius the shroud is lifted to around the MCV
+ *  (`revealAround`, a EUCLIDEAN radius of `SEARCH_RINGS + 4`, `MapShroud.ts:285`: it does not cover the corners of
+ *  the 80-ring window, and the usable map is larger than both). A run seated at 88,177 found no site for the 4x4
+ *  NANRCT within 40 rings. */
+const SEARCH_RINGS = 100;
+
+/** The start seat is pinned (`_r_lastStartPos`, as `e2e/lib/slaveMiner.mjs` does): left alone the lobby rolls it,
+ *  and a seat can turn a run red on terrain (the NANRCT site search), not on the code under test. Index 5 is the seat
+ *  at 136,68 on bayopigs (locations: 88,177 | 183,177 | 136,218 | 90,108 | 183,108 | 136,68), where the whole scenario ran green. */
+const START_POS = 5;
 
 const A = AnimationType;
 
@@ -121,9 +147,16 @@ const STAGE = [
     { name: 'YAYARD', moving: [], where: OPEN_WATER },
     // The war factories' layers only; their doors and roofs belong to
     // yr-factory-exit-texture-artifacts.
-    { name: 'GAWEAP', moving: [] },
-    { name: 'NAWEAP', moving: [] },
-    { name: 'YAWEAP', moving: [] },
+    // The ore lamps: one of the four is drawn, lamp 1 while the refinery holds no ore (SPEC-BAL-9).
+    { name: 'GAREFN', moving: [A.ACTIVE], lamps: true },
+    { name: 'NAREFN', moving: [A.ACTIVE], lamps: true },
+    { name: 'GAWEAP', moving: [], depthShape: true },
+    { name: 'NAWEAP', moving: [], depthShape: true },
+    { name: 'YAWEAP', moving: [], depthShape: true },
+    // The other gainers of SPEC-BAL-12 that a player meets: the Allied airfield and the depots.
+    { name: 'GAAIRC', moving: [], depthShape: true },
+    { name: 'GADEPT', moving: [], depthShape: true },
+    { name: 'NADEPT', moving: [], depthShape: true },
 ];
 
 /** The view depths of the infantrymen still alive in one probe row. */
@@ -242,11 +275,40 @@ const ringInfantry = async (page, building, infantry) => {
     return keys;
 };
 
-const waitBuilt = (page, key) => sample(page, probe, {
-    every: POLL_MS, times: BUILDUP_POLLS, arg: [key, []],
-    until: (row) => !row.error
-        && row.slots.every((slot) => slot.type !== AnimationType.BUILDUP || !slot.visible),
-});
+/** A placed building must reach BuildStatus.Ready within this many game ticks (15 s of game time at speed 6,
+ *  60 ticks/s; each stage logs the ticks its building took). */
+const BUILD_READY_TICKS = 900;
+/** This many polls with the same tick (ten seconds) mean that the game no longer runs. */
+const STALLED_POLLS = 100;
+
+/**
+ * Wait until the cast member `key` (the building `name`) reaches BuildStatus.Ready. The bound is game ticks, so a
+ * slow browser cannot shorten it; a building still in its buildup at the bound fails the stage by name. An empty
+ * animation list is not the end of the build (the state of the building decides it, not what its renderable shows).
+ */
+const waitBuilt = async (page, key, name) => {
+    let startTick = null;
+    let last = null;
+    let stalled = 0;
+    for (;;) {
+        await page.waitForTimeout(POLL_MS);
+        const row = await page.evaluate(([k]) => {
+            const building = window.__e2eCast[k];
+            if (!building) return { error: `no cast member '${k}'` };
+            return { tick: window.__ra2debug.game.currentTick, buildStatus: building.buildStatus };
+        }, [key]);
+        if (row.error) throw new Error(`${name}: ${row.error}`);
+        // A game that stopped ticking would hold the shared e2e lock for ever.
+        stalled = Number.isFinite(row.tick) && row.tick !== last?.tick ? 0 : stalled + 1;
+        if (stalled > STALLED_POLLS) throw new Error(`${name}: the game stopped at tick ${row.tick} while the building was not Ready`);
+        startTick ??= row.tick;
+        last = row;
+        if (row.buildStatus === BuildStatus.Ready) return { ticks: row.tick - startTick };
+        if (row.tick - startTick > BUILD_READY_TICKS) break;
+    }
+    throw new Error(`${name} did not reach BuildStatus.Ready within ${BUILD_READY_TICKS} ticks `
+        + `(buildStatus ${last.buildStatus} at tick ${last.tick})`);
+};
 
 const buildupRows = (rows) => rows.filter((row) =>
     row.slots.some((slot) => slot.type === AnimationType.BUILDUP && slot.visible));
@@ -288,6 +350,11 @@ const checkBuildupPixels = async (page, id, label, expect, log) => {
 
 /** While `label` is captioned, no other building or vehicle may paint inside the subject's screen rect. */
 const checkUnobstructed = async (page, id, label, expect, log) => {
+    // A building placed a moment ago may not have its 3D object yet (the Grinder stage read it one frame early).
+    await page.waitForFunction((objectId) => {
+        const debug = window.__ra2debug;
+        return !!debug.renderableManager.getRenderableByGameObject(debug.game.getObjectById(objectId))?.get3DObject?.();
+    }, id, { timeout: 10_000 });
     const reading = await page.evaluate(overlapProbe, [id]);
     log(`  ${label} screen rect: ${JSON.stringify(reading)}`);
     expect(reading.subjectPixels > 200, `${label}: the subject paints pixels on screen`, reading);
@@ -302,7 +369,9 @@ const ownedIds = (page) => page.evaluate(() =>
  * Take everything the local player gained since `known` off the map (the
  * building, the infantry ring, a sale's crew, a Slave Miner's slaves), the way a
  * sale ends (unspawn, dispose), with no explosion, crew or radiation. Buildings
- * go first, so a miner cannot replace a slave that has just been removed.
+ * go first, so a miner cannot replace a slave that has just been removed. A
+ * moving unit's reserved path cells are released first: an unspawn frees only
+ * the cell under the unit (yr-unspawn-leaks-reserved-cells).
  */
 const clearStage = async (page, known) => {
     await page.evaluate((keep) => {
@@ -312,6 +381,7 @@ const clearStage = async (page, known) => {
         gained.sort((x, y) => Number(!!y.isBuilding?.()) - Number(!!x.isBuilding?.()));
         for (const object of gained) {
             object.unitOrderTrait?.cancelAllTasks();
+            object.moveTrait?.unreservePathNodes();
             game.unspawnObject(object);
             object.dispose();
         }
@@ -373,13 +443,13 @@ const logClipTime = (ctx, line) =>
  * `shore` is for a water building: true wants land in the ring, false wants
  * water all around. `ore` wants ore inside the Slave Miner's short scan.
  */
-const findSite = (page, name, { minRing = 3, maxRing = 100, shore = null, infantry = 'E1', ore = false } = {}) =>
+const findSite = (page, name, { minRing = 3, maxRing = SEARCH_RINGS, shore = null, infantry = 'E1', ore = false } = {}) =>
     page.evaluate(([typeName, from, to, wantShore, ringUnit, water, buildingType, clearance, wantOre, oreLand]) => {
         const debug = window.__ra2debug;
         const game = debug.game;
         const worker = game.getConstructionWorker(debug.localPlayer);
-        const anchor = debug.localPlayer.getOwnedObjects().find((object) => object.isSpawned && object.isVehicle?.());
-        if (!anchor) return { error: 'the local player has no vehicle to search around' };
+        const anchor = window.__bldgSite.anchor;
+        if (!anchor) return { error: 'no search anchor: prepareField has not run' };
         const foundation = game.art.getObject(typeName, buildingType).foundation;
         const isWater = (rx, ry) => game.map.tiles.getByMapCoords(rx, ry)?.landType === water;
         const others = game.getWorld().getAllObjects()
@@ -401,28 +471,30 @@ const findSite = (page, name, { minRing = 3, maxRing = 100, shore = null, infant
             }
             return false;
         };
+        const rejected = { placement: 0, clearance: 0, ore: 0, frontCell: 0, ringCells: 0, shore: 0 };
         for (let ring = from; ring <= to; ring++) {
             for (let dx = -ring; dx <= ring; dx++) {
                 for (let dy = -ring; dy <= ring; dy++) {
                     if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
-                    const rx = anchor.tile.rx + dx;
-                    const ry = anchor.tile.ry + dy;
+                    const rx = anchor.rx + dx;
+                    const ry = anchor.ry + dy;
                     const tile = game.map.tiles.getByMapCoords(rx, ry);
-                    if (!tile || !worker.canPlaceAt(typeName, tile, { normalizedTile: true, ignoreAdjacent: true })) continue;
-                    if (!keepsClear(rx, ry) || (wantOre && !nearOre(rx, ry))) continue;
+                    if (!tile || !worker.canPlaceAt(typeName, tile, { normalizedTile: true, ignoreAdjacent: true })) { rejected.placement++; continue; }
+                    if (!keepsClear(rx, ry)) { rejected.clearance++; continue; }
+                    if (wantOre && !nearOre(rx, ry)) { rejected.ore++; continue; }
                     const cells = window.__bldgSite.ring(rx, ry, foundation, ringUnit);
-                    if (!cells.find((cell) => cell.front)?.free) continue;
-                    if (cells.filter((cell) => cell.free).length * 2 < cells.length) continue;
+                    if (!cells.find((cell) => cell.front)?.free) { rejected.frontCell++; continue; }
+                    if (cells.filter((cell) => cell.free).length * 2 < cells.length) { rejected.ringCells++; continue; }
                     if (wantShore !== null) {
                         const landInRing = cells.some((cell) => game.map.tiles.getByMapCoords(cell.rx, cell.ry)
                             && !isWater(cell.rx, cell.ry));
-                        if (landInRing !== wantShore) continue;
+                        if (landInRing !== wantShore) { rejected.shore++; continue; }
                     }
                     return { rx, ry };
                 }
             }
         }
-        return { error: `no site for ${typeName} within ${to} tiles (shore=${wantShore})` };
+        return { error: `no site for ${typeName} within ${to} tiles (shore=${wantShore}); cells rejected by ${JSON.stringify(rejected)}` };
     }, [name, minRing, maxRing, shore, infantry, LandType.Water, ObjectType.Building, SITE_CLEARANCE, ore, LandType.Tiberium]);
 
 /**
@@ -443,23 +515,50 @@ const placeBuilding = (page, name, tile) => page.evaluate(([typeName, rx, ry]) =
     return { id: building.id, name: building.name, tile: { rx, ry } };
 }, [name, tile.rx, tile.ry]);
 
-/** Open the map around the MCV, so canPlaceAt judges the ground and not the shroud; then power the scene. */
+/**
+ * The skirmish's bot takes no part in this scene: its tick stops and its units drop their orders. Left running it
+ * reaches the stage sites during the run and kills the infantry ring the stages read (measured 2026-11-24,
+ * speed 6: a Yuri bot's BRUTE and two INIT killed two E1 of the NADEPT ring at ticks 16585 and 16687).
+ */
+const silenceBot = async (page) => {
+    await breakEngine(page, 'bot');
+    return page.evaluate(() => {
+        const debug = window.__ra2debug;
+        const units = debug.game.getCombatants()
+            .filter((player) => player !== debug.localPlayer)
+            .flatMap((player) => player.getOwnedObjects())
+            .filter((object) => object.isSpawned && object.unitOrderTrait);
+        for (const unit of units) unit.unitOrderTrait.cancelAllTasks();
+        return units.length;
+    });
+};
+
+/**
+ * Open the map around the MCV, so canPlaceAt judges the ground and not the shroud; then power the scene. The MCV's
+ * tile becomes the fixed anchor of every site search: a search that looked for a live vehicle each time stopped the
+ * `BLDG_DEPTH_LAST=1` order once the player had none left (round 4, 2026-11-24).
+ */
 async function prepareField(ctx) {
     const { page, log } = ctx;
     await installSiteHelpers(page);
-    await page.evaluate(() => {
+    const anchor = await page.evaluate((reach) => {
         const debug = window.__ra2debug;
-        const anchor = debug.localPlayer.getOwnedObjects().find((object) => object.isSpawned && object.isVehicle?.());
-        debug.game.mapShroudTrait.getPlayerShroud(debug.localPlayer).revealAround(anchor.tile, 44);
-    });
+        const mcv = debug.localPlayer.getOwnedObjects().find((object) => object.isSpawned && object.isVehicle?.());
+        if (!mcv) return { error: 'the local player has no vehicle at the start' };
+        window.__bldgSite.anchor = { rx: mcv.tile.rx, ry: mcv.tile.ry };
+        debug.game.mapShroudTrait.getPlayerShroud(debug.localPlayer).revealAround(mcv.tile, reach);
+        return { name: mcv.name, ...window.__bldgSite.anchor };
+    }, SEARCH_RINGS + 4);
+    orFail(anchor, 'anchor the site search');
+    log(`  site search anchored at ${anchor.name} ${anchor.rx},${anchor.ry}`);
     await page.waitForTimeout(500);
     await castClear(page);
     for (let index = 0; index < POWER_PLANTS; index++) {
         const site = orFail(await findSite(page, 'GAPOWR', { minRing: POWER_PLANT_RING }), 'find a site for a power plant');
         const plant = orFail(await placeBuilding(page, 'GAPOWR', site), 'place a power plant');
         await castAdd(page, 'plant', plant.id);
-        await waitBuilt(page, 'plant');
-        log(`  power plant GAPOWR#${plant.id} at ${site.rx},${site.ry}`);
+        const ready = await waitBuilt(page, 'plant', 'GAPOWR (power plant)');
+        log(`  power plant GAPOWR#${plant.id} at ${site.rx},${site.ry}, Ready after ${ready.ticks} ticks`);
     }
 }
 
@@ -570,11 +669,67 @@ async function checkGrinderBall(ctx, damaged) {
         label, { frames: [...frames], distinctImages: images.size });
 }
 
+/**
+ * AC-G3. The body owns the flat depth shape its ZShapePointMove declares
+ * (SPEC-BAL-12), and an offset wrapper holds the body and all its layers. The
+ * wrapper's offset must equal the one the building's ZShapePointMove gives (sign
+ * and size, within the translation's rounding), and the body and every anim layer
+ * must have that wrapper as their parent.
+ * A vehicle's depth order against the body is NOT measured here:
+ * a vehicle behind the footprint loses the shared pixels with or without the
+ * shape (measured red 2026-11-23: the shape off changed none of them), and one
+ * in front shares none, so no pixel count tells the shape from its absence. The
+ * order a vehicle leaving a factory gets is decided by factory-exit-whole AC-13.
+ */
+async function checkDepthShape(ctx, building, name) {
+    const { page, expect } = ctx;
+    const mesh = await page.evaluate(([id, buildingType]) => {
+        const debug = window.__ra2debug;
+        const object = debug.game.getObjectById(id);
+        const renderable = debug.renderableManager.getRenderableByGameObject(object);
+        const body = renderable.mainObj?.get3DObject();
+        const wrapper = body?.parent ?? null;
+        const isWrapper = !!wrapper && wrapper !== renderable.spriteWrap && wrapper.parent === renderable.spriteWrap;
+        const layers = [];
+        for (const [type, objects] of renderable.animObjects.entries()) {
+            objects.forEach((slot, index) => layers.push({ slot: `${type}:${index}`, inWrapper: !!wrapper && slot.get3DObject().parent === wrapper }));
+        }
+        return {
+            shape: !!renderable.mainObj?.zShapeFixBuilder,
+            // The art key the engine reads (ObjectArt.zShapePointMove), read here from the art store itself.
+            pointMove: debug.game.art.getObject(object.name, buildingType).zShapePointMove,
+            isWrapper,
+            offset: wrapper ? { x: wrapper.position.x, z: wrapper.position.z } : null,
+            layers,
+        };
+    }, [building.id, ObjectType.Building]);
+    // Expected: ZShapePointMove (X,Y) is a screen-pixel nudge of the depth sample; the mesh moves the other way by
+    // (-X, -Y) / ISO_TILE_SIZE tiles, LEPTONS_PER_TILE world units each (zShapeFix.ts, MapSpriteTranslation). The
+    // translation rounds the screen row to a whole pixel, which moves the world point by under one ISO_WORLD_SCALE.
+    const [px, py] = mesh.pointMove ?? [];
+    const expected = mesh.pointMove?.length >= 2
+        ? { x: (-px / Coords.ISO_TILE_SIZE) * Coords.LEPTONS_PER_TILE, z: (-py / Coords.ISO_TILE_SIZE) * Coords.LEPTONS_PER_TILE }
+        : null;
+    const miss = expected && mesh.offset
+        ? Math.max(Math.abs(mesh.offset.x - expected.x), Math.abs(mesh.offset.z - expected.z))
+        : null;
+    const reading = { ...mesh, expected, miss: miss === null ? null : Number(miss.toFixed(2)), tolerance: Number(Coords.ISO_WORLD_SCALE.toFixed(2)) };
+    ctx.log(`  ${name} depth shape: ${JSON.stringify(reading)}`);
+    expect(mesh.shape, `${name}: AC-G3 the body owns the flat depth shape its ZShapePointMove declares`, reading);
+    expect(mesh.isWrapper, `${name}: AC-G3 the body sits in an offset wrapper inside the sprite wrap`, reading);
+    expect(miss !== null && miss <= Coords.ISO_WORLD_SCALE,
+        `${name}: AC-G3 the wrapper is offset by ZShapePointMove ${mesh.pointMove} (within ${reading.tolerance} world units)`, reading);
+    expect(mesh.layers.every((layer) => layer.inWrapper),
+        `${name}: AC-G3 every anim layer (${mesh.layers.length}) is a child of the offset wrapper`, reading);
+}
+
 async function stageBuilding(entry, ctx) {
     const { page, expect, table, section, log } = ctx;
     section(entry.name);
     await castClear(page);
     const claims = ['AC-B2', 'AC-B3', 'AC-B6'];
+    if (entry.lamps) claims.push('AC-G2');
+    if (entry.depthShape) claims.push('AC-G3');
     if (entry.moving.length) claims.unshift('AC-B1');
     if (entry.order || entry.pixels) claims.push('AC-B7');
     if (entry.damaged) claims.push('AC-B8');
@@ -590,10 +745,22 @@ async function stageBuilding(entry, ctx) {
     if (markAt !== null) actionMark.at = markAt;
     const building = orFail(await placeBuilding(page, entry.name, site), `place ${entry.name}`);
     await castAdd(page, 'bldg', building.id);
-    log(`  ${entry.name}#${building.id} at ${building.tile.rx},${building.tile.ry}`);
-    const built = await waitBuilt(page, 'bldg');
-    const brokenBuild = built.find((row) => row.error);
-    if (brokenBuild) throw new Error(brokenBuild.error);
+    const ready = await waitBuilt(page, 'bldg', entry.name);
+    log(`  ${entry.name}#${building.id} at ${building.tile.rx},${building.tile.ry}, Ready after ${ready.ticks} ticks`);
+    if (entry.lamps) {
+        // A refinery arrives with its free harvester (CMIN, HARV), which drives off through the subject's rect
+        // (measured: 250 to 6700 px of it in the rect); the lamps are read on the building alone.
+        await page.evaluate((keep) => {
+            const game = window.__ra2debug.game;
+            for (const object of window.__ra2debug.localPlayer.getOwnedObjects()) {
+                if (keep.includes(object.id) || !object.isSpawned || object.isDestroyed || !object.isVehicle?.()) continue;
+                object.unitOrderTrait?.cancelAllTasks();
+                object.moveTrait?.unreservePathNodes();
+                game.unspawnObject(object);
+                object.dispose();
+            }
+        }, known);
+    }
     const infKeys = await ringInfantry(page, building, where.infantry ?? 'E1');
     expect(infKeys.length > 0, `${entry.name}: infantry stand around the foundation`, { count: infKeys.length });
     await frameSite(ctx, building.tile, line, footprint(building.tile));
@@ -628,16 +795,29 @@ async function stageBuilding(entry, ctx) {
         expect(n === count, `${entry.name}: ${count} ${typeName(Number(type))} slot(s), as retail's slot table`, { n });
     }
 
-    // AC-B1: the moving types show at least one visible slot whose frame changes.
+    // AC-B1: the moving types show at least one visible slot whose frame changes. The PHASE_MS series alone can
+    // alias: GAPOWR_A loops its 8 frames in about one PHASE_MS, so ten samples drift back half a frame each, and
+    // once (round 5, 2026-11-24) all ten landed on frame 4. A second series at POLL_MS (about 6 ticks) breaks the
+    // resonance; the frames advance if either cadence sees more than one frame.
+    const denseRows = entry.moving.length
+        ? await sample(page, probe, { every: POLL_MS, times: DENSE_FRAME_SAMPLES, arg: ['bldg', []] })
+        : [];
+    const brokenDense = denseRows.find((row) => row.error);
+    if (brokenDense) throw new Error(brokenDense.error);
     for (const type of entry.moving) {
         const ofType = declared.filter((slot) => slot.type === type);
         expect(ofType.length > 0, `${entry.name}: has ${typeName(type)} slots`, { n: ofType.length });
         const visibleEvery = rows.every((row) => row.slots.some((slot) => slot.type === type && slot.visible));
         expect(visibleEvery, `${entry.name}: a ${typeName(type)} layer is visible in every sample`,
             { visible: rows.map((row) => row.slots.filter((slot) => slot.type === type && slot.visible).length) });
-        const frameSeries = rows.map((row) => JSON.stringify(
+        const framesOf = (series) => series.map((row) => JSON.stringify(
             row.slots.filter((slot) => slot.type === type && slot.visible).map((slot) => slot.frame)));
-        expect(new Set(frameSeries).size > 1, `${entry.name}: ${typeName(type)} frames advance`, { frameSeries });
+        const frameSeries = framesOf(rows);
+        const denseSeries = framesOf(denseRows);
+        expect(denseRows.every((row) => row.slots.some((slot) => slot.type === type && slot.visible)),
+            `${entry.name}: ${typeName(type)} stays visible in every dense sample`, { samples: denseRows.length });
+        expect(new Set(frameSeries).size > 1 || new Set(denseSeries).size > 1,
+            `${entry.name}: ${typeName(type)} frames advance`, { frameSeries, denseSeries });
     }
 
     // AC-B2: every visible layer with ZAdjust < 0 is in front of the body.
@@ -714,6 +894,18 @@ async function stageBuilding(entry, ctx) {
         }
     }
 
+    // AC-G2: a refinery draws one ore lamp, the first while it holds no ore.
+    if (entry.lamps) {
+        const lit = rows.map((row) => row.slots.filter((slot) => slot.type === A.ACTIVE && slot.visible).map((slot) => slot.index));
+        const lamps = declared.filter((slot) => slot.type === A.ACTIVE).length;
+        expect(lamps >= 3, `${entry.name}: the art declares the ore lamps (retail four, the export lacks one file)`, { lamps });
+        expect(lit.every((visible) => visible.length === 1 && visible[0] === 0),
+            `${entry.name}: exactly lamp 1 of ${lamps} is drawn while the refinery holds no ore`, { lit });
+    }
+
+    // AC-G3: the depth shape of ZShapePointMove.
+    if (entry.depthShape) await checkDepthShape(ctx, building, entry.name);
+
     const hurt = (fraction) => page.evaluate((f) => {
         const game = window.__ra2debug.game;
         const trait = window.__e2eCast.bldg.healthTrait;
@@ -767,7 +959,8 @@ async function stageGrindAndSale(ctx) {
     await frameSite(ctx, tile, grindLine, footprint(tile, 3));
     const grinder = orFail(await placeBuilding(page, 'YAGRND', tile), 'place the Grinder');
     await castAdd(page, 'bldg', grinder.id);
-    await waitBuilt(page, 'bldg');
+    const ready = await waitBuilt(page, 'bldg', 'YAGRND');
+    log(`  YAGRND#${grinder.id} at ${tile.rx},${tile.ry}, Ready after ${ready.ticks} ticks`);
     const front = await page.evaluate(([rx, ry]) => {
         const foundation = window.__e2eCast.bldg.getFoundation();
         return window.__bldgSite.ring(rx, ry, foundation, 'E1').find((cell) => cell.front);
@@ -849,14 +1042,186 @@ async function stageGrindAndSale(ctx) {
 }
 
 /**
+ * Take every `name` the player gained since `keep` off its owner and dispose of it, spawned or not: the error path
+ * of a spawn that `spawnObject` refused. Returns the ids dropped.
+ */
+const dropUnspawned = (page, keep, name) => page.evaluate(([keepIds, unitName]) => {
+    const debug = window.__ra2debug;
+    const dropped = [];
+    for (const object of [...debug.localPlayer.getOwnedObjects()]) {
+        if (keepIds.includes(object.id) || object.name !== unitName) continue;
+        if (object.isSpawned) debug.game.unspawnObject(object);
+        else debug.localPlayer.removeOwnedObject(object);
+        object.dispose();
+        dropped.push(object.id);
+    }
+    return dropped;
+}, [keep, name]);
+
+/** One vehicle drives round the building, one leg per edge; its tile says which side of the footprint it is on. */
+const DEPTH_VEHICLE = 'MTNK';
+/** A leg ends on arrival within one cell of its corner (a corner next to a tree or a shadow can be blocked). A leg still short of it after this many polls fails the stage. */
+const DEPTH_LEG_POLLS = 80;
+/** The buildings a vehicle drives behind and in front of: the war factory's closed body, the Allied airfield and
+ *  both depots (SPEC-BAL-12). factory-exit-whole AC-13 reads inside the factory, with the door open. */
+const DEPTH_BUILDINGS = ['GAWEAP', 'GADEPT', 'NADEPT', 'GAAIRC'];
+
+/**
+ * A human look, no pixel count (SPEC-BAL-12: a vehicle behind the footprint loses the shared pixels with or
+ * without the depth shape, and one in front shares none). Per building: place it, then drive a real vehicle round
+ * it by move orders, the two upper edges (behind it, under the sprite) and the two lower ones (in front of it).
+ * What is asserted is only that the drive happened: every leg ended within one cell of its target, and the
+ * vehicle was on the back strips and on the front strips.
+ * The war factory's loop starts on its exit lane (+x), so the vehicle comes out of the door side and passes
+ * the closed body.
+ */
+async function stageDepthDrive(ctx) {
+    const { page, expect, section, log } = ctx;
+    section('DEPTH drive');
+    for (const name of DEPTH_BUILDINGS) {
+        await castClear(page);
+        const known = await ownedIds(page);
+        // What the player drives before the stage: the order BLDG_DEPTH_LAST=1 once found none (round 4).
+        const vehicles = await page.evaluate(() => window.__ra2debug.localPlayer.getOwnedObjects()
+            .filter((object) => object.isVehicle?.())
+            .map((object) => `${object.name}#${object.id}${object.isSpawned ? `@${object.tile.rx},${object.tile.ry}` : ' unspawned'}`));
+        log(`  ${name}: the player's vehicles before the stage: ${vehicles.join(' ') || 'none'}`);
+        const head = 'building-anim-layers · game speed 6';
+        const line = `${head}
+${name}: a vehicle drives behind and in front · AC-G3, human look`;
+        await showCaption(ctx, line);
+        const site = orFail(await findSite(page, name), `find a site for ${name}`);
+        // The camera goes to the site first, so the building is not raised off screen under an empty frame.
+        await frameOn(page, site);
+        if (markAt !== null) actionMark.at = markAt;
+        const building = orFail(await placeBuilding(page, name, site), `place ${name} at ${site.rx},${site.ry}`);
+        await castAdd(page, 'bldg', building.id);
+        const ready = await waitBuilt(page, 'bldg', name);
+        log(`  ${name}#${building.id} at ${site.rx},${site.ry}, Ready after ${ready.ticks} ticks`);
+        const size = await page.evaluate((id) => {
+            const foundation = window.__ra2debug.game.getObjectById(id).getFoundation();
+            return { w: foundation.width, h: foundation.height };
+        }, building.id);
+        const { rx, ry } = building.tile;
+        // corners of the ring round the footprint, in drive order: left, top, right, bottom
+        const corners = [
+            { rx: rx - 1, ry: ry + size.h }, { rx: rx - 1, ry: ry - 1 },
+            { rx: rx + size.w, ry: ry - 1 }, { rx: rx + size.w, ry: ry + size.h },
+        ];
+        // legs: left->top and top->right run behind the footprint, right->bottom and bottom->left in front of it
+        const behindStrip = (t) => (t.rx < rx && t.ry < ry + size.h) || (t.ry < ry && t.rx < rx + size.w);
+        const frontStrip = (t) => (t.rx >= rx + size.w && t.ry >= ry) || (t.ry >= ry + size.h && t.rx >= rx);
+        const first = name === 'GAWEAP' ? 2 : 0;
+        const ringTiles = footprint(building.tile, Math.max(size.w, size.h));
+        await frameSite(ctx, building.tile, line, ringTiles);
+        let vehicle = null;
+        let from = first;
+        const spawnErrors = [];
+        for (let k = 0; k < corners.length && !vehicle; k++) {
+            from = (first + k) % corners.length;
+            const spawned = await spawnOnTile(page, DEPTH_VEHICLE, ObjectType.Vehicle, corners[from]);
+            if (!spawned.error) {
+                vehicle = spawned;
+                continue;
+            }
+            // createUnitForPlayer has already given the unit to the player when spawnObject refuses it, so it stays
+            // in the owner's list unspawned, where clearStage (spawned objects only) does not reach it.
+            const dropped = await dropUnspawned(page, known, DEPTH_VEHICLE);
+            spawnErrors.push(`${corners[from].rx},${corners[from].ry}: ${spawned.error} (dropped ${dropped.join(',') || 'none'})`);
+            log(`  ${name}: ${DEPTH_VEHICLE} not spawned at ${spawnErrors[spawnErrors.length - 1]}`);
+        }
+        vehicle = orFail(vehicle ?? { error: spawnErrors.join('; ') }, `spawn a ${DEPTH_VEHICLE} on a corner of ${name}'s ring`);
+        await castAdd(page, 'veh', vehicle.id);
+        const revealed = await revealCast(page);
+        expect(revealed.clear, `${name} and the vehicle are out of the shroud`, revealed);
+        // The ring is framed too, so `visible` covers the whole drive and not only the spawn corner.
+        const framed = await frameCast(page, null, { extraTiles: ringTiles });
+        expect(framed.visible, `${name}, the vehicle and its whole ring are on screen`, framed);
+        await page.waitForTimeout(800);
+        const seen = { behind: 0, front: 0 };
+        for (let leg = 1; leg <= corners.length; leg++) {
+            const target = corners[(from + leg) % corners.length];
+            const behind = (from + leg) % corners.length === 1 || (from + leg) % corners.length === 2;
+            await showCaption(ctx, `${head}\n${name}: the vehicle drives ${behind ? 'BEHIND' : 'IN FRONT OF'} the building · AC-G3, human look`);
+            // BLDG_DEPTH_IDLE=1 gives no order: the red run of the two `seen` assertions below.
+            if (!process.env.BLDG_DEPTH_IDLE) await orderUnits(page, [vehicle.id], OrderType.Move, target.rx, target.ry);
+            const nearTarget = (row) => Math.max(Math.abs(row.rx - target.rx), Math.abs(row.ry - target.ry)) <= 1;
+            const track = await sample(page, (id) => {
+                const unit = window.__ra2debug.game.getObjectById(id);
+                return { rx: unit.tile.rx, ry: unit.tile.ry };
+            }, {
+                every: POLL_MS, times: DEPTH_LEG_POLLS, arg: vehicle.id,
+                until: nearTarget,
+            });
+            for (const row of track) {
+                if (behindStrip(row)) seen.behind++;
+                if (frontStrip(row)) seen.front++;
+            }
+            log(`  ${name} leg to ${target.rx},${target.ry}: ${track.length} polls, ended at ${track[track.length - 1].rx},${track[track.length - 1].ry}`);
+            if (track.length >= DEPTH_LEG_POLLS) {
+                // A leg that ran out of polls: say what the vehicle is doing, so a stuck unit is a finding and not a guess.
+                const state = await page.evaluate((id) => {
+                    const unit = window.__ra2debug.game.getObjectById(id);
+                    const trait = unit.unitOrderTrait;
+                    return {
+                        spawned: unit.isSpawned, destroyed: unit.isDestroyed,
+                        task: trait?.getCurrentTask?.()?.constructor?.name ?? null,
+                        tasks: trait?.getTasks?.().map((task) => task.constructor.name) ?? null,
+                        idle: trait?.isIdle?.() ?? null,
+                        owned: window.__ra2debug.localPlayer.getOwnedObjects().length,
+                    };
+                }, vehicle.id);
+                log(`  ${name} leg to ${target.rx},${target.ry} ran out of polls: ${JSON.stringify(state)}`);
+            }
+            const last = track[track.length - 1];
+            expect(nearTarget(last), `${name}: leg ${leg} of the drive ended within one cell of ${target.rx},${target.ry}`,
+                { polls: track.length, endedAt: `${last.rx},${last.ry}` });
+        }
+        // The vehicle comes to rest before the stage is cleared, so the next stage does not start on a unit in motion.
+        // A missing reading (no unit, no order trait) is not rest: `idle` is then null and the check fails.
+        const settled = await sample(page, (id) => ({
+            idle: window.__ra2debug.game.getObjectById(id)?.unitOrderTrait?.isIdle?.() ?? null,
+        }), { every: POLL_MS, times: 50, arg: vehicle.id, until: (row) => row.idle === true });
+        const rest = settled[settled.length - 1].idle;
+        expect(rest === true, `${name}: the vehicle came to rest before the stage is cleared`, { polls: settled.length, idle: rest });
+        await page.waitForTimeout(500);
+        expect(seen.behind >= 3, `${name}: the vehicle was seen on the strips behind the footprint (the look needs it)`, seen);
+        expect(seen.front >= 3, `${name}: the vehicle was seen on the strips in front of the footprint (the look needs it)`, seen);
+        await clearStage(page, known);
+    }
+}
+
+/**
  * `BLDG_STAGES=NAPOWR,YACNST` runs only those buildings (`GRIND` names the
- * grind-and-sale stage); `BLDG_BUILDUPS=0` skips the buildup stages. For
+ * grind-and-sale stage, `DEPTH` the vehicle drive); `BLDG_BUILDUPS=0` skips the buildup stages. For
  * re-running one failing stage; the committed run (neither set) does everything.
  */
 export async function run(ctx) {
+    const { page, config, log } = ctx;
+    await page.evaluate((pos) => localStorage.setItem('_r_lastStartPos', String(pos)), START_POS);
+    const speed = await toSkirmish(page, { map: config.map ?? map });
+    log(`  skirmish running at speed ${config.gameSpeed} (lobby ${speed.lobbySpeed}, x${speed.speed} = ${speed.ticksPerSecond} ticks/s)`);
+    const seat = await page.evaluate(() => {
+        const debug = window.__ra2debug;
+        const at = (l) => (l ? `${l.x},${l.y}` : null);
+        return {
+            index: debug.localPlayer.startLocation,
+            at: at(debug.game.map.startingLocations[debug.localPlayer.startLocation]),
+            all: debug.game.map.startingLocations.map(at),
+        };
+    });
+    log(`  start seat ${seat.index} at ${seat.at} (pinned ${START_POS}); locations [${seat.all.join(' | ')}]`);
+    if (seat.index !== START_POS) throw new Error(`the local player took start location ${seat.index}, not the pinned ${START_POS}`);
+    log(`  bot silenced, ${await silenceBot(page)} of its units stopped`);
     await prepareField(ctx);
-    if (process.env.BLDG_BUILDUPS !== '0') await stageBuildup(ctx);
     const only = process.env.BLDG_STAGES?.split(',');
+    const depth = !only || only.includes('DEPTH');
+    // The drive runs first, so the clip opens on the one human look. BLDG_DEPTH_LAST=1 runs it after every other
+    // stage: the order in which its vehicles once stayed on their spawn cells (yr-unspawn-leaks-reserved-cells).
+    const depthLast = !!process.env.BLDG_DEPTH_LAST;
+    if (depth && !depthLast) await stageDepthDrive(ctx);
+    if (process.env.BLDG_BUILDUPS !== '0') await stageBuildup(ctx);
     for (const entry of STAGE) if (!only || only.includes(entry.name)) await stageBuilding(entry, ctx);
     if (!only || only.includes('GRIND')) await stageGrindAndSale(ctx);
+    if (depth && depthLast) await stageDepthDrive(ctx);
 }
