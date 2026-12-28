@@ -28,6 +28,9 @@ export const LIMITS = {
     // The Yuri bots' Psychic Dominator waits on the bank (credits 0-1233 while
     // units drain it) and landed at +12000 and +12030, so 12000 had no margin.
     mainSw: 15000,
+    // AC-18: two build cycles. Retail's base without a site builds and drops a NAIRON
+    // every 1560 frames or so, F16440 to the end (scene ai-riverram).
+    swNoSiteGap: 3200,
     mainSwBank: 2500, // AC-18: credits the bot held at some sample inside that window
 };
 
@@ -187,7 +190,9 @@ export function judgeMainSuperweapon(bot, horizon) {
     const noSite = Object.entries(bot.swNoSite ?? {})
         .flatMap(([name, ticks]) => (MAIN_SW.includes(name) ? ticks.map((tick) => [name, tick]) : []))
         .filter(([, tick]) => tick >= judged.from && tick <= windowEnd);
-    if (noSite.length) {
+    // One refusal can be the bot's own units on the cells: the base has no room only if
+    // the refusals repeat and the last one is near the end of the window.
+    if (noSite.length > 1 && Math.max(...noSite.map(([, tick]) => tick)) >= windowEnd - LIMITS.swNoSiteGap) {
         return { verdict: UNJUDGED, detail: `${list(noSite)} built after ${lab}, but the base had no site for it${earlier}${later}` };
     }
     if (richest && richest.credits >= LIMITS.mainSwBank) {

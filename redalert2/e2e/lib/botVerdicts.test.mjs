@@ -183,13 +183,17 @@ describe(`AC-18 (task bot-superweapon-tech, AC-6): a main superweapon within LIM
         expect(judgeBot({ ...yuri({ NATECH: 10000 }), defeatedTick: 10000 + W + 1000 }, { lastTick: 10000 + W + 1000 })['AC-18'].verdict).toBe(FAIL);
     });
 
-    test('UNJUDGED: the base has no site for the main superweapon; only one built in the window counts', () => {
+    test('UNJUDGED: the base has no site for the main superweapon to the end of the window; a single or an early refusal is no excuse', () => {
         const judge = (swNoSite) => judgeBot({ ...yuri({ NATECH: 10000 }), swNoSite }, { lastTick: 43200 })['AC-18'];
-        const v = judge({ NAIRON: [10000 + W - 1, 10000 + W + 1] });
+        const v = judge({ NAIRON: [12000, 10000 + W - 1, 10000 + W + 1] });
         expect(v.verdict).toBe(UNJUDGED);
         expect(v.detail).toContain(`NAIRON@${10000 + W - 1} built after NATECH@10000, but the base had no site`);
+        const G = LIMITS.swNoSiteGap;
+        expect(judge({ NAIRON: [12000, 10000 + W - G] }).verdict).toBe(UNJUDGED);
+        expect(judge({ NAIRON: [12000, 10000 + W - G - 1] }).verdict).toBe(FAIL);
+        expect(judge({ NAIRON: [10000 + W - 1] }).verdict).toBe(FAIL);
         expect(judge({ NAIRON: [10000 + W + 1] }).verdict).toBe(FAIL);
-        expect(judge({ NAFLAK: [12000] }).verdict).toBe(FAIL);
+        expect(judge({ NAFLAK: [12000, 10000 + W - 1] }).verdict).toBe(FAIL);
     });
 
     test('UNJUDGED: no battle lab', () => {

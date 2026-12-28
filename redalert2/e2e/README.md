@@ -425,10 +425,12 @@ Task `bot-superweapon-tech` adds two criteria. AC-17: the match carries the
 lobby's Superweapons option. AC-18, per bot: a main superweapon within 15000
 ticks of the start of the first battle-lab stand that lasted that long (the tap
 records each lab's loss and rebuild in `swLost`); FAIL only when the bank held
-2500 credits at a sample of that window.
+2500 credits at a sample of that window. It is UNJUDGED when the base had no
+site: the bot built main superweapons and dropped them at placement, more than
+once, the last time within 3200 ticks of the end of the window (`swNoSite`).
 
 The atomic grain of this scenario is the same file with knobs, not a second
-file. `E2E_BOT_BUDGET_TICKS=5400` stops the run at the economy deadline, so it
+file. `E2E_BOT_BUDGET_TICKS=7200` stops the run at the last economy deadline, so it
 isolates the economy clauses AC-3..AC-6. `E2E_BOT_BREAK=bot:<n>` isolates the
 break of AC-16: the run expects exactly AC-3, AC-4, AC-5 and AC-6 of bot n to be
 FAIL. To find which behaviour a red grouped run broke, run it with
