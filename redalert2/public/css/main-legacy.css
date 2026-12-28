@@ -1463,6 +1463,11 @@ input[type="range"]:focus {
     font-weight: inherit;
 }
 
+#ra2web-root .lan-setup-form .lan-status-chip-muted,
+#ra2web-root .lan-setup-form .lan-status-chip-muted strong {
+    color: #8c8c8c;
+}
+
 #ra2web-root .lan-setup-form .lan-status-divider {
     color: silver;
 }

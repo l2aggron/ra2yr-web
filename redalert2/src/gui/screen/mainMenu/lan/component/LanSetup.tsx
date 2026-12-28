@@ -501,8 +501,12 @@ export const LanSetup: React.FC<LanSetupProps> = ({
     const latestRecentSession = recentSessions[0];
     const waitingStatusStrip = waitingMode ? (
         <div className="lan-room-status-strip">
-            <div className="lan-status-chip">
-                Room <strong>{meshSnapshot.roomId ?? '--'}</strong>
+            <div
+                className="lan-status-chip lan-status-chip-muted"
+                data-lan-stat="room-id"
+                title="Internal number of this room, for troubleshooting. It is not a room code and does not let anyone join."
+            >
+                Room ID <strong>{meshSnapshot.roomId ?? '--'}</strong>
             </div>
             <div className="lan-status-chip">
                 Members <strong data-lan-stat="members">{roomSnapshot.members.length || meshSnapshot.members.length}</strong>

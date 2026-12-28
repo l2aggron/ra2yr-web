@@ -1,5 +1,5 @@
 // Grouped: the room-code entry of the LAN screen, driven by clicks and typing only
-// (yr-port 8.3e, task online-lobby-ui, AC-9..AC-18).
+// (yr-port 8.3e, task online-lobby-ui, AC-9..AC-18, AC-22, AC-23).
 //
 // The scenario starts the Bun dev server of redalert2/signalling in this process on a free
 // port, and tells each page where it is with a `page.route` on `config.ini` (an appended
@@ -251,6 +251,20 @@ export async function run({ launch, config, expect, table, section, log }) {
             results.members = await Promise.all([host, guest].map((side) => side.page.evaluate(() =>
                 window.__ra2debug.lan.meshSnapshot.members.map((m) => ({ name: m.name, status: m.status, isSelf: m.isSelf })))));
             results.gameSpeed = await host.page.evaluate(() => window.__ra2debug.lan.roomSnapshot.roomState.gameOpts.gameSpeed);
+            await caption(pair, 'AC-22, AC-23: both players see the Room ID in muted grey');
+            results.roomIds = {};
+            for (const [role, side] of Object.entries({ host, guest })) {
+                results.roomIds[role] = await side.page.evaluate(() => {
+                    const chip = document.querySelector('[data-lan-stat="room-id"]');
+                    const color = (element) => element ? getComputedStyle(element).color : '';
+                    return {
+                        text: chip?.textContent?.trim() ?? '',
+                        label: color(chip),
+                        value: color(chip?.querySelector('strong')),
+                        members: color(document.querySelector('[data-lan-stat="members"]')),
+                    };
+                });
+            }
             await capture(host.page, 'host-chip-paired');
             await capture(guest.page, 'guest-waiting-room');
         });
@@ -324,6 +338,16 @@ export async function run({ launch, config, expect, table, section, log }) {
         'AC-10: both meshes list the other as connected', results.members);
     expect(results.guestView === 'waiting', 'AC-11: the guest page shows the waiting room', { view: results.guestView });
     expect(results.hostFinal?.state === 'paired', 'AC-10: the host session ends paired', results.hostFinal);
+    for (const [role, chip] of Object.entries(results.roomIds)) {
+        expect(chip.text.startsWith('Room ID'), `AC-22: the ${role} sees the Room ID label`, chip);
+        const rgb = (color) => color.match(/^rgb\((\d+), (\d+), (\d+)\)$/)?.slice(1).map(Number);
+        const grey = rgb(chip.label);
+        const members = rgb(chip.members);
+        expect(chip.label === chip.value && grey && members
+            && grey.every((channel) => channel === grey[0])
+            && members.every((channel) => channel > grey[0]),
+            `AC-23: the ${role} sees the Room ID label and value in the same grey, darker than Members`, chip);
+    }
     expect(results.hostUnreachable?.snapshot?.reason === 'unreachable' && results.hostNewCode === 1,
         'AC-14: the host chip says unreachable and offers New Code', { host: results.hostUnreachable, newCode: results.hostNewCode });
     expect(results.guestUnreachable?.snapshot?.reason === 'unreachable' && /Cannot reach/.test(results.guestUnreachable.text) && results.guestUnreachable.action === 'Retry',
