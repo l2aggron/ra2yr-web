@@ -53,6 +53,8 @@ The longest entries, with retail addresses and measurements, are in
   public pairing server, but it gives out no relay addresses yet. Two players behind
   strict routers may not connect. The server accepts the game only from `localhost:4000`
   and the iOS app.
+- **The Allied bot is the weakest.** In bot against bot tests it lost every match to the
+  Soviet bot, which floods it with infantry.
 - **A save made during a match does not load in a build with another state
   version.** The save at the start of each mission does.
 - **The mission movies come from the import script.** The import inside the browser
