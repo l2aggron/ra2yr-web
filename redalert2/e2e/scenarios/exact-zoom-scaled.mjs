@@ -140,17 +140,28 @@ export async function run({ page, config, expect, log }) {
         await revealMap(page);
         await setZoom(page, 1);
         await caption(page, 'AC-12/14 Scaled: scroll and wheel over open ground');
-        await page.evaluate(async () => {
+        const travel = await page.evaluate(async () => {
             const { cameraPan } = window.__ra2debug.worldScene;
             const from = cameraPan.getPan();
+            // The cast can stand at a map edge, so scroll to the side that has room.
+            const room = (dx, dy) => {
+                cameraPan.setPan({ x: from.x + dx, y: from.y + dy });
+                const at = cameraPan.getPan();
+                return Math.abs(at.x - from.x) + Math.abs(at.y - from.y);
+            };
+            const sx = room(900, 0) >= room(-900, 0) ? 1 : -1;
+            const sy = room(0, 450) >= room(0, -450) ? 1 : -1;
+            const far = room(900 * sx, 450 * sy);
             const start = performance.now();
             for (let t = 0; t < 6000; t = performance.now() - start) {
                 const way = 900 * Math.sin(Math.PI * t / 6000);
-                cameraPan.setPan({ x: from.x - way, y: from.y + way / 2 });
+                cameraPan.setPan({ x: from.x + sx * way, y: from.y + sy * way / 2 });
                 await new Promise(requestAnimationFrame);
             }
             cameraPan.setPan(from);
+            return far;
         });
+        expect(travel > 500, 'The closing scroll moves the map', { travel });
         await page.mouse.move(pointer.x, pointer.y);
         for (let i = 1; i <= 12; i++) {
             const wanted = (i <= 6 ? 10 + i : 22 - i) / 10;
