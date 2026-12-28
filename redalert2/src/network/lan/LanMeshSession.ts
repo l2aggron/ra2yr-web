@@ -205,18 +205,25 @@ export class LanMeshSession {
     public readonly onChat = new EventDispatcher<this, LanMeshChatEntry>();
     public readonly onAppMessage = new EventDispatcher<this, LanMeshAppMessage>();
 
-    private readonly iceServers: readonly IceServerEntry[];
+    private roomIceServers: readonly IceServerEntry[] = [];
+
+    private get iceServers(): readonly IceServerEntry[] {
+        return [...this.configIceServers, ...this.roomIceServers];
+    }
+
+    setRoomIceServers(servers: readonly IceServerEntry[]): void {
+        this.roomIceServers = servers;
+    }
 
     private readonly localIdentity: NetIdentity;
 
     private readonly now: () => number;
 
     constructor(
-        iceServers: readonly IceServerEntry[] = defaultIceServers(),
+        private readonly configIceServers: readonly IceServerEntry[] = defaultIceServers(),
         localIdentity: NetIdentity = createNetIdentity(0),
         now: () => number = () => performance.now()
     ) {
-        this.iceServers = iceServers;
         this.localIdentity = localIdentity;
         this.now = now;
         this.members.set(this.self.id, this.self);

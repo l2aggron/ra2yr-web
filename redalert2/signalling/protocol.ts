@@ -1,6 +1,26 @@
 // Wire protocol of the signalling room (SPEC-NET-SIG). The room forwards one opaque
 // pairing text per side. It never reads SDP, it only checks the envelope.
 
+import type { IceServerEntry } from '../src/network/lan/IceServersConfig';
+
+function isOptionalString(value: unknown): value is string | undefined {
+    return value === undefined || typeof value === 'string';
+}
+
+export function parseIceServers(value: unknown): IceServerEntry[] {
+    if (!Array.isArray(value)) return [];
+    const servers: IceServerEntry[] = [];
+    for (const entry of value) {
+        if (!isRecord(entry)) continue;
+        const { urls, username, credential } = entry;
+        if (!Array.isArray(urls) || !urls.length ||
+            !urls.every((url) => typeof url === 'string' && /^(stuns?|turns?):\S+$/.test(url)) ||
+            !isOptionalString(username) || !isOptionalString(credential)) continue;
+        servers.push({ urls, username, credential });
+    }
+    return servers;
+}
+
 export type Role = 'host' | 'guest';
 
 export const MAX_FRAME_BYTES = 16384;
@@ -21,7 +41,7 @@ export const CLOSE = {
 } as const;
 
 export type ServerMessage =
-    | { t: 'room'; code: string; role: Role; expiresAt: number }
+    | { t: 'room'; code: string; role: Role; expiresAt: number; iceServers?: IceServerEntry[] }
     | { t: 'peer-joined' }
     | { t: 'peer-left' }
     | { t: 'signal'; data: string };

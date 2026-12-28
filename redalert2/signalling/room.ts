@@ -1,5 +1,6 @@
 // The room core: one signalling room behind a port. The Durable Object adapter and
 // the Bun dev server both implement the port, so the rules are tested once under bun.
+import type { IceServerEntry } from '../src/network/lan/IceServersConfig';
 import {
     CLOSE, MAX_SIGNALS_PER_SOCKET, MAX_SOCKETS_PER_ROOM, ROOM_TTL_MS, parseClientFrame,
     type Role, type ServerMessage,
@@ -29,6 +30,7 @@ export interface RoomPort<S extends RoomSocket> {
     };
     setAlarm(at: number): Promise<void>;
     now(): number;
+    iceServers?(): Promise<IceServerEntry[] | undefined>;
 }
 
 interface StoredRoom {
@@ -70,7 +72,7 @@ export class SignallingRoom<S extends RoomSocket> {
         if (role === 'host') {
             await this.acceptHost(ws, code, stored);
         } else {
-            this.acceptGuest(ws, stored);
+            await this.acceptGuest(ws, stored);
         }
     }
 
@@ -83,10 +85,22 @@ export class SignallingRoom<S extends RoomSocket> {
         await this.port.storage.put(ROOM_KEY, { code, expiresAt } satisfies StoredRoom);
         await this.port.setAlarm(expiresAt);
         this.port.setAttachment(ws, { role: 'host', sent: 0 });
-        say(ws, { t: 'room', code, role: 'host', expiresAt });
+        await this.sendRoom(ws, 'host', { code, expiresAt });
     }
 
-    private acceptGuest(ws: S, stored: StoredRoom | undefined): void {
+    private async sendRoom(ws: S, role: Role, room: StoredRoom): Promise<boolean> {
+        const iceServers = await this.port.iceServers?.();
+        const current = await this.port.storage.get<StoredRoom>(ROOM_KEY);
+        if (!current || current.expiresAt !== room.expiresAt || !this.port.sockets(role).includes(ws)) return false;
+        if (this.port.now() >= room.expiresAt) {
+            closeWith(ws, CLOSE.EXPIRED);
+            return false;
+        }
+        say(ws, { t: 'room', ...room, role, iceServers });
+        return true;
+    }
+
+    private async acceptGuest(ws: S, stored: StoredRoom | undefined): Promise<void> {
         if (!stored || this.others('host', ws).length === 0) {
             closeWith(ws, CLOSE.NO_ROOM);
             return;
@@ -100,7 +114,7 @@ export class SignallingRoom<S extends RoomSocket> {
             return;
         }
         this.port.setAttachment(ws, { role: 'guest', sent: 0 });
-        say(ws, { t: 'room', code: stored.code, role: 'guest', expiresAt: stored.expiresAt });
+        if (!(await this.sendRoom(ws, 'guest', stored))) return;
         for (const host of this.others('host', ws)) {
             say(host, { t: 'peer-joined' });
         }

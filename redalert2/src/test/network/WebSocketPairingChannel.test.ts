@@ -113,3 +113,13 @@ describe('WebSocketPairingChannel', () => {
         expect(codes).toEqual([1000]);
     });
 });
+
+test('room ICE entries must have only valid URLs and string credentials', async () => {
+    const opening = WebSocketPairingChannel.open('ws://x/v1/host', Socket);
+    const valid = { urls: ['turn:x', 'turns:x'], username: 'u', credential: 'p' };
+    FakeSocket.last.serverSays({ ...room, iceServers: [
+        valid, null, { urls: [] }, { urls: ['stun:a', 'https://b'] }, { urls: [4] },
+        { ...valid, username: 5 }, { ...valid, credential: false }, { urls: ['stun:a', 'stuns:b'] },
+    ] });
+    expect((await opening).room.iceServers).toEqual([valid, { urls: ['stun:a', 'stuns:b'] }]);
+});

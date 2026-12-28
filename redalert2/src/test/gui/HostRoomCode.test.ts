@@ -19,6 +19,7 @@ class FakeChannel implements PairingChannel {
 }
 
 const mesh: PairingMesh = {
+    setRoomIceServers() {},
     // Never resolves: the test stops at `pairing`, before an invite exists.
     createRoomInvite: () => new Promise(() => undefined),
     importPayload: async () => undefined,

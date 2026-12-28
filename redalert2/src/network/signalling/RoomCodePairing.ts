@@ -1,4 +1,5 @@
 import { decodeLanQrPacket } from '@/network/lan/LanQrPayload';
+import type { IceServerEntry } from '@/network/lan/IceServersConfig';
 import type { PairingChannel } from './PairingChannel';
 
 /** A mesh member as the pairing flow reads it. */
@@ -12,6 +13,7 @@ type PairingSnapshotListener = (snapshot: { members: PairingMember[] }) => void;
 
 /** The part of LanMeshSession this module uses. */
 export interface PairingMesh {
+    setRoomIceServers(servers: IceServerEntry[]): void;
     createRoomInvite(): Promise<void>;
     importPayload(text: string): Promise<void>;
     getSnapshot(): { activeQrPayloadText: string; members: PairingMember[] };

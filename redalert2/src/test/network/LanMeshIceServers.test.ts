@@ -51,3 +51,14 @@ describe('LanMeshSession passes iceServers to RTCPeerConnection', () => {
         expect((created[0].iceServers as RTCIceServer[])[0].urls).not.toBe(servers[0].urls);
     });
 });
+
+test('each room replaces its servers after the configured ones', async () => {
+    (globalThis as any).RTCPeerConnection = FakePeerConnection;
+    const config = [{ urls: ['stun:a'] }];
+    const session = new LanMeshSession(config);
+    for (const servers of [[{ urls: ['stun:b'] }], [{ urls: ['stun:c'] }], []]) {
+        session.setRoomIceServers(servers);
+        await expect(session.createRoomInvite()).rejects.toThrow('fake: stop after construction');
+        expect(created.at(-1)?.iceServers).toEqual([...config, ...servers]);
+    }
+});

@@ -6,7 +6,8 @@ const ORIGIN = 'http://localhost:5173';
 // SIGNALLING_URL=ws://127.0.0.1:8799 runs the same checks against the Durable Object in workerd
 // (`bunx wrangler dev --port 8799 --var ALLOWED_ORIGINS:http://localhost:5173` in signalling/).
 const remote = process.env.SIGNALLING_URL;
-const local = remote ? undefined : startSignallingServer({ port: 0, allowedOrigins: [ORIGIN] });
+const iceServers = [{ urls: ['stun:test'] }];
+const local = remote ? undefined : startSignallingServer({ port: 0, allowedOrigins: [ORIGIN], iceServers });
 const server = { url: remote ?? local!.url };
 afterAll(() => local?.stop());
 
@@ -35,8 +36,12 @@ describe('dev server', () => {
         const room = await host.next('room');
         expect(room.code).toMatch(/^[2-9A-HJKMNP-Z]{6}$/);
         const guest = open(`/v1/join/${room.code.toLowerCase()}`);
-        await guest.next('room');
+        const guestRoom = await guest.next('room');
         await host.next('peer-joined');
+        if (local) {
+            expect(room.iceServers).toEqual(iceServers);
+            expect(guestRoom.iceServers).toEqual(iceServers);
+        }
         host.ws.send(JSON.stringify({ t: 'signal', data: invite }));
         expect((await guest.next('signal')).data).toBe(invite);
         guest.ws.send(JSON.stringify({ t: 'signal', data: response }));

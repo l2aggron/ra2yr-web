@@ -138,6 +138,7 @@ export class RoomCodeSession {
             this.clearTimer();
             this.opening = undefined;
             this.channel = channel;
+            this.mesh.setRoomIceServers(room.iceServers ?? []);
             if (role === 'host') {
                 this.set({ state: 'waiting', role, code: room.code, expiresAt: room.expiresAt });
                 this.pairing = hostPairing(this.mesh, channel, this.hooks(attempt, role));

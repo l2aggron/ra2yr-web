@@ -179,3 +179,39 @@ describe('SignallingRoom', () => {
         expect(stray.closed?.code).toBe(CLOSE.POLICY);
     });
 });
+
+test('only accepted sockets mint and receive their own servers', async () => {
+    let calls = 0;
+    const port = Object.assign(new FakePort(), { iceServers: async () => [{ urls: ['stun:x' + ++calls] }] });
+    const room = new SignallingRoom(port);
+    const missing = await join(port, room);
+    const host = port.connect('host');
+    await room.accept(host, 'host', 'AB23CD');
+    const guest = await join(port, room);
+    const full = await join(port, room);
+    port.clock += ROOM_TTL_MS;
+    const expired = await join(port, room);
+    expect(calls).toBe(2);
+    expect(host.sent[0].iceServers).toEqual([{ urls: ['stun:x1'] }]);
+    expect(guest.sent[0].iceServers).toEqual([{ urls: ['stun:x2'] }]);
+    expect([...missing.sent, ...full.sent, ...expired.sent]).toEqual([]);
+});
+
+test('a pending guest holds its seat and receives nothing after closing', async () => {
+    const { port, room, host } = await open();
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    Object.assign(port, { iceServers: async () => { await pending; return [{ urls: ['stun:x'] }]; } });
+    const first = port.connect('first');
+    const accepting = room.accept(first, 'guest', 'AB23CD');
+    const second = await join(port, room);
+    expect(second.closed?.code).toBe(CLOSE.FULL);
+    first.close(1000);
+    await room.onClose(first);
+    finish();
+    await accepting;
+    expect(first.sent).toEqual([]);
+    expect(host.of('peer-joined')).toHaveLength(0);
+    expect((await join(port, room)).sent[0].iceServers).toEqual([{ urls: ['stun:x'] }]);
+    expect(host.of('peer-joined')).toHaveLength(1);
+});

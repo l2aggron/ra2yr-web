@@ -1,9 +1,12 @@
+import { parseIceServers } from '../../../signalling/protocol';
+import type { IceServerEntry } from '@/network/lan/IceServersConfig';
 import type { PairingChannel } from './PairingChannel';
 
 export interface RoomInfo {
     code: string;
     role: 'host' | 'guest';
     expiresAt: number;
+    iceServers?: IceServerEntry[];
 }
 
 /** The server (or the network) closed the socket; `code` is the WebSocket close code, 1006 when it never opened. */
@@ -76,13 +79,16 @@ export class WebSocketPairingChannel implements PairingChannel {
         let message: any;
         try {
             message = JSON.parse(String(raw));
-        } catch (error) {
-            console.warn('[pairing] the server sent text that is not JSON', error);
+        } catch {
+            console.warn('[pairing] the server sent text that is not JSON');
             return;
         }
         switch (message?.t) {
             case 'room':
-                this.ready?.resolve({ code: message.code, role: message.role, expiresAt: message.expiresAt });
+                this.ready?.resolve({
+                    code: message.code, role: message.role, expiresAt: message.expiresAt,
+                    iceServers: message.iceServers === undefined ? undefined : parseIceServers(message.iceServers),
+                });
                 this.ready = undefined;
                 break;
             case 'peer-joined':

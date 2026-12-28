@@ -1,5 +1,6 @@
 // Local signalling server for the e2e scenarios and for hand tests: Bun.serve, rooms in
 // memory, alarms as timers. It runs the same room core and router as the Worker.
+import type { IceServerEntry } from '../src/network/lan/IceServersConfig';
 import type { ServerWebSocket } from 'bun';
 import type { Attachment, RoomPort } from './room';
 import { SignallingRoom } from './room';
@@ -22,7 +23,7 @@ class DevRoom {
     readonly core: SignallingRoom<DevSocket>;
     private timer: ReturnType<typeof setTimeout> | undefined;
 
-    constructor(private readonly onEmpty: () => void) {
+    constructor(private readonly onEmpty: () => void, iceServers?: IceServerEntry[]) {
         const port: RoomPort<DevSocket> = {
             sockets: (role) => [...this.sockets].filter((ws) => ws.data.attachment?.role === role),
             attachment: (ws) => ws.data.attachment,
@@ -41,6 +42,7 @@ class DevRoom {
                 this.timer = setTimeout(() => this.core.onAlarm().catch(logError), Math.max(0, at - Date.now()));
             },
             now: () => Date.now(),
+            iceServers: async () => iceServers,
         };
         this.core = new SignallingRoom(port);
     }
@@ -66,12 +68,12 @@ export interface SignallingServer {
     stop(): void;
 }
 
-export function startSignallingServer(options: { port: number; allowedOrigins: string[] }): SignallingServer {
+export function startSignallingServer(options: { port: number; allowedOrigins: string[]; iceServers?: IceServerEntry[] }): SignallingServer {
     const rooms = new Map<string, DevRoom>();
     const roomFor = (code: string): DevRoom => {
         let room = rooms.get(code);
         if (!room) {
-            room = new DevRoom(() => rooms.delete(code));
+            room = new DevRoom(() => rooms.delete(code), options.iceServers);
             rooms.set(code, room);
         }
         return room;

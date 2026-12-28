@@ -3,9 +3,11 @@
 // maps the runtime onto the room port. The runtime types are declared here by hand on
 // purpose: no @cloudflare/workers-types and no wrangler dependency.
 //
-// ceiling: no per-IP rate limit. A client can open many rooms. Upgrade path: the Cloudflare
-//   rate-limiting binding in front of /v1/host.
+// RATE_LIMITER (wrangler.toml) limits opens and joins per IP, because each accepted socket mints
+//   TURN credentials. ceiling: the binding counts per Cloudflare location and is approximate, and
+//   an Origin header is not proof of a browser. Upgrade path: a counter in a Durable Object.
 // test/dev-server.test.ts runs against this adapter in workerd too: see SIGNALLING_URL there.
+import { mintIceServers, type TurnEnv } from './turn';
 import type { Role } from './protocol';
 import { SignallingRoom, type Attachment, type RoomPort, type RoomSocket } from './room';
 import { generateRoomCode } from './roomCode';
@@ -32,7 +34,8 @@ interface DurableObjectStubLike {
     fetch(request: Request): Promise<Response>;
 }
 
-export interface Env {
+export interface Env extends TurnEnv {
+    RATE_LIMITER?: { limit(input: { key: string }): Promise<{ success: boolean }> };
     ROOMS: {
         idFromName(name: string): unknown;
         get(id: unknown): DurableObjectStubLike;
@@ -69,6 +72,12 @@ export default {
         if (route.kind === 'error') {
             return new Response(route.body, { status: route.status });
         }
+        if (env.RATE_LIMITER) {
+            const key = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+            if (!(await env.RATE_LIMITER.limit({ key })).success) {
+                return new Response('too many requests', { status: 429 });
+            }
+        }
         const forward = (role: Role, code: string): Promise<Response> =>
             env.ROOMS.get(env.ROOMS.idFromName(code)).fetch(new Request(`${INTERNAL_ORIGIN}/${role}/${code}`, request));
         if (route.kind === 'join') {
@@ -89,7 +98,7 @@ export class SignallingRoomDO {
 
     constructor(
         private readonly state: DurableObjectStateLike,
-        _env?: unknown,
+        env: TurnEnv = {},
         private readonly createPair: () => SocketPair = () => new WebSocketPair(),
         private readonly respond: UpgradeResponse = upgradeResponse,
     ) {
@@ -100,6 +109,7 @@ export class SignallingRoomDO {
             storage: this.state.storage,
             setAlarm: (at) => this.state.storage.setAlarm(at),
             now: () => Date.now(),
+            iceServers: () => mintIceServers(env),
         };
         this.room = new SignallingRoom(port);
     }

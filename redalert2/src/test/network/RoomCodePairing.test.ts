@@ -28,6 +28,7 @@ const response = (joinerId = 'guest', inviteId = 'inv-1') => encodeLanQrPacket({
 });
 
 class FakeMesh implements PairingMesh {
+    setRoomIceServers() {}
     text = '';
     imported: string[] = [];
     members: PairingMember[] = [{ id: 'me', isSelf: true, status: 'self' }];

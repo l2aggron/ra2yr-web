@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, test, spyOn } from 'bun:test';
 import { CLOSE } from '../protocol';
 import worker, { SignallingRoomDO, type DurableObjectStateLike, type HibernatableSocket } from '../worker';
 
@@ -129,6 +129,20 @@ describe('Worker entry', () => {
             get: (id: unknown) => ({ fetch: async (_request: Request) => { stubs.push(String(id)); return new Response('x', { status: 409 }); } }),
         },
     });
+    test('valid opens and joins share the IP limit before room lookup', async () => {
+        const keys: string[] = [];
+        const stubs: string[] = [];
+        const bindings = { ...env(stubs), RATE_LIMITER: {
+            async limit({ key }: { key: string }) { keys.push(key); return { success: false }; },
+        } };
+        const headers = { Upgrade: 'websocket', Origin: bindings.ALLOWED_ORIGINS, 'CF-Connecting-IP': '192.0.2.1' };
+        const send = (path: string) => worker.fetch(new Request('https://x/v1/' + path, { headers }), bindings);
+        expect((await send('join/bad')).status).toBe(400);
+        expect((await send('host')).status).toBe(429);
+        expect((await send('join/AB23CD')).status).toBe(429);
+        expect(keys).toEqual(['192.0.2.1', '192.0.2.1']);
+        expect(stubs).toEqual([]);
+    });
     test('AC-12: a refused request never reaches a room stub', async () => {
         const stubs: string[] = [];
         const headers = { Upgrade: 'websocket', Origin: 'https://evil.example' };
@@ -147,4 +161,21 @@ describe('Worker entry', () => {
         expect(result.status).toBe(503);
         expect(stubs).toHaveLength(3);
     });
+});
+
+test('a rejected TURN request leaves the room usable and keeps secrets out of frames and warnings', async () => {
+    const state = fakeState();
+    const env = { TURN_KEY_ID: 'test-id', TURN_KEY_API_TOKEN: 'test-token' };
+    const request = spyOn(globalThis, 'fetch').mockResolvedValue(new Response('test-token', { status: 401 }));
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+        const host = await connect(new SignallingRoomDO(state.state, env), state, 'host');
+        expect(request).toHaveBeenCalledTimes(1);
+        expect(host.sent[0].t).toBe('room');
+        expect(host.sent[0]).not.toHaveProperty('iceServers');
+        expect(JSON.stringify([host.sent, warn.mock.calls])).not.toContain('test-token');
+    } finally {
+        request.mockRestore();
+        warn.mockRestore();
+    }
 });

@@ -29,6 +29,8 @@ class FakeChannel implements PairingChannel {
 }
 
 class FakeMesh implements PairingMesh {
+    servers: unknown;
+    setRoomIceServers(servers: unknown) { this.servers = servers; }
     members: PairingMember[] = [{ id: 'me', isSelf: true, status: 'self' }];
     private listeners = new Set<(snapshot: any) => void>();
     onSnapshotChange = {
@@ -92,7 +94,7 @@ function setup(url: string | null = 'ws://sig') {
     });
     const history: RoomCodeSnapshot['state'][] = [];
     session.onChange.subscribe((snapshot) => history.push(snapshot.state));
-    const grant = async (role: 'host' | 'guest') => { pending!.resolve({ channel, room: room(role) }); await tick(); };
+    const grant = async (role: 'host' | 'guest', iceServers?: unknown) => { pending!.resolve({ channel, room: { ...room(role), iceServers } }); await tick(); };
     const refuse = async (code: number) => { pending!.reject(new SignallingClosedError(code)); await tick(); };
     return { session, channel, mesh, clock, opened, signals, history, grant, refuse };
 }
@@ -415,4 +417,15 @@ describe('RoomCodeSession', () => {
         expect(session.getSnapshot()).toMatchObject({ state: 'error', reason: 'failed' });
         expect(history).toEqual(['opening', 'waiting', 'pairing', 'error']);
     });
+});
+
+test('both roles install room servers and clear them on a room without TURN', async () => {
+    const { session, mesh, grant } = setup();
+    const servers = [{ urls: ['stun:x'] }];
+    session.host();
+    await grant('host', servers);
+    expect(mesh.servers).toEqual(servers);
+    session.join('ABC234');
+    await grant('guest');
+    expect(mesh.servers).toEqual([]);
 });
