@@ -15,15 +15,27 @@ this repository.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning is [semantic](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.8.0] — 2026-12-28
 
-Not released: `redalert2/package.json` still says `0.7.1`.
+This release turns a skirmish port into a game with a campaign. Both Yuri's Revenge
+campaigns start from the main menu, two or more players can finish a match over a local
+network without drifting apart, and a saved game stores the state of the match. Under
+that, the skirmish went through a type-by-type comparison with the retail binary.
 
-This release turns a skirmish port into a game with a campaign. Both Yuri's
-Revenge campaigns start from the main menu, two or more players can finish a
-match over a local network without drifting apart, and a saved game stores the
-state of the match. Under that, the skirmish went through a type-by-type
-comparison with the retail binary.
+The longest entries, with retail addresses and measurements, are in
+[docs/0.8.0-details.md](docs/0.8.0-details.md).
+
+### Highlights
+
+- **Fourteen campaign missions**, seven Allied and seven Soviet, with briefings, movies,
+  difficulty levels and a score screen.
+- **Saved games that hold the game's state**, so a load does not replay the match.
+- **Network matches that check themselves**, handle a lost connection for everyone alike
+  and refuse mismatched builds.
+- **Nuclear missiles do damage.** In 0.7.1 the nuke, shrapnel and airburst payloads hit
+  for nothing.
+- **Yuri's side reworked unit by unit**, from the Slave Miner to the Bio Reactor.
+- **A bot that rebuilds a lost refinery**, uses superweapons and attacks buildings.
 
 ### Known limitations
 
@@ -46,466 +58,260 @@ comparison with the retail binary.
   them a lifted transport whose passengers should keep firing and a vehicle lifted
   off a high bridge.
 
-### Added: the campaign
-
-- **Both Yuri's Revenge campaigns, seven Allied and seven Soviet missions**, from
-  Single Player in the main menu, with the retail choice of side and difficulty. A
-  victory leads to the next mission of the same side. A defeat offers the mission
-  again.
-- **The missions run on their own map data.** The map supplies the houses, their
-  alliances and credits, the preplaced units and buildings, the triggers, the
-  teams with their scripts, and the reinforcements by road, transport, paradrop or
-  chrono. Computer houses build the members that their teams lack, rebuild their
-  bases and answer an attack on them.
-- **The mission is told as retail tells it**: the loading picture with the
-  objectives, the briefing, the full-screen movies, the radar transmissions, the
-  text and the spoken lines, and the single-player score with rank and par time.
-- **Difficulty changes the campaign.** Firepower, armour, rate of fire, credits and
-  the triggers follow the chosen level.
-- **Base gates open for their owner and close again.**
-
-### Added: saving
-
-- **A save stores the state of the game instead of a replay of it.** This covers
-  campaign missions and skirmishes against bots. Loading does not run the match
-  again from its beginning. A skirmish with a custom bot or a custom bot difficulty
-  still saves a replay.
-- **Each mission leaves a save at its start.** It survives a new build.
-
-### Added: network play
-
-- **A match no longer drifts apart in silence.** The players compare a hash of the
-  whole game state as they play. A difference stops the match, names the tick and
-  saves a report on each machine.
-- **Commands are scheduled ahead by a delay measured from the connection**, so a
-  slower link does not stall every turn.
-- **A player who disconnects is handled the same way for everyone.** The others see
-  a waiting dialog, and after a timeout the drop applies on one agreed tick.
-- **Different builds, rules or mods cannot start a match together.** The room
-  refuses them with a reason.
-- **Two players can pair by a six-character room code** where a pairing server is
-  configured. The pasted invite and the QR code still work without one.
-
-### Changed: the skirmish, compared with retail
-
-The entries under **Fixed** below describe the first part of this work in detail.
-Since then every unit, building and superweapon of the three sides was compared
-with the retail binary. What a player is most likely to notice:
-
-- **Movement.** Hovercraft accelerate, bob and steer as in retail. Ships use their
-  own movement. Vehicles brake before a stop and react to slopes. MiGs fly through
-  their target and turn, and never hover. Crawling infantry is slower. The Chrono
-  Miner teleports as retail does.
-- **Stealth.** Cloaking and submerging go through retail's stages, and a detector
-  reveals a hidden unit only to its own house.
-- **Weapons and damage.** Units choose between two weapons, and pick targets by
-  threat, as retail does. The Prism Tower, the Tesla Coil and the Gattling Cannon
-  keep retail's timing. A Virus kill leaves its gas cloud. Radiation fades every
-  frame. Bridges collapse by a chance roll.
-- **Yuri.** Slave Miners, freed slaves, the Tank Bunker entry, the Chaos Drone gas,
-  the Bio Reactor crew and the Terror Drone follow retail through their whole
-  course. A captured unit can enter a transport.
-- **Superweapons.** The Force Shield covers only allied buildings in its radius. The
-  Psychic Dominator draws its shockwave. A launch raises its radar event. The lobby
-  now has superweapons on, which is retail's default.
-- **Economy.** Harvesting, unloading and ore values run at retail's rates. An oil
-  derrick pays on retail's schedule. Low power slows building half as much as
-  before.
-- **Buildings.** A destroyed or sold building leaves retail's crew, Yuri's
-  buildings included. The war factory holds the next vehicle until its door has
-  closed. A garrison leaves in retail's order.
-- **The end of a match.** Defeat with Short Game on and off, the wait before the
-  score screen, the score itself and the layout of its table follow retail.
-- **What you see and hear.** Vehicles are lit from the lower left, as in retail.
-  Order lines, lasers, tints, health pips, cursors and shadows on bridges were
-  redrawn from the binary. Eighteen Yuri's Revenge sounds that were never read now
-  play, and the announcer queues and interrupts its lines as retail does.
-- **The bot.** It rebuilds a lost refinery, keeps a second ore collector, uses
-  superweapons and attacks buildings. A full match of each side against each side
-  reaches the score screen.
-- **The menu of a Yuri game has Yuri's artwork**, not the Soviet one.
-
-### Fixed since then
-
-- **Four ways for a match to stop dead**: a Gap Generator being placed, a unit
-  retaliating against a target that had just died, a harvester on an Aboreus ore
-  cell, and an endless threat scan in two missions.
-- **Crates placed by the map did nothing when picked up.**
-- **Boris could not call an airstrike on a friendly building.** Retail allows it when
-  the attack is forced.
-- **Opening the in-game menu made the cursor jump.**
-- **F11 did not enter full screen on some scaled displays.**
-- **A damaged campaign save locked the game** with no message and no way back.
-
-### Fixed: the first part, in detail
-
-- **A computer-controlled unit sniped from outside its sight never turned
-  round.** Retail `TechnoClass::ReceiveDamage` (`0x701900`) drops a retaliation
-  beyond weapon range only for a house that `IsControlledByHuman`, and only past
-  `Sight + 0.5` cells; an AI house has no distance term at all. The port applied
-  the human cut-off to every house.
-- **Harvesters boxed each other in at a busy refinery.** A refused harvester
-  aimed at the single art `QueueingCell`, so late arrivals parked "close enough"
-  on the pad's own exit cells and the unloading harvester could not leave — four
-  bot harvesters standing forever, each holding a live task. Retail
-  (`Mission_Harvest` status 2) parks a refused harvester on a *free* cell near
-  the refinery and re-asks for the dock every ~15 frames. The waiting cell is now
-  a ring search that skips occupied cells, the pad and its exits; a waiter
-  already on a valid cell stays put; a teleport without `keepDock` releases the
-  dock reservation.
-- **A power plant under a Floating Disc drain kept turning.** Retail keeps a
-  second power-online test beside the brownout: a `PoweredSpecial=yes` building
-  is offline while its owner is blacked out or one of the owner's power producers
-  is being drained (`BuildingClass::IsPoweredActive 0x4555D0` on
-  `HouseClass::IsBeingDrained` set by `0x508C30`), and `UpdatePowerAnims
-  0x4549B0` then clears every anim slot whose art declares `<Prop>PoweredSpecial`
-  and plays the `LowPower` family instead. Stock art puts that flag on exactly
-  the `ActiveAnim` of `GAPOWR`, `NAPOWR` and `NANRCT`. The port parsed none of
-  it. `YAPOWR` declares no flag and keeps animating, as in retail.
-- **No building's power output had ever followed its health.**
-  `HealthTrait.applyHitPoints` notified the world traits with the *object*-trait
-  `NotifyHealthChange` symbol, while the world `PowerTrait` listens on the world
-  family's own separate symbol — a different module with its own `Symbol()` call
-  — so the world pass matched nobody and `PowerTrait`'s `onChange` arm never ran.
-  Found by driving the game: a Bio Reactor shot from 700 to 350 hit points with
-  five men aboard kept paying 650 where the spec wants `trunc(0.5 × 650) = 325`.
-  Stated plainly, because it is a live economy change: every building whose
-  output scales with health now does, for every house, damaged ordinary power
-  plants included.
-
-- **The Bio Reactor showed both of its two looks at once, so deploying it
-  changed nothing on screen.** `[YAPOWR]` declares `ActiveAnim=YAPOWR_A` for the
-  empty reactor and `ActiveAnimTwo=YAPOWR_B` for the garrisoned one, and retail
-  draws exactly one: `BuildingClass::UpdateAnimations @0x4509D0:59-73` destroys
-  slot 4 and plays slot 3 below one passenger, and the reverse at one or more.
-  The renderable read no occupancy at all and ran both members together. Retail's
-  gate has two further conditions this release also carries: the recompute stays
-  out of the construction state (`CurrentBState`, `@0x4509D0:59-60`), so no
-  building's `ActiveAnim`s are drawn over its own buildup or unbuild strip, and a
-  destroyed building is excluded, so an occupied reactor killed on the tick no
-  longer draws `YAPOWR_A` over its own rubble.
-- **The tank bunker's back half was drawn in front of the tank inside it.**
-  `SpecialAnimTwo=NATBNK_B` is retail's "anim behind" (`ZAdjust=-10`) and was
-  landing 6.1 view units *in front* of the dug-in occupant: `animSortKey = ySort
-  - zAdjust` negates `ZAdjust`, which orders a building's own layers correctly
-  and inverts the occupant-relative case.
-- **An infested vehicle took damage in silence.** Retail
-  `ParasiteClass::Update` (`0x629FD0`) spawns a particle system at the victim on
-  every damage tick of a non-organic parasite, and since `[DroneJump]` has no
-  `Anim=` and `[Parasite]` no `AnimList`, that burst plus the rocking tilt is the
-  *whole* visual of an infestation. The port modelled the burst in
-  `ParasiteSparkFxHandler` and never constructed it — `WorldView` built the other
-  five fx handlers and not this one.
-- **Nothing in the game ever rocked.** De-obfuscation had folded two identifiers
-  into one module-level `P` in the vehicle renderable: it started as `PI/4`, the
-  rock amplitude, and was overwritten with the highlight intensity on every
-  vehicle's first update — zero, globally and for good. Every rocker path
-  (parasite, warhead `Rocker`, wall crush) computed a tilt that was drawn as
-  nothing. The sim now owns the rock on retail's model: `TechnoClass::Rock`
-  (`0x70B280`) sets a tilt speed of `(0.04 - 0.000025 × dist) × magnitude /
-  Weight`, nothing under 0.01, saturating at 0.05, and `UpdateBodyTilt`
-  (`0x70B570`) integrates it once a frame; an infested Rhino peaks at 8.6° over
-  21 frames.
-- **A Mastermind overloading itself showed nothing on the hull.**
-  `CaptureManagerClass::HandleOverload` (`0x471A50`) does two visible things on
-  every damaging tick that the port skipped: five `DefaultSparkSystem` bursts at
-  the controller (±200 leptons in the ground plane, raised 100) and a direct
-  write of `RockingSidewaysPerFrame` of ±0.015 (tier 1) or ±0.03, sign by a 50 %
-  roll, when the hit leaves the unit alive.
-- **The Magnetron's hold was not an attack, so the turret snapped away and Stop
-  did nothing.** `GetFireError` (`0x6FC0B0`) answers `REARM(3)` for the holder —
-  a soft error `ValidateAttackTarget` (`0x7087C0`) never drops a target on — so
-  in retail the attack stays alive, the turret keeps facing the victim, and no
-  second beam is fired; every `ReleaseLocomotor` caller is an end of that attack,
-  `EnterIdleMode` (`0x7389BF`, the Stop order) included. The port read the victim
-  as an illegal target from the first tick.
-- **A lifted victim could not be shot, and it flew onto the Magnetron itself.**
-  The port took the victim out of its cell, and `Warhead.detonate` enumerates the
-  raw occupation set, so a unit in no cell was invisible to every warhead. Retail
-  never flies the victim onto the lifter either: `ImbueLocomotor` (`0x710000`)
-  sets the lifter as destination, but `JumpjetLocomotionClass::MoveTo`
-  (`0x54B1C0`) replaces it with `MapClass::NearByLocation` (`0x56DC20`), a spiral
-  from the lifter's own cell keeping only cells `IsClearToMove` accepts with
-  occupants counted — and the Magnetron occupies ring 0. The victim now keeps its
-  cell while airborne and lands beside the lifter.
-- **A Magnetron and its victim walked across the map in a lift-drop-lift
-  chain.** The arrival release in retail's Cruising handler (`0x54C1CB`: `push 1;
-  call 0x70FEE0`) clears the lifter's target — of eleven release sites only
-  `BulletClass::Detonate` passes 0 — after which `Mission_Attack` (`0x4D4DC0`)
-  goes to `EnterIdleMode`, and `[TELE] CanPassiveAquire=no` keeps the idle
-  Magnetron from picking the same tank back up. The port dropped the victim and
-  left the attack order standing, so the tank sat inside `MinimumRange=3` and the
-  ordinary attack loop backed the Magnetron off and re-fired.
-- **A Magnetron drop dealt lethal damage and killed nobody.**
-  `MagnetizedTrait.land()` spent it through `HealthTrait.inflictDamage`, which
-  only moves hit points; every kill in the engine runs through
-  `Warhead.inflictDamage`. The crush now goes through `[CombatDamage]
-  CrushWarhead`. The same run exposed why it read as "0 hit points and alive":
-  `FallingDamageMultiplier` and `CurrentStrengthDamage` were read from
-  `[General]`, where the stock 1.001 rules do not keep them, so the damage was
-  sized off the faller's *maximum* strength — exactly 400 against a 400-hit-point
-  target. Both keys moved to `CombatDamageRules`.
-
-- **The dropped vehicle always survived, whatever it landed on.** Retail's
-  Crashing handler (`0x54CA90`) kills a dropped vehicle when a Unit or Building
-  sits in the cell, or when the cell's land Cost for the faller's own `SpeedType`
-  is zero — water for a tank, land for a ship, `Wheel` standing in for an
-  aircraft (`0x54CA90:99-103`); only clear passable ground leaves it unharmed. A
-  beach-side drop used to park a Grizzly afloat and the Magnetron's kill credit
-  never fired. The verdict is taken *before* the crush, so an emptied cell cannot
-  save the faller, and the removal goes through `Game.destroyObject` with the
-  lifter as killer, so veterancy is credited.
-- **Boris' MiGs always came from the north.** `chooseEntryPoint` read
-  `Player.startLocation` — an index into `map.startingLocations` — as
-  coordinates, so every distance was `NaN` and the owner-edge choice fell through
-  to the same edge every time.
-- **The designated building showed no tint, and the strike was silent.** Nothing
-  rendered `Techno.airstrikeMark`, and `TriggerActionFxHandler` was never
-  constructed, so `TriggerSoundFx` and `TriggerAnim` went nowhere. The mark is
-  now drawn as the `[ColorAdd]` triple applied as extra light at constant
-  intensity — it survives a global relight and yields to the Iron Curtain — and a
-  `TriggerSoundFx` carrying no tile plays on the effect channel instead of
-  warning.
-- **The planes flew on to a target Boris had stopped painting, and could cross
-  it twice on the way out.** `TechnoClass::SetTarget` (`0x6FCDB0`) calls
-  `AirstrikeClass::ClearTarget` (`0x41DB40`) when the designator's target
-  changes, and retail re-tasks the survivors toward the edge they entered from
-  with mission Retreat; the port only flipped a flag, so the run was
-  indistinguishable from a delivered strike. The retreat is now drawn off the
-  stored launch lane rather than a ray through the entry point — the commonest
-  abort of all, the strike's own bomb killing the building, used to turn every
-  plane back over the wreck. A plane past the target keeps its outbound leg, with
-  a margin of the turn radius plus the break lag, speed-proportional and clamped
-  to half the approach; the abort sound belongs to the designator's death alone,
-  and a limbo (`NotifyUnspawn` from `Game.limboObject`) clears silently.
-- **Re-pointing a strike lost the team, and two quick flares halted the sim.**
-  The cancelled flight's unspawn callback still fired once its `MoveTask`
-  finished its stop manoeuvre, so every re-pointed team vanished, and the new
-  lane ran straight from the plane to the exit tile, missing the second building
-  by eight tiles. A second re-point inside the ~120 ticks the cancelled task
-  takes to stop hit `Task.cancel` on a `NotStarted` `TaskGroup` with children,
-  which throws — and with `Flare` ROF at 60, two quick target clicks did it.
-- **The bombing run fired no missile.** It detonated a bare warhead, so no
-  `AirToGroundMissile` was created, no `PrimaryFireFLH` muzzle point was used and
-  no `WeaponFireEvent` went out for `[Maverick3] Report=MigAttack`. The run now
-  fires the plane's own primary weapon through the normal path, with the trait
-  still owning the `Burst`/ROF cadence.
-- **An elite strike entered as one aircraft.** The whole team shared one entry
-  cell and every plane released on the same tick; retail picks a cell per plane
-  inside the spawn loop. Retail also selects the designator only against a
-  building whose type has `CanC4=yes`, where the port selected against any
-  building.
-  (The first part of this strike, driven from its six ini keys, already shipped in
-  0.7.x and was missing from that changelog.)
-
-- **A superweapon building that holds no super weapon kept its dish shut for the
-  whole match.** The charge arm bailed out when `getSuperWeapon()` was undefined,
-  so the building held `SuperAnim` — the shut one-frame dish. ModEnc's
-  `ChargedAnimTime` says retail does not check whether the weapon exists and
-  enters the `SuperAnimThree` phase straight after buildup, the open looping
-  dish. That state is reached by a captured superweapon building and by every one
-  of them in a superweapons-off lobby, and a Psychic Dominator frozen shut is
-  exactly what was reported.
-- **All six superweapon buildings kept their lights blinking through a
-  brownout.** `setPowered` let the SUPER branch swallow the `ActiveAnim`
-  handling, while every other building stops them; `ActiveAnimPowered` defaults
-  to yes and none of the six overrides it.
-- **An animation whose art is missing stayed in the world, invisible and
-  permanent.** `createMainObject` caught `MissingImageError`, warned once and
-  returned undefined; the `Animation` was then never built, so `isAnimFinished()`
-  compared undefined to `STOPPED` and was false forever, and `TransientAnim`
-  never removed the object. Measured rather than suspected — the Dominator
-  scenario was run with `createMainObject` forced to return undefined for
-  `PDFXCLD`, and the obvious assertions stayed green for the full eight seconds.
-- **A unit under a bridge and a unit on it traded fire forever, and neither
-  died.** `RangeHelper` carried no bridge term at all, so a unit under a deck
-  acquired and aimed at anything above it, and the one gate that existed ended
-  the task, so the pair re-acquired each other on every scan. The three rules of
-  `TechnoClass::CheckTargetLOS` (`0x6F7220`, `gamemd.exe.c:628380-628464`) are
-  ported: a floor target in a bridge cell is measured at deck height, a shooter
-  in a bridge cell below the deck reaches nothing at or above it, and an arcing
-  weapon may not lob more than three levels onto a bridge cell. The gate runs on
-  all three paths into firing and at acquisition, so a pair that can never trade
-  fire is never acquired, and a shooter is measured at its real firing position
-  rather than at ground height in a bare cell.
-- **A shell crossing a bridge flew straight through the deck.** The
-  deck-crossing test looked up the bridge only on the tile the projectile
-  entered; retail's `BulletClass::Update` (`0x4666E0`,
-  `gamemd.exe.c:82608-82624`) tests the cell it *left* as well. Nothing clamped
-  the bullet afterwards either — `Projectile.update` repositioned for
-  `CollisionType.Wall` only — so a bridge hit detonated wherever the step
-  happened to end, a level under or over the deck.
-- **A blast on a bridge killed what stood underneath it.** The filter skipped
-  on-bridge units for an `UnderBridge` collision, had no converse rule, and was
-  inert whenever `collisionType` was `None` — which is every superweapon,
-  `CellSpread` splash and debris chunk. Retail's `MapClass::DamageArea`
-  (`0x489280`, `gamemd.exe.c:110080`, `:110120`) never consults the collision: it
-  classifies by the detonation's own altitude over the blast cell, admitting the
-  on-deck chain above half the deck elevation and the ground chain at or below
-  it. Air-zone objects stay exempt, as retail keeps them out of both chains.
-- **A click near the end of a bridge sent the unit onto the bridge.** The deck
-  pick was screen proximity with nothing to lose to: any pixel within 72 px of a
-  deck's drawn centre chose the deck, even with the pointer on ordinary ground —
-  and the bank cell one step beyond a high-bridge head stands at the deck plane
-  and carries no bridge, so the order was silently retargeted one cell up-span
-  with the cursor, `isValid`, `isAllowed` and `isEligibleTile` all happy about
-  the wrong tile. A deck is now taken only where it is at least as close as the
-  hovered ground tile's own projected centre and the pointer resolved onto it;
-  ties go to the deck, measured live at two zooms.
-- **The deck sprite painted over a unit standing level with it.** Bridge
-  overlays draw with `depthTest` off, and the draw bucket keyed on the `onBridge`
-  flag — which the cell just beyond a bridge head does not carry even though it
-  stands at the deck plane, so driving across the head made the sprite pop. The
-  bucket is now a height test over the 3×3 around the unit's tile, lifting only
-  over decks drawn behind-or-level with the unit in isometric order (a deck in
-  front must never occlude, since it draws without depth testing).
-- **A vehicle on a bridge cast its shadow on the ground beneath it.** A high
-  deck sits four tile-heights above the ground quad, and one shadow map darkens
-  every receiver behind a caster along the light, so a tank on the deck also
-  darkened the terrain 1.7 tiles down-right of it. Retail draws a ground unit's
-  shadow flat at its own coordinate (`LocomotionClass::Shadow_Point 0x55A8C0` →
-  `ObjectClass::GetHeight 0x5F5F40`, which subtracts `BridgeHeight` when
-  `OnBridge`). Both receivers now use a reach-limited `ShadowMaterial` that
-  ignores occluders past a set height.
-- **Tall vehicles lost the far end of their shadow.** The two taps of the
-  reach-limited mask share one `vDirectionalShadowCoord.xy`, so they are two
-  points on one light ray: descending `h` costs `h / cos(light, up)`, and the
-  shader multiplied by `cos` instead. That made the reach short by `cos² =
-  0.4771`, so the stated 3 tile-heights acted as 1.43 — a Rhino at 1.15 fitted
-  under the broken ceiling, an MCV at 1.88 lost 55 % of its ground shadow and a
-  Battle Fortress at 2.29 lost 38 %, each truncated at the far down-light end.
-  The reach is now 3.5, inside the window a census of every casting type gives:
-  3.16 (`CARRIER`, the tallest ground caster) to 4.00 (the high bridge deck).
-- **A complex building's shadow was dragged off its plane by its own art.**
-  Retail draws the two halves of an animation layer with two sort keys:
-  `AnimClass::Render` (`0x422CA0`) feeds the slot's `ZAdjust` to the body blit
-  (`gamemd.exe.c:31424`) while the shadow blit (`:31443-31462`) deliberately
-  omits it and takes `-2 - ZCoordToScreenY(GetHeight())`, so every layer's shadow
-  lands on one common height-derived plane. Both art-key depth sites here
-  translated the layer container, which carries the colour mesh *and* its sibling
-  shadow mesh. The Psychic Amplifier shows it worst — that building's whole
-  silhouette is authored into its `ActiveAnim`'s shadow half, and
-  `ActiveAnimZAdjust=-60` ranks the slot.
-- **A Brute mutated on a bridge appeared on the ground under the deck.** Retail
-  `AnimClass::Update` (`0x423AC0`) re-reads the cell after `Unlimbo` and marks
-  the new man `OnBridge` when the cell carries a bridge whose floor is strictly
-  below the animation's Z; the trait here captured the victim's bridge state for
-  the obstacle test and then dropped it at `spawnObject`, which sets only the
-  tile. The mark, the deck elevation and the zone now move together. The zone is
-  read off the surface underfoot rather than off the mark, because a low bridge
-  withholds the mark under retail's strict test — deriving the zone from that
-  absent mark read the *water* the bridge spans, which made the Brute a naval
-  object, unable to rejoin the deck and without its death sequence.
-- **The cursor picked the wrong tile away from the centre of the screen at any
-  zoom but 1.** The engine carried two pointer inverses: `RaycastHelper` goes
-  through the real camera and is right at every zoom, while
-  `MapTileIntersectHelper` and the iso fallback in `WorldViewportHelper` used the
-  raw camera pan with no zoom term at all. The error is `|point − viewportCentre|
-  × (zoom − 1)` — zero at the centre, 8 tiles at the corner measured at zoom 2 —
-  which is why the 1:1 pixel-scale option could not fix cursor precision: the
-  pointer path never reads the pixel ratio. Both hand-rolled inverses now un-zoom
-  about the world-viewport centre and add the pan the camera actually applied,
-  taken from `WorldScene.getSnappedPan()`.
-- **Under pointer lock the software cursor ran slower than the mouse.** The
-  position accumulated `movementX/Y` — CSS pixels — into logical pixels, so in
-  Native pixel scale 300 px of mouse moved it 200 px on screen. Every mouse
-  position now derives from the client rect rather than `offsetX`, which only
-  Chromium un-transforms.
-
 ### Added
 
-- **The Magnetron can lift aircraft.** Retail capture is Unit *or* Aircraft:
-  `ReleaseLocomotor` sets `IsCrashing` on any airborne victim, and
-  `FlyLocomotion` wrecks `AirportBound` types and lands the rest, while arrival
-  puts every type down intact. A prerequisite came out of the same work —
-  `MoveTrait` now skips locomotor ticks while movement is disabled, without which
-  `WingedLocomotor.tickStationary` crashed a Harrier the moment the hold lifted
-  it off the ground.
-- **Pulsing range rings under an armed superweapon cursor.** Stock YR 1.001
-  draws a house-coloured ring set of the superweapon's `Range` key under the
-  pointer while Action Lines is on
-  (`TacticalClass::DrawPlacementCircles 0x6DBE20`); `SpecialActionMode` only set
-  the cursor, so the Genetic Mutator and Psychic Dominator showed nothing on the
-  terrain. `floor(LineMultiplier·Range)+1` circles of radii `i/LM` tiles, the
-  player colour lerped toward black by retail's `Color_Lerp` (`0x6612C0`,
-  `c += w·(0−c)/256`, counter ±10 a frame), each ring one step ahead of the
-  previous. Note that these are the weapon's `Range`, not the effect footprint —
-  5 cells for the Mutator, 1.4 for the Dominator.
-- **A HUD Scale control, back in Native pixel scale.** In Native the logical
-  viewport is the window in device pixels, and browser page zoom moves
-  `devicePixelRatio` and the CSS window size by reciprocal factors — measured:
-  zoom 1.25 took dpr 1.5 to 1.875 and `innerWidth` 1186 to 949, product unchanged
-  — so page zoom could never move the layout, and the OS display scale cannot be
-  recovered from the DOM at all. The game therefore owns the gesture: Ctrl+wheel
-  walks a UI scale through Chromium's own presets, Ctrl+0 resets, and Options
-  shows it as **HUD Scale**. Scaled mode is untouched and keeps the browser's
-  zoom.
+#### Campaign
+
+- **Both Yuri's Revenge campaigns** start from Single Player in the main menu, with the
+  retail choice of side and difficulty. A victory leads to the next mission of the same
+  side. A defeat offers the mission again.
+- **The missions run on their own map data.** The map supplies the houses, their
+  alliances and credits, the preplaced units and buildings, the triggers and the teams
+  with their scripts.
+- **Reinforcements arrive as the map asks**: by road, transport, paradrop or chrono.
+- **Computer houses fight for their base.** They build the members that their teams
+  lack, rebuild lost buildings, choose superweapon targets and send free units against
+  an attacker.
+- **The mission is told in full**: the loading picture with the objectives, the
+  briefing, full-screen movies, radar transmissions, text and spoken lines.
+- **A won mission shows the single-player score** with rank, kills and par time.
+- **Difficulty changes the mission.** Rate of fire, credits and the triggers follow the
+  chosen level.
+- **Base gates open for their owner and allies**, and close again.
+- **Crates that a mission map contains can be picked up**, and give the bonus that the
+  map names.
+
+#### Saving
+
+- **A save stores the state of the game instead of a replay of it.** This covers
+  campaign missions and skirmishes against the built-in bots. A skirmish with a custom
+  bot or a custom bot difficulty still saves a replay.
+- **Each mission leaves a save at its start.** It survives a new build.
+- **A save is checked before the running game is left.** A damaged or incompatible file
+  is refused with a message.
+
+#### Network play
+
+- **A match no longer drifts apart in silence.** The players compare a hash of the whole
+  game state as they play. A difference stops the match, names the tick and saves a
+  report on each machine.
+- **Commands are scheduled ahead by a delay measured from the connection**, so a slower
+  link does not stall every turn.
+- **A player who disconnects is handled the same way for everyone.** The others see a
+  waiting dialog, and after a timeout the drop applies on one agreed tick.
+- **In fixed teams, a living ally takes over the army of a lost player.**
+- **Different builds, rules or mods cannot start a match together.** The room refuses
+  them with a reason.
+- **Two players can pair by a six-character room code** where a pairing server is
+  configured. The pasted invite and the QR code still work without one.
+- **STUN and TURN servers can be set in `config.ini`.** A public STUN server is the
+  default. Before, an invite carried only local network addresses.
+
+#### Interface
+
+- **HUD Scale in Native pixel scale.** Ctrl+wheel steps the size of the interface,
+  Ctrl+0 resets it, and Options shows the value.
+- **An armed superweapon shows pulsing range rings** under the cursor, in the player's
+  colour.
+- **The logo movie plays at each start and the intro once**, before the main menu, where
+  the import found them.
 
 ### Changed
 
-- **The Psychic Dominator runs off its animations instead of an invented
-  countdown.** Retail's state machine (`0x53AE50` / `0x53AF40` / `0x53B080`) has
-  no tick countdown: the blast fires when `DominatorFirstAnim` reaches
-  `DominatorFireAtPercentage` of its frames — at the latest when that anim runs
-  out — the damage is `DominatorWarhead` over its own `CellSpread`, and the
-  capture sweeps `min(DominatorCaptureRange, 10)` cells with the
-  `CanBePermaMindControlled` predicate, creating no controller link and consuming
-  no capacity. The sequence ends off the second anim's own tail. The invented
-  45-tick deferment and 30-tick blast shield are gone, and the capture footprint
-  is retail's `CellSpreadCount` (9/21/37) rather than a Chebyshev square.
-- **Area guard scans twice a unit's range, capped at 16 cells.** Retail
-  `GetGuardRange(1)` (`0x707E60`): `GuardRange` when the type sets one, else the
-  longer of the two weapon slots, doubled and capped at 4096 leptons; the port
-  had `min(15, 2g−1)` over a selected-weapon-only maximum. The plain idle reach
-  stays the weapon range, which is retail's `ThreatType::Range` scan falling
-  through to `IsCloseEnough`.
+#### Movement
 
-### Tooling and verification (not player-facing)
+- **Vehicles slow down before a stop and react to slopes.** A damaged vehicle is slower,
+  and speed on each kind of land follows the retail table.
+- **Hovercraft accelerate, bob and turn as in retail**, and stop over an occupied cell.
+- **Infantry walks at full speed on every land and crawls slower.**
+- **Harriers approach a point on a ring around the target** and keep it for a while.
+- **Crushing follows retail.** Infantry ahead of a crusher scatters only when the rules
+  allow it, a wall that a player built is crushed like a map wall, and a crushed
+  transport takes its passengers with it.
+- **Planes enter from the map edge of their house**, and all planes of a paradrop start
+  together.
 
-- **Live checks became committed scenarios.** `redalert2/e2e/` now carries a
-  shared Playwright driver (`bun run e2e [--list] [name …]`, a persistent profile
-  per scenario, `__ra2debug` wrappers, engine enums re-exported from `src/` so a
-  renumbering cannot desync a scenario, a fail-fast `expect`/`table` reporter,
-  every knob from the environment) and roughly three dozen scenarios covering the
-  behaviours above. Before this, every fix was proved by a probe written into the
-  session scratchpad and gone with it.
-- **A run leaves a watchable recording.** `E2E_VIDEO=1` records the scenario's
-  context to `e2e/out/<name>-<timestamp>.webm`; `setLobbySpeed` drives the lobby
-  slider and the boot fails if the read-back tick multiplier disagrees;
-  `markAction` plus an ffmpeg cut drop the boot; `frameCast`/`revealCast` put
-  every actor on screen and out of the shroud before the mark; captions are
-  written through the game's own debug-text HUD (raised to 20 px, previous lines
-  sliding down and greying rather than being replaced) so a clip says what it is
-  proving.
+#### Stealth and disguise
 
-- **A limit watchdog that actually resumes.** A detached PowerShell process
-  reads `quotaLimits.resetsAt` and `rateLimitType` out of the transcript, sleeps
-  out the five-hour window and resumes the session — in the orchestrator's own
-  permission class, through `Start-Process` with stdout, stderr and stdin
-  redirected to real files — and it keeps ticking rather than standing down after
-  one wake. `-TestResume` runs the action path on demand, which is what the first
-  version lacked: it detected a real limit to the second and then failed six
-  resumes in silence.
-- **Agent and hook rollout under `.claude/`.** A `safe-destructive` hook that
-  denies the shapes the CLI's own guard would stop to ask a human about; the
-  `implementer` agent type (Opus 5, medium effort) and the fan-out-free
-  `doc-worker`; the dispatch prompt template taken from konung-flow after the
-  `.md` form broke every spawn.
-- **Checks that could not fail, fixed.** `framesOf` built its pattern with `\d`
-  inside a template literal, so every "real artmd section" superweapon test ran
-  against a one-frame fallback instead of the frame counts it quoted; the
-  Dominator's dish is now pinned against the real transition table with all six
-  buildings' `LoopCount=-1` read from the ini rather than retyped; the drain
-  round's AC-2 counts reads of the weapon range instead of relying on a fixture
-  that crashed; a break watch gates on sampling *density* rather than an absolute
-  frame count; pixel assertions are fractions of the box actually read rather
-  than absolute counts against a viewport-clamped strip; the `Cloneable` source
-  scan got a timeout that fits what it does.
-- **Stale baselines swept out of the criteria.** Forty task documents and
-  thirty-five `kflow/specs/` verify lines no longer quote a fixed typecheck count
-  as the target; they name the measurement. Every `AC-<n>` id in
-  `BuildingActiveAnim.test.ts` and in `building-anim-layers.md` now names its
-  owning task, after two tasks' numbering had collided in one file.
+- **Cloaking runs through stages.** A unit can be targeted until it is fully hidden, and
+  fades in and out by level.
+- **A detector reveals a hidden unit only to its own house**, on the minimap too.
+- **Submarines dive and surface by retail's conditions.** A stunned boat comes up.
+- **A Mirage Tank keeps its disguise when it fires** and blinks instead. Damage no
+  longer strips a Spy of his disguise.
+- **The Spy Plane is a real aircraft.** It flies in, uncovers a corridor along its path
+  and can be shot down. Before, a circle opened at the target at once.
+
+#### Weapons and damage
+
+- **Units choose between their two weapons, and among targets, by retail's rules.** An
+  idle unit picks its target by threat.
+- **Bot units answer an attacker at any distance**, and return to their order
+  afterwards.
+- **Prism Towers support one another as a chain**, and support makes the beam wider. The
+  Tesla Coil fires at the end of its charge.
+- **Gattling weapons spin up with sound from the start of the engagement**, and their
+  barrels turn with the shots.
+- **Radiation fades every tick, and overlapping shots add up.**
+- **A bridge collapses by a chance roll** on each blast that can hurt it.
+- **A Battle Fortress fires from its ports**, and each passenger uses the weapon that
+  the rules name for a transport.
+
+#### Yuri's units and buildings
+
+- **Slave Miner.** Slaves mine at retail's pace and rest after each delivery. When the
+  miner dies, they join the killer or turn neutral.
+- **Magnetron.** It lifts aircraft as well as vehicles, holds its attack while the
+  victim hangs, and kills what it drops a vehicle on. A vehicle dropped on a unit, a
+  building or impassable ground dies too.
+- **Mastermind.** An overload shakes the hull and throws sparks, and armour now counts
+  against its damage.
+- **Yuri and Yuri Prime.** A deployed Yuri fires sooner, on the frame that his art
+  names. A capture is heard by both the captor and the robbed house.
+- **Virus.** A kill leaves a visible, harmful gas cloud.
+- **Chaos Drone.** Deploying it releases gas again and again until the next order.
+- **Floating Disc.** Its laser charges around the ring before it strikes, and the ring
+  and the beam are three pixels wide. An attack order moves the disc to a new building.
+- **Boomer.** It no longer shells the coast by itself, and its missiles lift, tilt and
+  leave smoke by retail's timing.
+- **Tank Bunker.** A tank drives in step by step, turns its turret to the target and
+  fires its own gun. The walls have their sounds, and a sale lets the tank out.
+- **Bio Reactor.** Its output follows its health and crew. It shows one look when empty
+  and another when manned, and a C4 charge kills the crew.
+
+#### Allied and Soviet units
+
+- **Boris.** His MiGs enter spread out, fire real missiles in one volley, fly through
+  and turn home. They break off when he stops painting. He can call them on a friendly
+  building with a forced attack.
+- **Siege Chopper.** It lands before it unfolds, plays its animation, and refuses to
+  move while deployed.
+- **Terror Drone.** A repair, the Iron Curtain or a Grinder ends the infestation as in
+  retail. A drone that is let out is stunned for three times its reload.
+- **Chrono Miner.** It can warp home from one cell away, and lands beside a blocked
+  dock.
+- **Crazy Ivan.** His bomb shows its mark only to its owner and to a player with an
+  engineer near.
+
+#### Superweapons and crates
+
+- **Superweapons are on by default in the skirmish lobby**, as in retail.
+- **The Psychic Dominator blasts and captures on the frames of its animation**, not
+  after a fixed countdown.
+- **The Force Shield covers only your and your allies' buildings in its radius**, and
+  plays a sound before it ends.
+- **The Genetic Mutator kills dogs and Rocketeers** instead of turning them into Brutes.
+- **A launch shows a radar event**, and the Psychic Dominator's shockwave ripples over
+  the ground.
+- **Crates follow the retail table.** A money crate pays 2000 to 2900, a bonus reaches
+  everyone near the crate, and a player with no base can receive an MCV.
+- **A skirmish ignores crates drawn into the map file.** In 0.7.1 they stood there and
+  could not be collected.
+
+#### Economy, production and buildings
+
+- **Harvesters mine and unload at retail's rates**, and choose the richest cell of the
+  nearest ring that has ore.
+- **Low power slows construction half as much as before.** At 75% power it runs
+  at 75%.
+- **An oil derrick pays on retail's schedule**, counted from its placement.
+- **A Service Depot charges the full price of a step or repairs nothing.**
+- **A war factory holds the next vehicle until its door has closed.** An idle factory of
+  the same type takes it over.
+- **A destroyed or sold building leaves retail's crew**, Yuri's buildings included.
+- **A selected garrison shows its men to every player.**
+
+#### Match and bot
+
+- **Players start far apart.** Each next house takes the free start farthest from the
+  others, and its first units stand in rings around it.
+- **Defeat follows retail with Short Game on and off.** Everything that a beaten player
+  still owns is destroyed, and a skirmish ends with the last human player.
+- **The score screen has retail's columns, order and points**, and appears sooner.
+- **The bot keeps its economy alive.** It rebuilds a lost refinery and saves for a
+  second ore collector.
+- **The bot reaches its superweapon and uses it**, and finds room for buildings in a
+  dense base.
+- **Bot squads reach your base.** They used to circle on the way.
+- **Bot difficulty changes the rate of fire.** A Brutal bot shoots faster and an Easy
+  bot slower.
+
+#### Look and sound
+
+- **Vehicles are shaded by the retail table**, and lit from the lower left.
+- **Flying vehicles and high bridges cast retail's shadows**, and a high bridge covers
+  the shadows under it.
+- **Beams, order lines and sparks have retail's width and colour.** Tank lasers show
+  their dotted target line.
+- **The Iron Curtain, the Force Shield and berserk tint units** with the colours of the
+  rules file.
+- **War factory doors open and close**, and the Grand Cannon's barrel recoils.
+- **Cursors turn at retail's speed**, with their hot spots at the screen edges.
+- **Walls, rocks and crates cover the soldier behind them.**
+- **The in-game menu of a Yuri player has Yuri's artwork**, not the Soviet one.
+- **Eighteen Yuri's Revenge sounds that were never read now play.**
+- **The announcer queues and interrupts its lines as retail does.**
+- **A badly damaged unit cries out**, and a unit confirms an attack with the line of the
+  weapon it will use.
+
+### Fixed
+
+#### Crashes and freezes
+
+- **Placing a Gap Generator stopped the match**, for the player and for an Allied bot.
+- **A unit that was hit as its target died stopped the match.**
+- **A replay went out of step with the match**, and failed on a disguised unit.
+
+#### Orders and movement
+
+- **A unit that left the map in mid-move kept its cells blocked.**
+- **An order given to a unit that was still warping in was lost.**
+- **The cursor picked the wrong tile** away from the centre of a zoomed screen.
+
+#### Combat and bridges
+
+- **Nukes, shrapnel and airburst shells did no damage.**
+- **A unit held by a Magnetron could not be shot**, and Stop did not release it.
+- **Vehicles never rocked** under a Terror Drone or a heavy hit.
+- **An enemy Spy, Mirage Tank or cloaked unit was drawn as if it were yours.**
+- **Two bots on the last lobby team of a small map fought each other.**
+- **A unit on a bridge and a unit under it shot at each other for ever.**
+- **A shell flew through the deck**, and a blast on the deck hurt those below.
+- **A click near the end of a bridge sent the unit onto it.**
+- **A vehicle on the deck cast its shadow on the ground** below.
+- **A Brute mutated on a bridge appeared under it.**
+
+#### Buildings and economy
+
+- **Harvesters boxed each other in at a busy refinery**, and could wait there for ever.
+- **A damaged power plant kept its full output.**
+- **A plant drained by a Floating Disc kept turning.** A superweapon building without
+  power kept blinking.
+
+#### Interface and sound
+
+- **Opening the in-game menu made the cursor jump**, and a browser glitch could throw it
+  to the edge of the screen.
+- **The locked cursor ran slower than the mouse** in Native pixel scale.
+- **F11 did not enter the full-screen layout** on some scaled displays.
+- **The main menu could show raw text keys** in place of words.
+- **The disarm cursor gave away a hidden bomb.**
+- **The first start looked frozen** while it copied a large file.
+- **Every explosion played its sound twice**, and some sounds had the wrong place.
+- **The Guardian GI's missile was silent.**
+
+### For developers
+
+- **Behaviours have live scenarios.** `redalert2/e2e/` drives the running game in a
+  browser at the speed of network games, and can record a captioned clip with sound.
+- **The state hash covers the whole simulation.** A test plays one match twice from one
+  seed and compares the hash on every tick. A command-line tool compares two desync
+  reports and names the field that differs.
+- **Retail can be observed.** The scripts under `redalert2/e2e/retail/` run a staged
+  scene with code translated from your own `gamemd.exe` and print object fields per
+  frame. No retail code is included.
+- **Missions have automated runs** that play each map to its victory and its defeat. The
+  test tools pick the tests that a change affects.
 
 ## [0.7.1] — 2026-09-03
 

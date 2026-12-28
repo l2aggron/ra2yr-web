@@ -38,6 +38,10 @@ the answer was read out of a Ghidra decompile of the retail `gamemd.exe` — the
 addresses cited in the changelog and in commit messages come from there. No
 retail code or data is included in this repository.
 
+Since 0.8.0 it is more than a skirmish: both Yuri's Revenge campaigns are in the
+main menu, and two or more players can finish a match over a network. What is
+missing or unproven stands first in the changelog, under *Known limitations*.
+
 Released in slices, so the progress is readable one step at a time:
 
 | release | what |
@@ -49,6 +53,7 @@ Released in slices, so the progress is readable one step at a time:
 | [0.6.0](../../releases/tag/v0.6.0) | one command that plays the game on macOS, Linux and Windows, a desktop icon on each, and six fixes found by playing |
 | [0.7.0](../../releases/tag/v0.7.0) | sprites drawn 1:1 as retail draws them, a re-import you can actually see, and five more fixes from playing |
 | [0.7.1](../../releases/tag/v0.7.1) | the title loop starts in the two cases 0.7.0 could not measure |
+| [0.8.0](../../releases/tag/v0.8.0) | both Yuri's Revenge campaigns, saves that hold the game state, network matches that check themselves, and the skirmish compared with retail type by type |
 
 [CHANGELOG.md](CHANGELOG.md) states every one of them and why.
 
@@ -117,7 +122,8 @@ In rough chronological order:
   action log up to the saved tick; loading resimulates it deterministically
   at maximum speed and hands control back. This forced a real determinism
   audit (an RNG seed was silently losing millisecond precision in a
-  round-trip through the save format).
+  round-trip through the save format). Since 0.8.0 of this fork a save holds the
+  game state itself, and only a skirmish with a custom bot still saves a replay.
 
 ### Making it Yuri's Revenge
 The engine had YR scaffolding but booted RA2-only. Getting to a **fully
@@ -336,7 +342,7 @@ seeding and all — start the launcher in shell mode: `./scripts/play.sh shell`
 | `redalert2/src/game/ai/thirdpartbot/builtIn/` | The skirmish AI: personalities, doctrines, retail trigger DB, superweapon officer, squad micro |
 | `redalert2/src/game/ai/.../ai-ini/aiTriggerDb.ts` | Parser/evaluator for the retail `aimd.ini` attack-team database |
 | `redalert2/src/game/ai/.../logic/superweapons.ts` | The superweapon officer (targeting, timing, anti-SW Force Shield) |
-| `redalert2/src/gui/screen/mainMenu/loadGame/` | Mid-match save/load (replay-backed) |
+| `redalert2/src/gui/screen/mainMenu/loadGame/` | Mid-match save/load |
 | `ios/` | XcodeGen project: Swift shell, WKWebView, bundle scheme handler |
 | `scripts/setup.sh` | One-shot setup: deps + retail import + next steps |
 | `scripts/prepare-gameres.ts` | The asset importer (what `setup.sh` runs for you) |
