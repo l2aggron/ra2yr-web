@@ -86,6 +86,22 @@ describe.skipIf(!file)('every building of the retail artmd.ini', () => {
         expect(slots.map(slot => animDepthOffset(slot, undefined, true))).toEqual([1, 3, 2]);
     });
 
+    test('SPEC-BAL-15: a slot Position never decides between two slots of one building', () => {
+        // Retail adds the slot's Position to its Y-sort (0x451890, 0x422BC0); assignDepthRanks
+        // leaves it out. That is the same order only while no building with two slots declares one.
+        const shifted: string[] = [];
+        for (const name of buildings) {
+            const props = new BuildingAnimArtProps();
+            props.read(art!.getSection(name) as any, objectManager);
+            const slots = [...props.getAll().values()].flat()
+                .filter((slot) => slot.type !== AnimationType.BUILDUP && slot.type !== AnimationType.UNBUILD);
+            for (const slot of slots) {
+                if (slot.offset!.x || slot.offset!.y) shifted.push(`${name}: ${slots.length} slot`);
+            }
+        }
+        expect(shifted).toEqual(['GAHPAD: 1 slot']);
+    });
+
     test('AC-R6 every slot stays on its side of the body within one tile', () => {
         const wrong: string[] = [];
         for (const name of buildings) {
