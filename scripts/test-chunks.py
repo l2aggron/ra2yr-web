@@ -567,7 +567,7 @@ def main():
         return prepared
     key, prints, selected, new, claim = prepared
     try:
-        seconds = {f: min(estimate(f, h, history, heavy)[1] for h in hosts) for f in files}
+        seconds = {f: max(estimate(f, h, history, heavy)[1] for h in hosts) for f in files}  # a record of one host can be old
         if signal:
             files = select.signal(files, selected, new, prints, seconds, args.quick)
         if args.dry_run:

@@ -167,6 +167,14 @@ class Selection(unittest.TestCase):
         self.assertIn("DEFERRED 1 files", out)
         self.assertIn(A, out)
 
+    def test_quick_uses_the_slower_host(self):
+        self.drive()
+        c.helper.snapshot.return_value = self.change()
+        c.save(self.root / "test-chunks-history.json", {f: {"laptop": {"s": .2}, "hermes": {"s": s}}
+                                                        for f, s in zip((A, B, C), (45, 1, 1))})
+        self.drive("--host", "hermes", "--quick")
+        self.assertEqual(self.jobs, {B, c.TYPE})
+
     def test_ac8_signal(self):
         for flag in ("--quick", "--affected"):
             self.assertTrue(self.drive(flag).strip().endswith("SIGNAL ONLY - no landing verdict"))
