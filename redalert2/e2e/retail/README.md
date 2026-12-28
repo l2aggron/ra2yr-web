@@ -24,6 +24,10 @@ Use a nonzero decimal seed. Every scene needs an `end` at or after its last orde
 Orders fall on exact frames. `only` writes the objects of the scene and leaves the rest of the map out. Keep bystanders unarmed: an
 armed one shoots at house 0 and spoils the numbers.
 
+Add one `picture FROM TO X Y W H` line to save a W x H rectangle starting at (X, Y) in `out/SCENE.RUN.rgb`.
+It contains one raw rgb24 picture per frame from FROM through TO inclusive, regardless of the dump step.
+Read it with `ffmpeg -f rawvideo -pix_fmt rgb24 -s WxH -i out/SCENE.RUN.rgb`, substituting the dimensions and filename.
+
 ## Build it again
 
 Everything lives in `D:/my/retail-oracle` and in the WSL distribution `ra2oracle` (Ubuntu 24.04). Nothing of it is in git,

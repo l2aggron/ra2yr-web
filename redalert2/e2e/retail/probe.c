@@ -17,6 +17,8 @@
  *   at F mission NAME N                 queue mission N (5 Guard, 15 Hunt)
  *   at F byte NAME OFFSET VALUE         write one byte of the object, for a state that no order gives
  *   dump FROM TO STEP                   which frames are written
+ *   picture FROM TO X Y W H             one rectangle per scene, raw RGB24 in ORACLE_OUT.rgb
+ *                                       every frame from FROM through TO inclusive, top row first
  *   field NAME OFFSET SIZE [CLASS]      one more field of every object, SIZE 1, 2, 4 or 8 (double).
  *                                       CLASS limits it to one WhatAmI number: 1 unit, 2 aircraft,
  *                                       6 building, 15 infantry. An offset above 0x6C0 needs it: in
@@ -52,6 +54,7 @@ static struct { char name[32]; uint32_t object, id; } g_named[128];
 static int g_actions, g_fields, g_names, g_from, g_to = -1, g_step = 1, g_end = -1, g_first = -1, g_seeded, g_globals, g_only;
 static uint32_t g_seed;
 static FILE *g_out;
+static struct { int from, to, x, y, w, h; FILE *file; } picture = { .to = -1 };
 
 static void die(const char *what, const char *arg) {
     fprintf(stderr, "[oracle] ERROR %s: %s\n", what, arg);
@@ -80,6 +83,10 @@ static void load(void) {
         if (!strcmp(word, "seed")) ok = g_seeded = sscanf(line, "%*s %u %n", &g_seed, &n) == 1 && g_seed;
         else if (!strcmp(word, "dump"))
             ok = sscanf(line, "%*s %d %d %d %n", &g_from, &g_to, &g_step, &n) == 3 && g_step > 0;
+        else if (!strcmp(word, "picture") && picture.to < 0)
+            ok = sscanf(line, "%*s %d %d %d %d %d %d %n", &picture.from, &picture.to,
+                        &picture.x, &picture.y, &picture.w, &picture.h, &n) == 6 &&
+                 picture.from >= 0 && picture.to >= picture.from && picture.w > 0 && picture.h > 0;
         else if (!strcmp(word, "end")) ok = sscanf(line, "%*s %d %n", &g_end, &n) == 1;
         else if (!strcmp(word, "field") || !strcmp(word, "global")) {
             field_t x = {0};
@@ -112,6 +119,13 @@ static void load(void) {
     fclose(f);
     if (g_end < 0) die("missing or invalid end", path);
     if (g_to > g_end) die("dump after end", path);
+    if (picture.to > g_end) die("picture after end", path);
+    if (picture.to >= 0) {
+        char rgb[strlen(out) + sizeof ".rgb"];
+        sprintf(rgb, "%s.rgb", out);
+        picture.file = fopen(rgb, "wb");
+        if (!picture.file) die("cannot write picture", rgb);
+    }
     for (int i = 0; i < g_actions; i++)
         if (g_action[i].frame > g_end) die("action after end", g_action[i].verb);
 }
@@ -213,8 +227,34 @@ static void value(const field_t *f, uint32_t p) {
     else fprintf(g_out, "\"%s\":%d", f->name, f->size == 1 ? M8(p) : f->size == 2 ? *(int16_t *)(uintptr_t)p : (int)M32(p));
 }
 
+static void capture(void) {
+    const uint8_t *px = NULL;
+    const uint32_t *pal;
+    int w = 0, h = 0, pitch = 0, bpp = 0;
+    if (!hle_dd_frame(&px, &w, &h, &pitch, &bpp, &pal, NULL) || !px || bpp != 16 ||
+        picture.x < 0 || picture.y < 0 || picture.x > w - picture.w || picture.y > h - picture.h) {
+        char screen[96];
+        snprintf(screen, sizeof screen, "screen %dx%d, %d bpp", w, h, bpp);
+        die("cannot capture picture", screen);
+    }
+    uint8_t row[3 * (size_t)picture.w];
+    for (int y = 0; y < picture.h; y++) {
+        const uint8_t *src = px + (picture.y + y) * pitch + 2 * picture.x;
+        uint8_t *dst = row;
+        for (int x = 0; x < picture.w; x++, src += 2) {
+            unsigned pixel = src[0] | (src[1] << 8);
+            unsigned r = pixel >> 11, g = (pixel >> 5) & 63, b = pixel & 31;
+            *dst++ = (r << 3) | (r >> 2);
+            *dst++ = (g << 2) | (g >> 4);
+            *dst++ = (b << 3) | (b >> 2);
+        }
+        if (fwrite(row, 1, sizeof row, picture.file) != sizeof row) die("picture write failed", getenv("ORACLE_OUT"));
+    }
+}
+
 static void dump(int frame) {
-    fprintf(g_out, "{\"frame\":%d,", frame);
+    /* The picture was drawn before this frame's logic and counter increment, so the draw read clock - 1. */
+    fprintf(g_out, "{\"frame\":%d,\"clock\":%u,", frame, M32(FRAME));
     for (int k = 0; k < g_globals; k++) value(&g_global[k], M32(g_global[k].base) + g_global[k].offset), fputc(',', g_out);
     fputs("\"objects\":[", g_out);
     int written = 0;
@@ -248,7 +288,9 @@ void oracle_frame(void) {
     for (int i = 0; i < g_actions; i++)
         if (!g_action[i].done && g_action[i].frame <= frame) { g_action[i].done = 1; act(&g_action[i]); }
     if (frame >= g_from && frame <= g_to && (frame - g_from) % g_step == 0) dump(frame);
+    if (frame >= picture.from && frame <= picture.to) capture();
     if (g_end >= 0 && frame >= g_end) {
+        if (picture.file && fclose(picture.file)) die("picture close failed", getenv("ORACLE_OUT"));
         fclose(g_out);
         fprintf(stderr, "[oracle] done at frame %d\n", frame);
         fflush(NULL);

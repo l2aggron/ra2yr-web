@@ -1,0 +1,11 @@
+# What does the owner of a disguised Mirage see in each of the 256 phases?
+# The HTNK beside it is the opaque reference.
+seed 12345
+only
+field disguised 0x1D8 1
+field created 0x1DC 4
+at 5 create mirage MGTK 0 60 24
+at 5 create rhino HTNK 0 63 24
+dump 6 1180 1
+picture 600 1180 1000 190 400 230
+end 1180
