@@ -1,5 +1,5 @@
 // A Robot Tank without its Robot Control Center (robot-tank-shutdown AC-1, AC-2,
-// AC-5, AC-8, AC-9, AC-10). Grouped: one shoreline, one view.
+// AC-5, AC-8, AC-9, AC-10, AC-11, AC-13). Grouped: one shoreline, one view.
 //
 // Retail: the house deactivates every Robot Tank in the frame it loses its last
 // working centre (TechnoClass::Deactivate 0x70FC90). The hover locomotor then
@@ -224,6 +224,13 @@ export async function run({ page, config, expect, table, section, log }) {
     const death = sold.rows.findIndex((row) => row.water.dead);
     log(`  the tank over water died ${death - water.from} ticks after its shutdown`);
     expect(death > 0, 'AC-9: the tank over water is destroyed', sold.rows.at(-1).water);
+    // SPIN_TICKS after the sale the wreck is still on its 3 s way down.
+    const hull = () => page.evaluate(() => {
+        const wreck = window.__ra2debug.renderableManager.getRenderableByGameObject(window.__e2eCast.water);
+        return wreck ? { y: wreck.mainObj.position.y, visible: wreck.mainObj.visible } : null;
+    });
+    const sinking = await hull();
+    expect(sinking && sinking.y < 0, 'AC-13: the wreck goes down', sinking);
     expect(!sold.rows.at(-1).land.dead, 'AC-10: the tank over land lives', sold.rows.at(-1).land);
     expect(held.turns.length === 0, 'AC-11: the lifted tank does not spin', held.turns);
 
@@ -238,6 +245,10 @@ export async function run({ page, config, expect, table, section, log }) {
     const still = await record(page, null, 'never', STILL_TICKS);
     const stuck = still.rows.at(-1).held;
     expect(stuck.offline && !stuck.dead && stuck.at.join() === heldAt.join(), 'AC-2: the landed tank is offline and does not move', { heldAt, stuck });
+
+    await page.waitForTimeout(2000);
+    const wreck = await hull();
+    expect(wreck === null, 'AC-13: the sunken wreck is off the map', wreck);
 
     section('phase 3 - the centre returns during a lift (AC-1)');
     await caption(page, 'The Magnetron lifts the offline tank, a new Center comes up meanwhile (AC-1)\nAfter the drop the tank drives again');

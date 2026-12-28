@@ -424,13 +424,14 @@ export class Vehicle {
             }
             this.placeholder?.setOpacity(opacity);
         }
-        if ((t || a || s || n || roChanged) &&
-            (n && this.highlightAnimRunner.tick(i),
-                (highlightIntensity = n ? this.highlightAnimRunner.getValue() : 0),
-                A.ExtraLightHelper.multiplyVxl(this.vxlExtraLight, this.baseVxlExtraLight, this.lighting.getAmbientIntensity(), highlightIntensity as any),
-                A.ExtraLightHelper.multiplyShp(this.shpExtraLight, this.baseShpExtraLight, highlightIntensity as any),
-                this.applyObjectTint(tint),
-            this.gameObject.isDestroyed && this.resolveObjectRemove)) {
+        if (t || a || s || n || roChanged) {
+            n && this.highlightAnimRunner.tick(i);
+            highlightIntensity = n ? this.highlightAnimRunner.getValue() : 0;
+            A.ExtraLightHelper.multiplyVxl(this.vxlExtraLight, this.baseVxlExtraLight, this.lighting.getAmbientIntensity(), highlightIntensity as any);
+            A.ExtraLightHelper.multiplyShp(this.shpExtraLight, this.baseShpExtraLight, highlightIntensity as any);
+            this.applyObjectTint(tint);
+        }
+        if (this.gameObject.isDestroyed && this.resolveObjectRemove) {
             if ((this.squidGrabAnim &&
                 (this.posObj?.remove(this.squidGrabAnim.get3DObject()),
                     this.squidGrabAnim.dispose(),
