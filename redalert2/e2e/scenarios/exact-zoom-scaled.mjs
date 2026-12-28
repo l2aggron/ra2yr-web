@@ -124,7 +124,7 @@ export async function run({ page, config, expect, log }) {
             // The same place as Scaled drew it before SPEC-PX-27: the zoom on the device grid, no filter.
             await writeFile(join(dir, `${dsf}-${zoom}-grid.png`), Buffer.from(result.grid, 'base64'));
             if (zoom === 1) {
-                await caption(page, 'AC-11 Frame time over 120 synchronized draws per path');
+                await caption(page, 'AC-11 Frame time over 200 synchronized draws per path, taking turns');
                 const cost = await page.evaluate(measure, 'cost');
                 log(JSON.stringify(cost));
                 await writeFile(join(dir, `${dsf}-cost.json`), JSON.stringify(cost, null, 2));
@@ -202,21 +202,32 @@ async function measure(op) {
             const Renderer = d.renderer.constructor;
             const exact = Renderer.exactZoom;
             const pan = w.cameraPan.getPan();
+            // A long series slows down by itself: the same direct draw took 6.9 ms first and 17.4 ms
+            // after one more series (2026-12-28). So the two ways take turns, after a warm-up.
             function time(filtered) {
                 Renderer.exactZoom = filtered;
                 w.updateCamera(pan, filtered ? zoom : Math.round(zoom * ratio * 15) / (ratio * 15));
                 renderRect(false);
                 gl.finish();
                 const start = performance.now();
-                for (let i = 0; i < 120; i++) {
+                for (let i = 0; i < 10; i++) {
                     renderRect(false);
                     gl.finish();
                 }
-                return (performance.now() - start) / 120;
+                return (performance.now() - start) / 10;
+            }
+            function turns() {
+                for (let i = 0; i < 12; i++) time(i % 2 === 0);
+                const sum = { grid: 0, exact: 0 };
+                for (let i = 0; i < 20; i++) {
+                    const first = i % 2 === 0;
+                    for (const filtered of [first, !first]) sum[filtered ? 'exact' : 'grid'] += time(filtered) / 20;
+                }
+                return sum;
             }
             try {
                 const info = gl.getExtension('WEBGL_debug_renderer_info');
-                return { gpu: info && gl.getParameter(info.UNMASKED_RENDERER_WEBGL), frames: 120, meanMs: { grid: time(false), exact: time(true) } };
+                return { gpu: info && gl.getParameter(info.UNMASKED_RENDERER_WEBGL), frames: 200, meanMs: turns() };
             } finally {
                 Renderer.exactZoom = exact;
                 w.updateCamera(pan, zoom);
