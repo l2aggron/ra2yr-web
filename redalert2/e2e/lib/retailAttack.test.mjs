@@ -14,12 +14,13 @@ test('AC-15 contact camera', () => {
     expect(tileInView(camera, [10, 0, 0])).toBe(false);
 });
 
-test('AC-15 living team vehicle, first hit and vehicle hit', () => {
+for (const [name, foundation, reach] of [['a unit', undefined, 6], ['a yard of 4x4', { width: 4, height: 4 }, 9]])
+test('AC-15 living team vehicle, first hit and vehicle hit at ' + name, () => {
     let hit;
     const bot = { isAi: true };
-    const target = { tile: { rx: 0, ry: 0 }, isSpawned: true };
+    const target = { tile: { rx: 0, ry: 0 }, isSpawned: true, getFoundation: foundation && (() => foundation) };
     const me = target.owner = { getOwnedObjects: () => [target] };
-    const unit = { name: 'tank', owner: bot, type: 2, tile: { rx: 6, ry: 0 }, isSpawned: false };
+    const unit = { name: 'tank', owner: bot, type: 2, tile: { rx: reach, ry: 0 }, isSpawned: false };
     const type = { name: 'rush', isGlobal: true };
     const game = {
         currentTick: 0, teams: [{ owner: bot, type, members: [unit] }], teamData: { teamTypes: [type] },
@@ -36,12 +37,12 @@ test('AC-15 living team vehicle, first hit and vehicle hit', () => {
     strike(unit);
     unit.isSpawned = true;
     for (const change of [{ isDestroyed: true }, { isDestroyed: false, type: 1 }, { type: 2, owner: me },
-        { owner: bot, tile: { rx: 6, ry: 1 } }]) {
+        { owner: bot, tile: { rx: reach + 1, ry: 0 } }]) {
         Object.assign(unit, change);
         sample();
         expect(!!record.contact).toBe(false);
     }
-    unit.tile.ry = 0;
+    unit.tile.rx = reach;
     game.currentTick = 10;
     sample();
     expect(record.teams).toEqual([{ tick: 0, team: 'rush', members: ['tank'] }]);

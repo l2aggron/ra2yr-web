@@ -105,7 +105,13 @@ for (const side of ['Americans','Russians','YuriCountry']) {
                     if (!contact) for (const unit of team.members) {
                         if (unit.type !== ObjectType.Vehicle || !unit.isSpawned || unit.isDestroyed) continue;
                         const tile = (unit as unknown as typeof targets[number]).tile;
-                        if (targets.some(o => o.owner === human && !o.isDestroyed && Math.hypot(tile.rx-o.tile.rx,tile.ry-o.tile.ry) <= 6)) {
+                        // To the nearest cell of the yard, as in e2e/lib/retailAttack.mjs.
+                        if (targets.some(o => {
+                            const size = (o as { getFoundation?(): { width: number; height: number } }).getFoundation?.();
+                            const gap = (v: number, from: number, cells = 1) => v - Math.max(from, Math.min(v, from + cells - 1));
+                            return o.owner === human && !o.isDestroyed
+                                && Math.hypot(gap(tile.rx, o.tile.rx, size?.width), gap(tile.ry, o.tile.ry, size?.height)) <= 6;
+                        })) {
                             contact = [tick, team.type.name, unit.name].join(' ');
                             break;
                         }

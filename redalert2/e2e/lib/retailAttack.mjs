@@ -25,6 +25,13 @@ export function observeAttack({ debug = window.__ra2debug, record, vehicle, dama
         rec.damage ??= row;
         if (obj?.type === vehicle) rec.vehicleDamage = row;
     });
+    // A yard's `tile` is its north corner. A Floating Disc shoots from beyond 6 cells of that corner, so the
+    // distance goes to the nearest cell the object stands on.
+    const gap = (v, from, size = 1) => v - Math.max(from, Math.min(v, from + size - 1));
+    const distanceTo = (rx, ry, o) => {
+        const size = o.getFoundation?.();
+        return Math.hypot(gap(rx, o.tile.rx, size?.width), gap(ry, o.tile.ry, size?.height));
+    };
     const alive = o => o.isSpawned && !o.isDestroyed && o.tile;
     const sample = () => {
         const tick = game.currentTick;
@@ -40,7 +47,7 @@ export function observeAttack({ debug = window.__ra2debug, record, vehicle, dama
                 if (u.owner !== bot || u.type !== vehicle || !alive(u)) continue;
                 const { rx, ry, z = 0 } = u.tile;
                 const distance = Math.min(...me.getOwnedObjects().filter(o => o.owner === me && alive(o))
-                    .map(o => Math.hypot(rx - o.tile.rx, ry - o.tile.ry)));
+                    .map(o => distanceTo(rx, ry, o)));
                 if (distance > 6) continue;
                 const { width, height } = worldScene.viewport;
                 rec.contact = {
