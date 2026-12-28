@@ -727,7 +727,7 @@ export class Building {
                         : (u =
                             this.gameObject.poweredTrait.isPoweredOn() &&
                                 !n) !== this.lastPowered &&
-                            (this.setPowered(u),
+                            (this.setPowered(u, i),
                                 (this.lastPowered = u),
                                 this.poweredSound?.stop(),
                                 (u = u
@@ -810,6 +810,11 @@ export class Building {
         if (this.gameObject.isDestroyed || !j.has(this.currentAnimType)) {
             return;
         }
+        // The cleared ready slot has not finished the charge phase.
+        if (this.currentAnimType === A.AnimationType.SUPER_CHARGE_LOOP &&
+            !this.powered && this.usesSuperLowPower()) {
+            return;
+        }
         if (this.hasObjectWithStoppedAnimation(this.currentAnimType)) {
             this.setAnimation(j.get(this.currentAnimType), deltaTime);
         }
@@ -844,6 +849,8 @@ export class Building {
     }
     updateImage(o) {
         let l = o === p.DamageType.DESTROYED;
+        if (l) this.hideSuperLowPower();
+        const occupied = this.gameObject.garrisonTrait?.isOccupied();
         l
             ? (this.objectRules.leaveRubble &&
                 this.rubbleObj &&
@@ -851,7 +858,7 @@ export class Building {
                 this.mainObj && (this.mainObj.get3DObject().visible = false))
             : this.gameObject.wallTrait
                 ? this.updateWallImage(this.gameObject.wallTrait.wallType, o)
-                : this.updateMainObjFrame(!!this.gameObject.garrisonTrait?.isOccupied(), o),
+                : this.updateMainObjFrame(!!occupied, o),
             this.bib &&
                 (l && (this.bib.get3DObject().visible = false),
                     this.bib.setFrame(o !== p.DamageType.NORMAL ? 1 : 0)),
@@ -870,8 +877,10 @@ export class Building {
                             e.rewind();
                             return;
                         }
+                        const healthyArt = n === A.AnimationType.ACTIVE && occupied && s.garrisonedArt
+                            ? s.garrisonedArt : s.art;
                         !r || s.damagedArt
-                            ? (e.props.setArt(r ? s.damagedArt : s.art),
+                            ? (e.props.setArt(r ? s.damagedArt : healthyArt),
                                 e.rewind())
                             : console.warn(`<${this.gameObject.name}>: Missing damaged anim ${A.AnimationType[n]},` +
                                 i);
@@ -1555,19 +1564,51 @@ export class Building {
             }
         }
     }
-    setPowered(r) {
+    // UpdateAnimationSlots (0x4547C0) checks Powered before PoweredEffect.
+    private usesSuperLowPower(): boolean {
+        const slot = this.animArtProps.getByType(A.AnimationType.SUPER)[2];
+        return !!slot?.poweredEffect && !slot.pauseWhenUnpowered &&
+            this.objectRules.powered && this.objectRules.power < 0;
+    }
+    private hideSuperLowPower() {
+        const low = this.animObjects.get(A.AnimationType.SUPER_LOW_POWER)?.[0];
+        if (low) {
+            this.setAnimationVisibility(A.AnimationType.SUPER_LOW_POWER, false);
+            this.animations.get(low).stop();
+        }
+    }
+    private playSuperLoop(time: number) {
+        const loop = this.animObjects.get(A.AnimationType.SUPER)[2];
+        this.setAnimationVisibility(A.AnimationType.SUPER, this.powered, 2);
+        if (this.powered) {
+            this.hideSuperLowPower();
+            this.animations.get(loop).start(time);
+        }
+        else {
+            this.animations.get(loop).stop();
+            const low = this.animObjects.get(A.AnimationType.SUPER_LOW_POWER)?.[0];
+            if (low) {
+                this.setAnimationVisibility(A.AnimationType.SUPER_LOW_POWER, true);
+                this.animations.get(low).start(time);
+            }
+        }
+    }
+    setPowered(r, time = 0) {
         this.powered = r;
         if (this.currentAnimType === A.AnimationType.IDLE) {
             this.setActiveAnimationVisible();
         }
-        if (this.objectRules.superWeapon &&
-            this.hasAnimation(A.AnimationType.SUPER)) {
-            var [t, i] = this.getNormalizedAnimType(A.AnimationType.SUPER_CHARGE_LOOP), s = this.animObjects.get(t);
-            if (void 0 === s)
-                throw new Error(`Missing anim object for normalized anim type "${A.AnimationType[t]}"`);
-            i = s[i];
-            let e = this.animations.get(i);
-            r ? e.unpause() : e.pause();
+        if (this.objectRules.superWeapon && this.hasAnimation(A.AnimationType.SUPER)) {
+            if (this.usesSuperLowPower()) {
+                if (this.currentAnimType === A.AnimationType.SUPER_CHARGE_LOOP &&
+                    !this.gameObject.isDestroyed && this.gameObject.healthTrait.health) {
+                    this.playSuperLoop(time);
+                }
+            }
+            else if (this.animArtProps.getByType(A.AnimationType.SUPER)[2]?.pauseWhenUnpowered !== false) {
+                const loop = this.animations.get(this.animObjects.get(A.AnimationType.SUPER)[2]);
+                r ? loop?.unpause() : loop?.pause();
+            }
         }
         // The ActiveAnim family runs on its own power rule and is NOT part of
         // the SUPER family the branch above pauses: retail's Powered arm
@@ -1596,6 +1637,7 @@ export class Building {
         if (!this.gameObject.healthTrait.health)
             throw new Error("We can't switch building animation for a destroyed building");
         const ended = this.currentAnimType;
+        this.hideSuperLowPower();
         switch ((this.hasAnimation(e) || (e = A.AnimationType.IDLE),
             (this.currentAnimType = e),
             this.setAnimationVisibility(A.AnimationType.IDLE, false),
@@ -1726,6 +1768,11 @@ export class Building {
             case A.AnimationType.SUPER_CHARGE_END:
                 if (this.objectRules.superWeapon &&
                     this.hasAnimation(A.AnimationType.SUPER)) {
+                    if (e === A.AnimationType.SUPER_CHARGE_LOOP && this.usesSuperLowPower()) {
+                        this.setLayersReplayed(false);
+                        this.playSuperLoop(t);
+                        break;
+                    }
                     var [s, a] = this.getNormalizedAnimType(e);
                     this.setAnimationVisibility(s, true, a);
                     {
@@ -1733,7 +1780,12 @@ export class Building {
                         a = list[Math.min(a, list.length - 1)];
                     }
                     this.setLayersReplayed(false);
-                    this.animations.get(a).start(t);
+                    const animation = this.animations.get(a);
+                    animation.start(t);
+                    if (e === A.AnimationType.SUPER_CHARGE_LOOP && !this.powered &&
+                        this.animArtProps.getByType(s)[2]?.pauseWhenUnpowered) {
+                        animation.pause();
+                    }
                     break;
                 }
             // falls through

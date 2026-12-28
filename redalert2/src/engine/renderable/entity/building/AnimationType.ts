@@ -27,7 +27,8 @@ export enum AnimationType {
      * in place of the `PoweredSpecial` slots while a `PoweredSpecial=yes`
      * building is power-offline. Only [NANRCT] declares one (`LowPower=NANRCT_P`).
      */
-    LOW_POWER = 21
+    LOW_POWER = 21,
+    SUPER_LOW_POWER = 22
 }
 /**
  * Whether an anim type stands in for the whole building, bib and turret

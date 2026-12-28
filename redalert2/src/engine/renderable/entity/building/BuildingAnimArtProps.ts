@@ -33,6 +33,7 @@ const ANIM_PROP_NAMES = new Map<AnimationType, string[]>([
             "RoofDeployingAnim",
             "UnderRoofDoorAnim"
         ]],
+    [AnimationType.SUPER_LOW_POWER, ["SuperLowPower"]],
     [AnimationType.LOW_POWER, ["LowPower"]],
     [AnimationType.BUILDUP, ["Buildup"]],
     [AnimationType.UNBUILD, ["Buildup"]]
@@ -231,6 +232,7 @@ export class BuildingAnimArtProps {
                     }
                     animData.art = art;
                     animData.pauseWhenUnpowered = config.getBool(propName + "Powered", true);
+                    animData.poweredEffect = config.getBool(propName + "PoweredEffect", false);
                     animData.showWhenUnpowered = !config.getBool(propName + "PoweredLight", false);
                     // Retail `<Prop>PoweredSpecial` (anim record +0x43). A slot
                     // that declares it is ClearAnims'd while the building is
@@ -243,6 +245,10 @@ export class BuildingAnimArtProps {
                     const damagedAnimName = config.getString(propName + "Damaged");
                     if (damagedAnimName && objectManager.hasObject(damagedAnimName, ObjectType.Animation)) {
                         animData.damagedArt = objectManager.getObject(damagedAnimName, ObjectType.Animation).art;
+                    }
+                    const garrisoned = config.getString(propName + "Garrisoned");
+                    if (garrisoned && objectManager.hasObject(garrisoned, ObjectType.Animation)) {
+                        animData.garrisonedArt = objectManager.getObject(garrisoned, ObjectType.Animation).art;
                     }
                     animData.offset = {
                         x: config.getNumber(propName + "X"),
@@ -278,7 +284,7 @@ export class BuildingAnimArtProps {
     private assignDepthRanks(): void {
         const A = AnimationType;
         const live = [A.ACTIVE, A.PRODUCTION, A.SPECIAL, A.SUPER];
-        const rest = [A.FACTORY_DEPLOYING, A.FACTORY_ROOF_DEPLOYING, A.LOW_POWER];
+        const rest = [A.FACTORY_DEPLOYING, A.FACTORY_ROOF_DEPLOYING, A.LOW_POWER, A.SUPER_LOW_POWER];
         for (const replayed of [false, true]) {
             const order = replayed ? [...live, A.IDLE, ...rest] : [A.IDLE, ...live, ...rest];
             const layers = order.flatMap(type => this.getByType(type));

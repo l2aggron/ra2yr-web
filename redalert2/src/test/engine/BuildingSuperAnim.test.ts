@@ -655,13 +655,13 @@ function makeRealBuilding(
 
 describe('building layer replay', () => {
     const A = AnimationType;
-    function fixture() {
+    function fixture(stock?: string) {
         const { building } = makeRealBuilding();
         const props = new BuildingAnimArtProps();
-        const art = new IniFile('[TEST]\nIdleAnim=I\nActiveAnim=A\nProductionAnim=P\nSpecialAnim=S\nSuperAnim=U\nSuperAnimTwo=V\n');
+        const art = new IniFile(stock ?? '[TEST]\nIdleAnim=I\nActiveAnim=A\nProductionAnim=P\nSpecialAnim=S\nSuperAnim=U\nSuperAnimTwo=V\n');
         props.read(art.getSection('TEST') as any, {
             hasObject: () => true,
-            getObject: (name: string) => ({ art: new IniFile(`[${name}]\nLoopCount=-1\n`).getSection(name) }),
+            getObject: (name: string) => ({ art: art.getSection(name) ?? new IniFile(`[${name}]\nLoopCount=-1\n`).getSection(name) }),
         });
         Object.assign(building, {
             animArtProps: props, camera: new Camera(), plugins: [], fireObjects: [],
@@ -678,8 +678,8 @@ describe('building layer replay', () => {
             const root = new Object3D(), shadow = new Object3D();
             root.add(shadow);
             const slot = { get3DObject: () => root, getShadowMesh: () => shadow, setFrame() {} };
-            data.damagedArt = data.art;
-            building.animations.set(slot, new Animation(new AnimProps(data.art, 3), speed));
+            if (!stock) data.damagedArt = data.art;
+            building.animations.set(slot, new Animation(new AnimProps(data.art, stock ? 128 : 3), speed));
             building.applyAnimDepth(slot, data);
             return slot;
         };
@@ -695,6 +695,132 @@ describe('building layer replay', () => {
         });
         return { building, frame, depths, lateIdle: () => build(props.getByType(A.IDLE)[0]) };
     }
+
+    // Relevant artmd.ini keys and frame ranges from [YAGNTC] and [CAWASH19].
+    const mutator = `[TEST]
+Buildup=YAGNTCMK
+SuperAnim=YAGNTC_E
+SuperAnimTwo=YAGNTC_F
+SuperAnimThree=YAGNTC_G
+SuperAnimFour=YAGNTC_H
+SuperAnimPowered=false
+SuperAnimTwoPowered=false
+SuperAnimThreePowered=false
+SuperAnimFourPowered=false
+SuperAnimThreePoweredEffect=true
+SuperLowPower=YAGNTC_P
+SuperLowPowerDamaged=YAGNTC_PD
+SuperLowPowerPowered=false
+[YAGNTC_P]
+Start=15
+LoopStart=15
+LoopEnd=16
+LoopCount=-1
+Rate=400
+[YAGNTC_PD]
+Start=47
+LoopStart=47
+LoopEnd=48
+LoopCount=-1
+Rate=400
+`;
+    function weapon(stock = mutator) {
+        const { building } = fixture(stock);
+        building.objectRules = { superWeapon: true, powered: true, power: -200 };
+        building.gameObject.healthTrait.health = 100;
+        const slot = (type: number, i = 0) => building.animObjects.get(type)?.[i];
+        const visible = (type: number, i = 0) => slot(type, i)?.get3DObject().visible;
+        const anim = (type: number, i = 0) => building.animations.get(slot(type, i));
+        return { building, visible, anim };
+    }
+
+    test('AC-1/2 power loss replaces the ready loop until power returns', () => {
+        const { building, visible, anim } = weapon();
+        building.setAnimation(A.SUPER_CHARGE_LOOP, 0);
+        building.setPowered(false);
+        expect(visible(A.SUPER, 2)).toBe(false);
+        expect(visible(A.SUPER_LOW_POWER)).toBe(true);
+        const low = anim(A.SUPER_LOW_POWER);
+        expect(low.getCurrentFrame()).toBe(15);
+        building.updateFinishedAnimTransition(1);
+        expect(building.currentAnimType).toBe(A.SUPER_CHARGE_LOOP);
+        building.updateImage(building.computeDamageType(50));
+        expect(low.getCurrentFrame()).toBe(47);
+        building.setPowered(true);
+        expect(visible(A.SUPER_LOW_POWER)).toBe(false);
+        expect(low.getState()).toBe(AnimationState.STOPPED);
+        expect(visible(A.SUPER, 2)).toBe(true);
+        expect(anim(A.SUPER, 2).getState()).toBe(AnimationState.RUNNING);
+    });
+
+    test('AC-1 only the ready phase plays SuperLowPower during a blackout', () => {
+        const { building, visible, anim } = weapon();
+        building.setPowered(false);
+        for (const phase of [A.IDLE, A.SUPER_CHARGE_START, A.SUPER_CHARGE_END, A.BUILDUP, A.UNBUILD]) {
+            building.setAnimation(A.SUPER_CHARGE_LOOP, 0);
+            expect(visible(A.SUPER_LOW_POWER)).toBe(true);
+            building.setAnimation(phase, 1);
+            expect(visible(A.SUPER_LOW_POWER)).toBe(false);
+            expect(anim(A.SUPER_LOW_POWER).getState()).toBe(AnimationState.STOPPED);
+        }
+        building.setAnimation(A.SUPER_CHARGE_LOOP, 2);
+        building.updateImage(building.computeDamageType(0));
+        expect(visible(A.SUPER_LOW_POWER)).toBe(false);
+        expect(anim(A.SUPER_LOW_POWER).getState()).toBe(AnimationState.STOPPED);
+    });
+
+    test('AC-3 YAPPET pauses its ready loop while YAGNTC requires a power drain', () => {
+        const dominator = weapon('[TEST]\nSuperAnim=YAPPET_E\nSuperAnimTwo=YAPPET_F\nSuperAnimThree=YAPPET_G\n');
+        const producer = weapon();
+        producer.building.objectRules.power = 100;
+        for (const { building, visible } of [dominator, producer]) {
+            building.setAnimation(A.SUPER_CHARGE_LOOP, 0);
+            building.setPowered(false);
+            expect(visible(A.SUPER, 2)).toBe(true);
+        }
+        expect(dominator.anim(A.SUPER, 2).getState()).toBe(AnimationState.PAUSED);
+        expect(producer.anim(A.SUPER, 2).getState()).toBe(AnimationState.RUNNING);
+        const paused = weapon(mutator.replace('ThreePowered=false', 'ThreePowered=true'));
+        paused.building.setPowered(false);
+        paused.building.setAnimation(A.SUPER_CHARGE_LOOP, 1);
+        expect(paused.visible(A.SUPER, 2)).toBe(true);
+        expect(paused.anim(A.SUPER, 2).getState()).toBe(AnimationState.PAUSED);
+    });
+
+    test('AC-4/5/6 CAWASH19 uses damage before occupancy and restores empty art', () => {
+        const { building, frame } = fixture(`[TEST]
+ActiveAnim=CAWA19_A
+ActiveAnimDamaged=CAWA19_AD
+ActiveAnimGarrisoned=CAWA19_AG
+[CAWA19_A]
+LoopStart=1
+LoopEnd=16
+[CAWA19_AD]
+Start=17
+LoopStart=17
+LoopEnd=32
+[CAWA19_AG]
+Start=33
+LoopStart=33
+LoopEnd=48
+`);
+        let occupied = true;
+        building.gameObject.garrisonTrait = { isOccupied: () => occupied };
+        const active = building.animations.get(building.animObjects.get(A.ACTIVE)[0]);
+        frame(51);
+        expect(active.getCurrentFrame()).toBe(33);
+        frame(50);
+        expect(active.getCurrentFrame()).toBe(17);
+        occupied = false;
+        frame(50);
+        expect(active.getCurrentFrame()).toBe(17);
+        occupied = true;
+        frame(100);
+        expect(active.getCurrentFrame()).toBe(33);
+        occupied = false;
+        frame(100);
+        expect(active.getCurrentFrame()).toBe(0);
+    });
 
     test('AC-R2 the sprite geometry adds no second ordering by slot index', () => {
         const { building } = fixture();
