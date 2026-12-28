@@ -321,3 +321,15 @@ describe('chronoGamePause with the solo turn manager (1.8l AC-29)', () => {
         expect(mgr.getTurnMillis()).toBeCloseTo(1000 / (6 * GameSpeed.BASE_TICKS_PER_SECOND));
     });
 });
+
+test('campaign speed AC-8 changes only the speed restored after chrono', () => {
+    const game = { desiredSpeed: { value: 4 } };
+    const pause = chronoGamePause(true, game, { pause() {}, resume() {} });
+    expect(pause.setSpeed(2)).toBe(false);
+    pause.pause();
+    expect(pause.setSpeed(1)).toBe(true);
+    expect(game.desiredSpeed.value).toBe(Number.EPSILON);
+    pause.resume();
+    expect(game.desiredSpeed.value).toBe(1);
+    expect(pause.setSpeed(2)).toBe(false);
+});

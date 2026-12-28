@@ -77,9 +77,9 @@ test('AC-9 absent section, empty name or missing file leaves a blank screen', as
     }
 });
 
-function menuFixture(campaign: boolean, replay = false) {
-    const menu = new GameMenu(new Map(), { gameOpts: { campaign: campaign ? { scenario: 'a.map' } : undefined } },
-        replay ? undefined : {}, undefined);
+function menuFixture(campaign: boolean, replay = false, solo = true) {
+    const menu = new GameMenu(new Map(), { gameOpts: { gameSpeed: 4, campaign: campaign ? { scenario: 'a.map' } : undefined } },
+        replay ? undefined : {}, undefined, undefined, solo);
     let click!: () => void;
     menu.init({ onOptButtonClick: { subscribe() {} }, onDiploButtonClick: { subscribe(fn: () => void) { click = fn; } } });
     const calls: any[] = [];
@@ -135,5 +135,21 @@ test('AC-16 skirmish, LAN and replay retain diplomacy and loading APIs', () => {
         menu.openDiplo();
         expect(calls.map(c => c[0])).toEqual([ScreenType.Diplo, ScreenType.Diplo]);
         expect(factory.create(type, {} as any).constructor.name).toBe(name + 'LoadingScreenApi');
+    }
+});
+
+test('campaign speed AC-4..5 only a live solo campaign receives a speed control', () => {
+    for (const [campaign, replay, solo] of [[true, false, true], [false, false, true],
+        [false, false, false], [true, true, true], [true, false, false]]) {
+        const { menu, calls } = menuFixture(campaign, replay, solo);
+        let chosen = 4;
+        menu.onSpeedChange = value => { chosen = value; };
+        menu.open();
+        const speed = calls[0][1].gameSpeed;
+        if (campaign && !replay && solo) {
+            expect(speed.value).toBe(4);
+            speed.onChange(0);
+            expect(chosen).toBe(0);
+        } else expect(speed).toBeUndefined();
     }
 });

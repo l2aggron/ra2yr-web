@@ -3,8 +3,11 @@ import type { RootController } from '@/gui/screen/RootController';
 import { readCampaigns } from '../campaign/CampaignList';
 import type { CampaignDifficulty, CampaignOpts, GameOpts } from './GameOpts';
 
-/** The network game speed; live checks run at it (CLAUDE.md, Verify gate). */
+/** The network game speed; the developer URL and the live checks run at it (CLAUDE.md, Verify gate). */
 export const MISSION_DEFAULT_SPEED = 6;
+
+/** The campaign screen's default, the classic speed: retail holds a campaign near 30 ticks per second (SPEC-SPEED-3). */
+export const CAMPAIGN_DEFAULT_SPEED = 4;
 
 /**
  * A mode id the registry knows, so lookups by id still resolve. A campaign
@@ -36,10 +39,10 @@ export function validDifficulty(value: unknown): value is CampaignDifficulty {
 
 const DEFAULT_DIFFICULTY: CampaignDifficulty = 1;
 
-export function campaignEntry(battles: IniFile, id: string, difficulty: CampaignDifficulty): MissionEntry | undefined {
+export function campaignEntry(battles: IniFile, id: string, difficulty: CampaignDifficulty, speed = MISSION_DEFAULT_SPEED): MissionEntry | undefined {
     const campaign = readCampaigns(battles).find(entry => entry.id.toUpperCase() === id.toUpperCase());
     if (!campaign || !SCENARIO_FILE_NAME.test(campaign.scenario)) return undefined;
-    return { campaignId: campaign.id, scenario: campaign.scenario, speed: MISSION_DEFAULT_SPEED, difficulty };
+    return { campaignId: campaign.id, scenario: campaign.scenario, speed, difficulty };
 }
 
 export interface MissionEntry extends CampaignOpts {

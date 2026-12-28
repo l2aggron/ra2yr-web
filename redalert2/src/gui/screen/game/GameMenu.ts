@@ -17,6 +17,7 @@ export function quitRoute(singlePlayer: boolean, observer: boolean, returnTo?: M
 }
 
 export class GameMenu {
+    onSpeedChange?: (position: number) => void;
     saveOptions?: import('./gameMenu/SaveScreen').SaveOptions;
     loadSlot?: (loaded: import('@/gui/save/SaveActions').LoadedGame) => void;
     private showSaves(saving: boolean) {
@@ -96,7 +97,12 @@ export class GameMenu {
         if (this.blocked?.() || !this.controller)
             return;
         this._onOpen.dispatch(this);
+        const opts = this.game.gameOpts;
         this.controller.goToScreen(ScreenType.Home, {
+            gameSpeed: this.isSinglePlayer && this.campaign && this.onSpeedChange ? {
+                get value() { return opts.gameSpeed; },
+                onChange: this.onSpeedChange,
+            } : undefined,
             observeAllowed: !(this.isTournament ||
                 this.isSinglePlayer ||
                 this.localPlayer === undefined ||

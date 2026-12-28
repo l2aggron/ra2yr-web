@@ -2,7 +2,7 @@ import type { Strings } from '@/data/Strings';
 import { MainMenuScreenType as Menu } from '../../ScreenType';
 import { MainMenuScreen } from '../MainMenuScreen';
 
-export function menuText(strings: Strings, key: string, fallback: string): string {
+export function menuText(strings: Pick<Strings, 'get' | 'has'>, key: string, fallback: string): string {
     return strings.has(key) ? strings.get(key) : fallback;
 }
 

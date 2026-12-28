@@ -1,3 +1,4 @@
+import type { GameSpeedControl } from './speedLabel';
 import { jsx } from "@/gui/jsx/jsx";
 import { MainMenuController } from "@/gui/screen/mainMenu/MainMenuController";
 import { GameMenuController } from "@/gui/screen/game/gameMenu/GameMenuController";
@@ -22,6 +23,7 @@ interface SidebarButton {
     onClick: () => void;
 }
 interface Strings {
+    has(key: string): boolean;
     get(key: string): string;
 }
 interface LocalPrefs {
@@ -52,7 +54,9 @@ export class OptionsScreen {
     setController(controller: ScreenController): void {
         this.controller = controller;
     }
-    onEnter(): void {
+    private gameSpeed?: GameSpeedControl;
+    onEnter(gameSpeed?: GameSpeedControl): void {
+        this.gameSpeed = gameSpeed;
         this.initialOptionsStr = this.options.serialize();
         if (this.controller instanceof MainMenuController) {
             this.controller.toggleMainVideo?.(false);
@@ -103,6 +107,7 @@ export class OptionsScreen {
             height: "100%",
             component: GeneralOpts,
             props: {
+                gameSpeed,
                 options: this.options,
                 fullScreen: this.fullScreen,
                 strings: this.strings,
@@ -123,6 +128,6 @@ export class OptionsScreen {
         await this.onLeave();
     }
     onUnstack(): void {
-        this.onEnter();
+        this.onEnter(this.gameSpeed);
     }
 }

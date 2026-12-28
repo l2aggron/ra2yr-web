@@ -212,9 +212,14 @@ export function chronoGamePause(
     game: { desiredSpeed: { value: number } },
     eva: { pause(): void; resume(): void },
     kick: () => void = () => {},
-): { pause: () => void; resume: () => void } {
+): { pause: () => void; resume: () => void; setSpeed: (multiplier: number) => boolean } {
     let savedSpeed: number | undefined;
     return {
+        setSpeed: multiplier => {
+            if (savedSpeed === undefined) return false;
+            savedSpeed = multiplier;
+            return true;
+        },
         pause: () => {
             eva.pause();
             if (isSinglePlayer && savedSpeed === undefined) {

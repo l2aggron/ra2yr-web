@@ -5,7 +5,7 @@ import { MainMenuScreenType as Menu } from '@/gui/screen/ScreenType';
 
 const strings = new Strings({ 'GUI:SinglePlayer': 'Solo', 'GUI:Back': 'Back',
     'GUI:NewCampaign': 'k-campaign', 'GUI:LoadSavedGame': 'k-load', 'GUI:Skirmish': 'k-skirmish', 'GUI:MainMenu': 'k-main',
-    TXT_EASY: 'k-easy', TXT_NORMAL: 'k-normal', TXT_HARD: 'k-hard' });
+    TXT_FAST: 'Quick', TXT_EASY: 'k-easy', TXT_NORMAL: 'k-normal', TXT_HARD: 'k-hard' });
 function sidebar() {
     return {
         buttons: [] as any[], goToScreen: mock(() => {}), showSidebarButtons() {}, toggleMainVideo() {},
@@ -72,14 +72,13 @@ test('fixture AC-15 lobby and load Back', async () => {
     }
 });
 
-async function campaign() {
+async function campaign(prefs = new Map<string, string>()) {
     const { CampaignSelectScreen } = await import('@/gui/screen/mainMenu/main/CampaignSelectScreen');
     const menu = sidebar();
     const createGame = mock((..._args: any[]) => {});
     const alert = mock(() => {});
     const play = mock(() => {});
     const frames = [mock(() => {}), mock(() => {})];
-    let value: string | undefined;
     let view: any;
     let controls: any;
     const renderer = { render(tree: any) {
@@ -102,7 +101,7 @@ async function campaign() {
         }
     };
     const screen = new CampaignSelectScreen(strings, renderer as any, { createGame } as any,
-        { getItem: () => value, setItem: (_: string, v: string) => { value = v; return true; } },
+        { getItem: (key: string) => prefs.get(key), setItem: (key: string, v: string) => { prefs.set(key, v); return true; } },
         { alert } as any, { play } as any, () => battles, (callback, ms) => {
             tick = callback;
             period = ms;
@@ -113,15 +112,15 @@ async function campaign() {
     screen.onEnter();
     const emblem = (index: number) => controls[0][index].props.children[0].props;
     const slider = () => controls[2].props.children[0].props;
-    return { emblem, slider, advance, screen, menu, createGame, alert, play, frames, battles, view: () => view };
+    return { emblem, slider, speed: () => controls[3].props.children[0].props, advance, screen, menu, createGame, alert, play, frames, battles, view: () => view };
 }
 
-test('fixture AC-5 AC-6 AC-7 AC-8 both emblems use the selected difficulty at speed 6', async () => {
+test('fixture AC-5 AC-6 AC-7 AC-8 both emblems use the selected difficulty at the default speed', async () => {
     for (const [id, scenario, difficulty] of [['ALL1', 'A.MAP', 2], ['SOV1', 'B.MAP', 0]] as const) {
         const c = await campaign();
         c.slider().onChange({ target: { valueAsNumber: difficulty } });
         c.emblem(id === 'ALL1' ? 0 : 1).onClick();
-        expect(c.createGame.mock.calls[0][4]).toMatchObject({ gameSpeed: 6, campaign: { campaignId: id, scenario, difficulty } });
+        expect(c.createGame.mock.calls[0][4]).toMatchObject({ gameSpeed: 4, campaign: { campaignId: id, scenario, difficulty } });
     }
 });
 
@@ -190,5 +189,28 @@ test('fixture AC-11 AC-12 AC-13 advance the menu clock, loop, cancel and reset',
         expect(c.play).toHaveBeenCalledTimes(index + 1);
         expect(c.play).toHaveBeenLastCalledWith(sound, expect.anything());
         c.emblem(index).onPointerLeave();
+    }
+});
+
+test('campaign speed AC-1..3 names, strict preference and launch', async () => {
+    const key = '_r_campSpeed';
+    for (const bad of ['', ' ', ' 1', '01', '1.0', '2\n', '-1', '7', 'x']) {
+        const c = await campaign(new Map([[key, bad]]));
+        c.emblem(0).onClick();
+        expect(c.createGame.mock.calls[0][4].gameSpeed).toBe(4);
+    }
+    const prefs = new Map<string, string>();
+    const c = await campaign(prefs);
+    expect(c.speed()).toMatchObject({ min: 0, max: 6, step: 1, value: 4, 'aria-label': 'Game Speed' });
+    expect([0, 1, 2, 3, 4, 5, 6].map(c.speed().getLabel)).toEqual([
+        'Slowest', 'Slower', 'Slow', 'Medium', 'Quick (classic)', 'Faster', 'Fastest',
+    ]);
+    for (const position of [6, 0]) {
+        c.speed().onChange({ target: { valueAsNumber: position } });
+        expect(prefs.get(key)).toBe(String(position));
+        const fresh = await campaign(prefs);
+        expect(fresh.speed().value).toBe(position);
+        fresh.emblem(1).onClick();
+        expect(fresh.createGame.mock.calls[0][4].gameSpeed).toBe(position);
     }
 });

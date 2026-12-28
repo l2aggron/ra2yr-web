@@ -6,6 +6,7 @@ interface Strings {
     get(key: string, ...args: any[]): string;
 }
 interface GameMenuHomeParams {
+    gameSpeed?: import('../../options/speedLabel').GameSpeedControl;
     onCancel: () => void;
     onRestart?: () => void;
     onQuit?: () => void;
@@ -50,7 +51,7 @@ export class GameMenuHomeScreen extends GameMenuScreen {
             {
                 label: strings.get("GUI:Options"),
                 onClick: () => {
-                    this.controller?.pushScreen?.(ScreenType.Options);
+                    this.controller?.pushScreen?.(ScreenType.Options, params.gameSpeed);
                 },
             },
             ...(params.onLoad ? [{ label: strings.get('GUI:LoadGame'), onClick: params.onLoad }] : []),

@@ -1,3 +1,4 @@
+import { speedLabel } from '../../options/speedLabel';
 import React from 'react';
 import type { Strings } from '@/data/Strings';
 import type { CampaignDifficulty } from '@/game/gameopts/GameOpts';
@@ -14,6 +15,8 @@ export const emblems = [
 export type CampaignId = typeof emblems[number]['id'];
 export interface CampaignProps {
     strings: Strings;
+    speed: number;
+    onSpeed: (value: number) => void;
     difficulty: CampaignDifficulty;
     getLabel: (value: number | string) => string;
     onDifficulty: (difficulty: CampaignDifficulty) => void;
@@ -21,7 +24,8 @@ export interface CampaignProps {
     onSelect: (id: CampaignId) => void;
 }
 
-export function CampaignView({ strings, difficulty, getLabel, onDifficulty, onHover, onSelect }: CampaignProps) {
+export function CampaignView({ strings, speed, onSpeed, difficulty, getLabel, onDifficulty, onHover, onSelect }: CampaignProps) {
+    const speedCaption = menuText(strings, 'GUI:GameSpeed', 'Game Speed');
     const label = menuText(strings, 'GUI:Difficulty', 'Difficulty');
     return <div style={{ position: 'relative', color: 'yellow', textAlign: 'center' }}>
         {emblems.map(({ id, side, x, y, caption }) => {
@@ -37,10 +41,11 @@ export function CampaignView({ strings, difficulty, getLabel, onDifficulty, onHo
             </React.Fragment>;
         })}
         <style>{`
-            #ra2web-root .campaign-slider input[type=range] { width: 100%; margin: 0; pointer-events: auto; }
-            #ra2web-root .campaign-slider input[type=text] { position: absolute; top: ${py(27)}px; left: ${px(66)}px;
+            #ra2web-root :is(.campaign-slider, .campaign-speed) input[type=range] { width: 100%; margin: 0; pointer-events: auto; }
+            #ra2web-root :is(.campaign-slider, .campaign-speed) input[type=text] { position: absolute; top: ${py(27)}px; left: ${px(66)}px;
                 width: ${px(75)}px; height: 16px; margin: 0; padding: 0; line-height: 16px;
                 background: transparent; border: none; color: inherit; text-align: center; }
+            #ra2web-root .campaign-speed input[type=text] { width: 170px; }
         `}</style>
         <div className="campaign-slider" style={{ position: 'absolute', left: px(137), top: py(140), width: px(140) }}>
             <Slider min={0} max={2} step={1} value={difficulty} getLabel={getLabel} aria-label={label}
@@ -48,6 +53,12 @@ export function CampaignView({ strings, difficulty, getLabel, onDifficulty, onHo
                 style={{ width: px(140), height: py(14) }}
                 onChange={e => onDifficulty(e.target.valueAsNumber as CampaignDifficulty)} />
             <div style={{ position: 'absolute', top: py(27), width: px(75), lineHeight: '16px' }}>{label}</div>
+        </div>
+        <div className="campaign-speed" style={{ position: 'absolute', left: px(137), top: py(178), width: px(140) }}>
+            <Slider min={0} max={6} step={1} value={speed} getLabel={value => speedLabel(strings, Number(value))}
+                aria-label={speedCaption} style={{ width: px(140), height: py(14) }}
+                onChange={e => onSpeed(e.target.valueAsNumber)} />
+            <div style={{ position: 'absolute', top: py(27), width: px(75), lineHeight: '16px' }}>{speedCaption}</div>
         </div>
     </div>;
 }

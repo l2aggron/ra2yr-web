@@ -2,7 +2,7 @@ import type { IniFile } from '@/data/IniFile';
 import type { Strings } from '@/data/Strings';
 import { ChannelType } from '@/engine/sound/ChannelType';
 import type { Sound } from '@/engine/sound/Sound';
-import { campaignEntry, startMission } from '@/game/gameopts/CampaignGameOpts';
+import { campaignEntry, CAMPAIGN_DEFAULT_SPEED, startMission } from '@/game/gameopts/CampaignGameOpts';
 import type { CampaignDifficulty } from '@/game/gameopts/GameOpts';
 import type { MessageBoxApi } from '@/gui/component/MessageBoxApi';
 import { HtmlView } from '@/gui/jsx/HtmlView';
@@ -22,6 +22,7 @@ function repeat(callback: () => void, ms: number): () => void {
 }
 
 export class CampaignSelectScreen extends MainMenuScreen {
+    private speed: number = CAMPAIGN_DEFAULT_SPEED;
     private difficulty: CampaignDifficulty = 1;
     private sprites = new Map<CampaignId, UiObjectSprite>();
     private stopHover?: () => void;
@@ -34,11 +35,18 @@ export class CampaignSelectScreen extends MainMenuScreen {
     }
 
     onEnter(): void {
+        const speed = this.prefs.getItem(StorageKey.CampSpeed);
+        this.speed = speed !== undefined && /^[0-6]$/.test(speed) ? Number(speed) : CAMPAIGN_DEFAULT_SPEED;
         const saved = this.prefs.getItem(StorageKey.CampDifficulty);
         if (saved === '0' || saved === '1' || saved === '2') this.difficulty = Number(saved) as CampaignDifficulty;
         const labels = ['Easy', 'Normal', 'Hard'].map(name => menuText(this.strings, 'TXT_' + name.toUpperCase(), name));
         const props: CampaignProps = {
             strings: this.strings,
+            speed: this.speed,
+            onSpeed: value => {
+                this.speed = value;
+                this.prefs.setItem(StorageKey.CampSpeed, String(value));
+            },
             difficulty: this.difficulty,
             getLabel: value => labels[Number(value)],
             onDifficulty: value => {
@@ -68,7 +76,7 @@ export class CampaignSelectScreen extends MainMenuScreen {
 
     private select(id: CampaignId): void {
         this.hover();
-        const entry = campaignEntry(this.battles(), id, this.difficulty);
+        const entry = campaignEntry(this.battles(), id, this.difficulty, this.speed);
         if (!entry) {
             void this.messages.alert(`Campaign ${id} is unavailable.`, menuText(this.strings, 'GUI:OK', 'OK'));
             return;

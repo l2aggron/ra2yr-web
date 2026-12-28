@@ -2029,6 +2029,14 @@ input[type="range"]:focus {
     width: 150px;
 }
 
+#ra2web-root .opts.general-opts .game-speed input[type="range"] {
+    width: 110px;
+}
+
+#ra2web-root .opts.general-opts .game-speed input[type="text"] {
+    width: 140px;
+}
+
 #ra2web-root .opts.general-opts fieldset + fieldset {
     margin-top: 20px;
 }

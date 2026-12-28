@@ -7,7 +7,7 @@ import { CompositeDisposable } from '@/util/disposable/CompositeDisposable';
 import { MedianPing } from './MedianPing';
 import { ScreenType, MainMenuScreenType } from '@/gui/screen/ScreenType';
 import { sleep } from '@puzzl/core/lib/async/sleep';
-import { GameStatus, countsAsShortGameBuilding, countsAsShortGameOffAsset, isShortGameBaseUnit } from '@/game/Game';
+import { type Game, GameStatus, countsAsShortGameBuilding, countsAsShortGameOffAsset, isShortGameBaseUnit } from '@/game/Game';
 import { GameTurnManager } from '@/game/GameTurnManager';
 import { ActionFactory } from '@/game/action/ActionFactory';
 import { ActionQueue } from '@/game/action/ActionQueue';
@@ -133,6 +133,7 @@ export class GameScreen extends RootScreen {
     private debugMapFile?: any;
     /** CRC of the map and the rules data this game started from; a save carries it. */
     private saveDigest?: string;
+    private chronoPause?: ReturnType<typeof chronoGamePause>;
     private pausedAtSpeed?: number;
     private missionBasic?: MapBasic;
     private radar?: RadarTransmission;
@@ -1499,6 +1500,7 @@ export class GameScreen extends RootScreen {
     private initChronoScreenEffect(game: any, eva: any, scene: object): void {
         // The kick mirrors the menu cancel path: without a forced turn the restored speed is never applied.
         const pause = chronoGamePause(this.isSinglePlayer, game, eva, () => this.gameTurnMgr.doGameTurn(performance.now()));
+        this.chronoPause = pause;
         const effect = new ChronoScreenEffect({
             onActiveChange: active => this.inputLock.setActive(active),
             eva,
@@ -1533,9 +1535,19 @@ export class GameScreen extends RootScreen {
             () => this.renderer.onFrame.unsubscribe(onFrame),
             effect,
             () => this.chronoEffect = undefined,
+            () => this.chronoPause = undefined,
         );
     }
+    private setCampaignSpeed(game: Game, position: number): void {
+        const multiplier = GameSpeed.computeGameSpeed(position);
+        if (!this.chronoPause?.setSpeed(multiplier) && this.pausedAtSpeed !== Number.EPSILON) {
+            this.pausedAtSpeed = multiplier;
+        }
+        game.gameOpts.gameSpeed = position;
+        this.localPrefs.setItem(StorageKey.CampSpeed, String(position));
+    }
     private initGameMenuEvents(menu: GameMenu, eva: any, game: any, localPlayer: any, actionQueue: any, actionFactory: any): void {
+        menu.onSpeedChange = position => this.setCampaignSpeed(game, position);
         menu.bindPointer(this.pointer, this.messageBoxApi);
         menu.onOpen.subscribe(() => {
             this.radar?.setHeld('menu', true);

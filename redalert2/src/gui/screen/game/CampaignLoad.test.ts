@@ -181,3 +181,66 @@ for (const stage of ['map', 'factory', 'loader', 'digest', 'restore', 'loadUi'])
         }
     });
 }
+
+test('campaign speed AC-7 paused choice reaches the save, restored game and next entry', async () => {
+    const { resumeCampaign } = await import('@/game/snapshot/loadCampaign');
+    const { finishCampaign } = await import('@/game/campaign/CampaignOutcome');
+    const screen = screenFixture();
+    const prefs = new Map();
+    Object.assign(screen, {
+        localPrefs: { setItem: (key: string, value: string) => prefs.set(key, value) },
+        pausedAtSpeed: 4, saveDigest: '00000000', gameAnimationLoop: {}, engineVersion: 'test',
+        missionTimer: { elapsed: () => 10 }, saveCamera: () => ({ x: 0, y: 0 }),
+        activeWorldScene: { cameraZoom: { getRequestedZoom: () => 1 } },
+        sidebarModel: { activeTabId: 0 }, inputLock: { isInputLocked: () => false },
+    });
+    const game: any = {
+        id: 'test', startTimestamp: 1000, rules: {}, gameOpts: createCampaignGameOpts('test.map', 6),
+        currentTick: 5, speed: { value: Number.EPSILON }, desiredSpeed: { value: Number.EPSILON },
+        getHash() { return this.currentTick; }, start() {},
+    };
+    screen.setCampaignSpeed(game, 2);
+    expect(prefs.get('_r_campSpeed')).toBe('2');
+    expect(game.desiredSpeed.value).toBe(Number.EPSILON);
+    const bytes = await screen.snapshotFile(game, { getLast() {} }, 'test');
+    let save: any;
+    screen.controller = { goToScreenBlocking(_: ScreenType, params: any) { save = params.campaignSave; } };
+    await screen.loadCampaignFile(bytes);
+    expect(save.entry.speed).toBe(2);
+    expect(save.snapshot.gameOpts.gameSpeed).toBe(2);
+    expect(save.ui.speed).toBe(1);
+    game.gameOpts = createCampaignGameOpts('test.map', save.entry.speed);
+    resumeCampaign(game, save);
+    expect(game.gameOpts.gameSpeed).toBe(2);
+    expect(game.speed.value).toBe(1);
+    let next;
+    await finishCampaign(game.gameOpts, true, { skipScore: true } as any, () => 'next.map', () => false,
+        { start: entry => { next = entry; }, menu() {}, score() {}, askReplay: async () => false });
+    expect(next).toMatchObject({ scenario: 'next.map', speed: 2 });
+});
+
+test.skipIf(!locateGameRes().dir)('campaign speed AC-9 identical ALL1 hash after a speed change', async () => {
+    const { createHeadlessGame } = await import('@/test/support/headlessGame');
+    const engine = await loadHeadlessEngine(locateGameRes().dir!);
+    async function run(change: boolean) {
+        const mapFile = loadMapFile(engine, 'all01umd.map');
+        const game = await createHeadlessGame({ gameId: 'test', timestamp: 1000, mapFile,
+            gameOpts: createCampaignGameOpts('all01umd.map', 6), localPlayerName: mapFile.basic.player });
+        try {
+            game.start();
+            game.update();
+            if (change) {
+                const screen = screenFixture();
+                screen.localPrefs = { setItem() {} };
+                screen.setCampaignSpeed(game, 2);
+                game.speed.value = game.desiredSpeed.value = screen.pausedAtSpeed;
+                expect(game.speed.value).toBe(1);
+            }
+            for (let i = 0; i < 8; i++) game.update();
+            return [game.currentTick, game.getHash()];
+        } finally {
+            game.dispose();
+        }
+    }
+    expect(await run(true)).toEqual(await run(false));
+}, 120000);

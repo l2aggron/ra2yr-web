@@ -1,3 +1,5 @@
+import { speedLabel, type GameSpeedControl } from '../speedLabel';
+import { menuText } from '../../mainMenu/main/SinglePlayerScreen';
 import React, { useEffect, useState } from "react";
 import { Slider } from "@/gui/component/Slider";
 import { SCROLL_BASE_FACTOR, GeneralOptions } from "@/gui/screen/options/GeneralOptions";
@@ -10,6 +12,7 @@ import { Image } from "@/gui/component/Image";
 import { ResolutionSelect } from "@/gui/screen/options/component/Resolution";
 import { normalizeUiScale, PixelScaleMode, UI_SCALE_STEPS } from "@/gui/Viewport";
 interface Strings {
+    has(key: string): boolean;
     get(key: string): string;
 }
 interface FullScreen {
@@ -26,21 +29,13 @@ interface LocalPrefs {
     setItem?(key: string, value: string): void;
 }
 interface GeneralOptsProps {
+    gameSpeed?: GameSpeedControl;
     strings: Strings;
     options: GeneralOptions;
     fullScreen: FullScreen;
     inGame: boolean;
     localPrefs?: LocalPrefs;
 }
-const speedLabels = new Map([
-    [1, "TXT_SLOWEST"],
-    [2, "TXT_SLOWER"],
-    [3, "TXT_SLOW"],
-    [4, "TXT_MEDIUM"],
-    [5, "TXT_FAST"],
-    [6, "TXT_FASTER"],
-    [7, "TXT_FASTEST"],
-]);
 const isCoarsePointer = () => !!window.matchMedia?.("(pointer: coarse)")?.matches;
 const getJoystickPreference = (localPrefs?: LocalPrefs) => {
     const storedValue = localPrefs?.getItem?.("ra2web.mobileJoystickLite.enabled");
@@ -78,7 +73,7 @@ const performanceOptionItems = [
         label: 'Telemetry & Benchmarks',
     },
 ] as const;
-export const GeneralOpts: React.FC<GeneralOptsProps> = ({ strings, options, fullScreen, inGame, localPrefs, }) => {
+export const GeneralOpts: React.FC<GeneralOptsProps> = ({ strings, gameSpeed, options, fullScreen, inGame, localPrefs, }) => {
     const [mobileLayout, setMobileLayout] = useState(() => isCoarsePointer());
     const [pixelScale, setPixelScale] = useState<PixelScaleMode>(() => options.graphics.pixelScale.value);
     const [uiScale, setUiScale] = useState<number>(() => options.graphics.uiScale.value);
@@ -107,9 +102,14 @@ export const GeneralOpts: React.FC<GeneralOptsProps> = ({ strings, options, full
     return (<div className="opts general-opts">
     <fieldset>
       <legend>{strings.get("TS:GameplayOpts")}</legend>
+      {gameSpeed && <div className="slider-item game-speed">
+        <span className="label">{menuText(strings, 'GUI:GameSpeed', 'Game Speed')}</span>
+        <Slider min={0} max={6} step={1} value={gameSpeed.value} aria-label={menuText(strings, 'GUI:GameSpeed', 'Game Speed')}
+            getLabel={value => speedLabel(strings, Number(value))} onChange={e => gameSpeed.onChange(e.target.valueAsNumber)}/>
+      </div>}
       <div className="slider-item">
         <span className="label">{strings.get("GUI:ScrollRate")}</span>
-        <Slider min={1} max={7} value={String(Math.floor(options.scrollRate.value / SCROLL_BASE_FACTOR))} getLabel={(value) => strings.get(speedLabels.get(Number(value))!)} onChange={(e) => (options.scrollRate.value =
+        <Slider min={1} max={7} value={String(Math.floor(options.scrollRate.value / SCROLL_BASE_FACTOR))} getLabel={(value) => speedLabel(strings, Number(value) - 1, false)} onChange={(e) => (options.scrollRate.value =
             Number(e.target.value) * SCROLL_BASE_FACTOR)}/>
       </div>
       <div className="item" data-r-tooltip={strings.get("STT:MouseAccel")}>

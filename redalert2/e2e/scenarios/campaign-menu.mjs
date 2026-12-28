@@ -35,6 +35,8 @@ export async function run({ page, config, expect, log }) {
         await slider.waitFor({ state: 'visible', timeout });
         if (id === 'ALL1') await slider.press('End');
         expect(await slider.inputValue() === '2', `${ac} AC-7 Hard selected`);
+        // The screen opens at the classic speed; this run is at the network speed.
+        await page.locator('.campaign-speed input[type=range]').press('End');
         await menuCaption(page, `Campaign menu ${ac} AC-7 | Start ${id} on Hard`);
         const emblem = page.locator(`[data-campaign="${id}"]`);
         await emblem.hover();
