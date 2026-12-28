@@ -5,6 +5,8 @@ import { buildStructureAtLocation, Mission, MissionAction, noop } from "../missi
 import { GlobalThreat } from "../../threat/threat";
 import {
     BUILDING_NAME_TO_RULES,
+    canPlanDefences,
+    isStaticDefence,
     DEFAULT_BUILDING_PRIORITY,
     getDefaultPlacementLocation,
 } from "../../building/buildingRules";
@@ -35,7 +37,7 @@ const CASH_RICH_THRESHOLD = 5000;
 // retail; the easier levels keep the ratio of AlliedBaseDefenseCounts=25,20,6.
 const PLAN_RATIO: Record<string, number> = { brutal: 2, normal: 1.6, easy: 0.5 };
 // Give a planned gun a request even when the threat estimate is zero.
-const PLANNED_DEFENSE_PRIORITY = 8;
+const PLANNED_DEFENSE_PRIORITY = 1;
 
 // Retail difficulty texture (probed rulesmd): easy AIs are nearly undefended
 // (6 statics vs 25 on brutal), run leaner economies (AIExtraRefineries=2,1,0;
@@ -201,15 +203,16 @@ export class BaseBuildingMission extends Mission {
         if (BUILDING_NAME_TO_RULES.has(option.name)) {
             let logic = BUILDING_NAME_TO_RULES.get(option.name)!;
             let priority = logic.getPriority(game, playerStatus, option, threatCache);
-            if (this.config && logic instanceof AntiGroundStaticDefence) {
+            if (this.config && logic instanceof AntiGroundStaticDefence && canPlanDefences(game, playerStatus)) {
                 const difficulty = this.config.difficultyId;
                 const buildings = game.getVisibleUnits(playerStatus.name, "self",
-                    (r) => r.type === ObjectType.Building && !r.isBaseDefense);
+                    (r) => r.type === ObjectType.Building && !isStaticDefence(r));
                 // Retail inserts defences from slot four of the base plan (0x5054B0).
-                const planned = Math.min(DEFENSE_CAP_BY_DIFFICULTY[difficulty] ?? 20,
+                const cap = DEFENSE_CAP_BY_DIFFICULTY[difficulty] ?? 20;
+                const planned = Math.min(cap - Math.ceil(cap / 4),
                     Math.floor(Math.max(0, buildings.length - 4) * (PLAN_RATIO[difficulty] ?? PLAN_RATIO.normal)));
                 if (planned > 0 && game.getVisibleUnits(playerStatus.name, "self", (r) => r === option).length < logic.limit) {
-                    const defenses = game.getVisibleUnits(playerStatus.name, "self", (r) => r.isBaseDefense);
+                    const defenses = game.getVisibleUnits(playerStatus.name, "self", isStaticDefence);
                     const ground = defenses.filter((id) => {
                         const unit = game.getUnitData(id);
                         return unit?.primaryWeapon?.projectileRules.isAntiGround ||
@@ -224,7 +227,7 @@ export class BaseBuildingMission extends Mission {
             // Defenses have the per-difficulty budget below and power plants
             // have a need-scaled cap; nothing else has a legitimate reason to
             // exceed this many copies of the SAME structure.
-            if (priority > 0 && !(option as any).isBaseDefense && !(logic instanceof PowerPlant)) {
+            if (priority > 0 && !isStaticDefence(option) && !(logic instanceof PowerPlant)) {
                 const copies = game.getVisibleUnits(playerStatus.name, "self", (r) => r.name === option.name).length;
                 if (copies >= SAME_STRUCTURE_HARD_CAP) {
                     return -1;
@@ -236,7 +239,7 @@ export class BaseBuildingMission extends Mission {
                     priority *= this.config.defensePriorityMultiplier * (this.config.matchDoctrine?.doctrine.defensePriorityMultiplier ?? 1);
                     // Retail per-difficulty static-defense budget.
                     const defenseCap = DEFENSE_CAP_BY_DIFFICULTY[this.config.difficultyId] ?? 20;
-                    const owned = game.getVisibleUnits(playerStatus.name, "self", (r) => (r as any).isBaseDefense).length;
+                    const owned = game.getVisibleUnits(playerStatus.name, "self", isStaticDefence).length;
                     if (owned >= defenseCap) {
                         return -1;
                     }

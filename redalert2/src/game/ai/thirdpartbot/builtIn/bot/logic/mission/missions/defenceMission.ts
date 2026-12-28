@@ -161,13 +161,12 @@ function getHostilesAtBase(context: SupabotContext, point: Vector2, radius: numb
         .sort((a, b) => toVector2(a.tile).distanceTo(point) - toVector2(b.tile).distanceTo(point) || a.id - b.id);
 }
 
-/**
- * True while a non-neutral hostile stands within the defence radius of a
- * construction yard or an MCV: the signal that starts a DefenceMission.
- */
+// Spending and rally decisions ignore harmless intruders. Defence missions still respond.
 export function isBaseUnderAttack(context: SupabotContext): boolean {
     const radius = getDefenceRadius(context.game);
-    return getDefendablePoints(context).some((point) => getHostilesAtBase(context, point, radius).length > 0);
+    return getDefendablePoints(context).some((point) => getHostilesAtBase(context, point, radius).some(
+        (unit) => unit.rules.engineer || (!unit.rules.harvester && !!(unit.primaryWeapon || unit.secondaryWeapon)),
+    ));
 }
 
 export class DefenceMissionFactory {

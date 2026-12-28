@@ -82,7 +82,7 @@ function run(scene: Scene): { queued: string[]; reserve: number | undefined } {
         getPlayerData: () => playerData,
         getVisibleUnits: (_name: string, _kind: string, filter: (r: any) => boolean = () => true) =>
             owned.filter((o) => filter(o.rules)).map((o) => o.id),
-        getUnitData: (id: number) => (id === HOSTILE_ID ? { id, owner: 'enemy', tile: { rx: 11, ry: 10 } } : undefined),
+        getUnitData: (id: number) => (id === HOSTILE_ID ? { id, owner: 'enemy', rules: { harvester: false }, primaryWeapon: { name: '120mm' }, tile: { rx: 11, ry: 10 } } : undefined),
         getGameObjectData: () => ({ tile: { rx: 10, ry: 10 } }),
         getPurchaseValue: (_name: string, r: TechnoRules) => r.cost,
         getEnemyUnitsGlobal: () => [],

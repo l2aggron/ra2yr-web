@@ -100,16 +100,16 @@ export function getAttackWeight(attacker: UnitData, target: UnitData, squadHasAi
     const { rx: x, ry: y } = attacker.tile;
     const { rx: hX, ry: hY } = target.tile;
 
+    const distance = getDistanceBetweenPoints(new Vector2(x, y), new Vector2(hX, hY));
     if (target.zone === ZoneType.Air && !attacker.primaryWeapon?.projectileRules.isAntiAir &&
-        (!DEPLOY_TO_FIRE_INFANTRY.has(attacker.name) || !attacker.secondaryWeapon?.projectileRules.isAntiAir)) {
+        (!DEPLOY_TO_FIRE_INFANTRY.has(attacker.name) || !attacker.secondaryWeapon?.projectileRules.isAntiAir ||
+            distance > attacker.secondaryWeapon.maxRange)) {
         return null;
     }
 
     if (!attacker.primaryWeapon?.projectileRules.isAntiGround && target.zone === ZoneType.Ground) {
         return null;
     }
-
-    const distance = getDistanceBetweenPoints(new Vector2(x, y), new Vector2(hX, hY));
 
     // Specialist role gates.
     const targetIsBuilding = (target.type as any) === ObjectType.Building;

@@ -7,5 +7,6 @@ export interface SupabotContext extends BotContext {
 }
 
 export interface MissionContext extends SupabotContext {
+    readonly unassignedUnitIds: Set<number>;
     readonly actionBatcher: ActionBatcher;
 }

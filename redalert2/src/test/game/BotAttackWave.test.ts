@@ -25,7 +25,7 @@ function scene(takesFreeFighters = true) {
         rulesApi: { general: { dissolveUnfilledTeamDelay: DISSOLVE } },
         getGameObjectData: (id: number) => {
             const u = units.get(id);
-            return u && { ...u, tile: { rx: u.rx, ry: u.ry } };
+            return u && { ...u, primaryWeapon: u.name === 'HTNK' ? { name: '120mm' } : undefined, tile: { rx: u.rx, ry: u.ry } };
         },
         getUnitData: (id: number) => game.getGameObjectData(id),
         getVisibleUnits: (player: string, _side: string, filter: (r: unknown) => boolean = () => true) =>
@@ -33,7 +33,9 @@ function scene(takesFreeFighters = true) {
         getPlayerData: (name: string) => ({ name, startLocation: RALLY, isCombatant: true }),
         getGeneralRules: () => ({}),
     };
+    const unassignedUnitIds = new Set<number>();
     const context = {
+        unassignedUnitIds,
         game,
         player: { name: 'Bot' },
         actionBatcher: { push: () => {} },
@@ -50,6 +52,7 @@ function scene(takesFreeFighters = true) {
     );
     const add = (name: string, rx = 20, rules: Record<string, unknown> = {}) => {
         const id = units.size + 1;
+        unassignedUnitIds.add(id);
         units.set(id, { id, name, rx, ry: 20, owner: 'Bot', rules: { ...fighter, ...rules } });
         return id;
     };

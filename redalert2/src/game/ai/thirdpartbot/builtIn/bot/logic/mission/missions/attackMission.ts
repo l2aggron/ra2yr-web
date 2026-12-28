@@ -1,4 +1,5 @@
 import { FactoryType, GameApi, GameObjectData, MovementZone, ObjectType, PlayerData, TechnoRules, UnitData, Vector2 } from "../../../../game-api";
+import { isStaticDefence } from "../../building/buildingRules";
 import { CombatSquad } from "./squads/combatSquad";
 import { Mission, MissionAction, disbandMission, noop, requestSpecificUnits, requestUnits } from "../mission";
 import { MatchAwareness } from "../../awareness";
@@ -209,6 +210,8 @@ export class AttackMission extends Mission<AttackFailReason> {
             : this.isAllAir(game)
               ? this.getFightersAtRally(context, (r) => r.movementZone === MovementZone.Fly && !r.airportBound)
               : [];
+        // Later waves in this pass cannot count these fighters again.
+        for (const id of fighters) context.unassignedUnitIds.delete(id);
         return fighters.length > 0 ? requestSpecificUnits(fighters, this.priority) : noop();
     }
 
@@ -224,13 +227,14 @@ export class AttackMission extends Mission<AttackFailReason> {
     }
 
     private getFightersAtRally(
-        { game, player, matchAwareness }: MissionContext,
+        { game, player, matchAwareness, unassignedUnitIds }: MissionContext,
         accepts: (rules: TechnoRules) => boolean,
     ): number[] {
         const rally = matchAwareness.getMainRallyPoint();
         return game
             .getVisibleUnits(player.name, "self", (r) => r.isSelectableCombatant && !r.harvester && accepts(r))
             .filter((id) => {
+                if (!unassignedUnitIds.has(id) && !this.getUnitIds().includes(id)) return false;
                 const tile = game.getGameObjectData(id)?.tile;
                 return !!tile && rally.distanceTo(new Vector2(tile.rx, tile.ry)) <= JOIN_RADIUS;
             });
@@ -247,7 +251,7 @@ export class AttackMission extends Mission<AttackFailReason> {
             const unit = game.getGameObjectData(id);
             if (!unit?.owner) continue;
             const rules: TechnoRules = unit.rules;
-            if (!rules.harvester && (rules.isSelectableCombatant || rules.isBaseDefense)) {
+            if (!rules.harvester && (rules.isSelectableCombatant || isStaticDefence(rules))) {
                 enemies.set(unit.owner, (enemies.get(unit.owner) ?? 0) + rules.cost);
             }
         }

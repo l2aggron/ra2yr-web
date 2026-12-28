@@ -82,7 +82,9 @@ export class MissionController {
         // Batch actions to reduce spamming of actions for larger armies.
         const actionBatcher = new ActionBatcher();
 
+        const unitIds = context.game.getVisibleUnits(context.player.name, "self");
         const missionContext = {
+            unassignedUnitIds: new Set(unitIds.filter((id) => !this.unitIdToMission.has(id))),
             ...context,
             actionBatcher,
         } satisfies MissionContext;
@@ -203,7 +205,6 @@ export class MissionController {
         const grabRequests = missionActions.filter(isGrabCombatants);
 
         // Find un-assigned units and distribute them among all the requesting missions.
-        const unitIds = context.game.getVisibleUnits(context.player.name, "self");
         type UnitWithMission = {
             unit: GameObjectData;
             mission: Mission<any> | undefined;

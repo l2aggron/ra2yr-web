@@ -6,7 +6,7 @@ import { getStaticDefencePlacement } from "./common";
 export class AntiAirStaticDefence implements AiBuildingRules {
     constructor(
         private basePriority: number,
-        private baseAmount: number,
+        readonly baseAmount: number,
         private airStrength: number,
     ) {}
 

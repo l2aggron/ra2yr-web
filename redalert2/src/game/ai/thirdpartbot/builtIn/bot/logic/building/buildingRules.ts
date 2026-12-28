@@ -21,7 +21,7 @@ import { BasicGroundUnit } from "./basicGroundUnit";
 import { PowerPlant } from "./powerPlant";
 import { ResourceCollectionBuilding } from "./resourceCollectionBuilding";
 import { Harvester } from "./harvester";
-import { uniqBy } from "../common/utils";
+import { isRefineryBuilding, uniqBy } from "../common/utils";
 import { AntiAirStaticDefence } from "./antiAirStaticDefence";
 import { computeAdjacentRect, getAdjacentTiles } from "../common/tileUtils";
 
@@ -345,6 +345,25 @@ export const BUILDING_NAME_TO_RULES = new Map<string, AiBuildingRules>([
 export const COLLECTOR_RULES = [...BUILDING_NAME_TO_RULES].filter(
     (entry): entry is [string, Harvester] => entry[1] instanceof Harvester,
 );
+
+export function isStaticDefence(rules: TechnoRules): boolean {
+    const logic = BUILDING_NAME_TO_RULES.get(rules.name);
+    if (logic instanceof AntiGroundStaticDefence && logic.limit === 0) return false; // Walls
+    return rules.isBaseDefense || (logic instanceof AntiGroundStaticDefence && logic.limit > 0) ||
+        (logic instanceof AntiAirStaticDefence && logic.baseAmount > 0);
+}
+
+export function canPlanDefences(game: GameApi, player: PlayerData): boolean {
+    const country = player.country;
+    if (!country) return false;
+    // Yuri has no factory-built collector.
+    return COLLECTOR_RULES.every(([name, rule]) => {
+        const collector = game.rulesApi.vehicleRules.get(name);
+        return !collector?.hasOwner(country) ||
+            (game.getVisibleUnits(player.name, "self", isRefineryBuilding).length > 0 &&
+                game.getVisibleUnits(player.name, "self", (r) => r.harvester).length >= rule.getMinNeeded());
+    });
+}
 
 export function ownsWarFactory(game: GameApi, playerData: PlayerData): boolean {
     return (
