@@ -1,4 +1,4 @@
-import { GameApi, PlayerData, QueueStatus, QueueType, TechnoRules } from "../../../../game-api";
+import { ObjectType, GameApi, PlayerData, QueueStatus, QueueType, TechnoRules } from "../../../../game-api";
 import { MissionContext } from "../../common/context";
 import { DebugLogger } from "../../common/utils";
 import { buildStructureAtLocation, Mission, MissionAction, noop } from "../mission";
@@ -30,6 +30,12 @@ const PRODUCTION_STRUCTURE_NAMES = new Set([
     "GAPILE", "NAHAND", "YABRCK",
 ]);
 const CASH_RICH_THRESHOLD = 5000;
+
+// Planned ground defences per building past the fourth. 2 is measured (scripts/bot-waves.ts), not
+// retail; the easier levels keep the ratio of AlliedBaseDefenseCounts=25,20,6.
+const PLAN_RATIO: Record<string, number> = { brutal: 2, normal: 1.6, easy: 0.5 };
+// Give a planned gun a request even when the threat estimate is zero.
+const PLANNED_DEFENSE_PRIORITY = 8;
 
 // Retail difficulty texture (probed rulesmd): easy AIs are nearly undefended
 // (6 statics vs 25 on brutal), run leaner economies (AIExtraRefineries=2,1,0;
@@ -195,6 +201,25 @@ export class BaseBuildingMission extends Mission {
         if (BUILDING_NAME_TO_RULES.has(option.name)) {
             let logic = BUILDING_NAME_TO_RULES.get(option.name)!;
             let priority = logic.getPriority(game, playerStatus, option, threatCache);
+            if (this.config && logic instanceof AntiGroundStaticDefence) {
+                const difficulty = this.config.difficultyId;
+                const buildings = game.getVisibleUnits(playerStatus.name, "self",
+                    (r) => r.type === ObjectType.Building && !r.isBaseDefense);
+                // Retail inserts defences from slot four of the base plan (0x5054B0).
+                const planned = Math.min(DEFENSE_CAP_BY_DIFFICULTY[difficulty] ?? 20,
+                    Math.floor(Math.max(0, buildings.length - 4) * (PLAN_RATIO[difficulty] ?? PLAN_RATIO.normal)));
+                if (planned > 0 && game.getVisibleUnits(playerStatus.name, "self", (r) => r === option).length < logic.limit) {
+                    const defenses = game.getVisibleUnits(playerStatus.name, "self", (r) => r.isBaseDefense);
+                    const ground = defenses.filter((id) => {
+                        const unit = game.getUnitData(id);
+                        return unit?.primaryWeapon?.projectileRules.isAntiGround ||
+                            unit?.secondaryWeapon?.projectileRules.isAntiGround;
+                    });
+                    if (ground.length < planned) {
+                        priority = Math.max(priority, PLANNED_DEFENSE_PRIORITY);
+                    }
+                }
+            }
             // Same-structure spam guard (independent of config/personality).
             // Defenses have the per-difficulty budget below and power plants
             // have a need-scaled cap; nothing else has a legitimate reason to

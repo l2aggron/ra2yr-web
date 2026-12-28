@@ -218,7 +218,7 @@ function run(scene: Scene): { queued: string[]; debug: string } {
         getPlayerData: () => playerData,
         getVisibleUnits: (_name: string, _kind: string, filter: (r: any) => boolean = () => true) =>
             owned.filter((o) => filter(o.rules)).map((o) => o.id),
-        getUnitData: (id: number) => (id === HOSTILE_ID ? { id, owner: 'enemy' } : undefined),
+        getUnitData: (id: number) => (id === HOSTILE_ID ? { id, owner: 'enemy', tile: { rx: 11, ry: 10 } } : undefined),
         getGameObjectData: (id: number) => {
             const o = owned.find((x) => x.id === id);
             return { id, name: o?.rules.name, tile: { rx: 10, ry: 10 } };

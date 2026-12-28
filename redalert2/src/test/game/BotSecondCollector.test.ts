@@ -82,7 +82,7 @@ function run(scene: Scene): { queued: string[]; reserve: number | undefined } {
         getPlayerData: () => playerData,
         getVisibleUnits: (_name: string, _kind: string, filter: (r: any) => boolean = () => true) =>
             owned.filter((o) => filter(o.rules)).map((o) => o.id),
-        getUnitData: (id: number) => (id === HOSTILE_ID ? { id, owner: 'enemy' } : undefined),
+        getUnitData: (id: number) => (id === HOSTILE_ID ? { id, owner: 'enemy', tile: { rx: 11, ry: 10 } } : undefined),
         getGameObjectData: () => ({ tile: { rx: 10, ry: 10 } }),
         getPurchaseValue: (_name: string, r: TechnoRules) => r.cost,
         getEnemyUnitsGlobal: () => [],
@@ -226,9 +226,8 @@ describe('SPEC-BOT-14..16: the second ore collector comes before the army', () =
         test(`control (${s.side}): with two collectors the same credits buy infantry`, () => {
             const two = base(900, { requests: { [s.infantry]: 50 } });
             two.owned.push(s.collector);
-            // The mission's request and the collector the bot still wants (harvester.ts keeps a
-            // positive priority up to four per refinery) both start; nothing is held.
-            expect(update(two)).toEqual([`Infantry:${s.infantry}`, `Vehicles:${s.collector}`]);
+            // Two collectors fill the refinery, leaving the credits for infantry.
+            expect(update(two)).toEqual([`Infantry:${s.infantry}`]);
         });
     }
 

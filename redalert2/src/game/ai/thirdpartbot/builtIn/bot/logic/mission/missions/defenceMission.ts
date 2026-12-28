@@ -1,10 +1,8 @@
-import { ActionsApi, BotContext, GameApi, GameObjectData, PlayerData, UnitData, Vector2 } from "../../../../game-api";
-import { MatchAwareness } from "../../awareness";
+import { GameApi, GameObjectData, ObjectType, UnitData, Vector2 } from "../../../../game-api";
 import { MissionController } from "../missionController";
-import { Mission, MissionAction, disbandMission, grabCombatants, noop, releaseUnits, requestUnits } from "../mission";
+import { Mission, MissionAction, disbandMission, grabCombatants, noop, releaseUnits } from "../mission";
 import { CombatSquad } from "./squads/combatSquad";
 import { DebugLogger, isOwnedByNeutral, toVector2 } from "../../common/utils";
-import { ActionBatcher } from "../actionBatcher";
 import { MissionContext, SupabotContext } from "../../common/context";
 
 export const MAX_PRIORITY = 100;
@@ -59,12 +57,8 @@ export class DefenceMission extends Mission<CombatSquad> {
                 return disbandMission(undefined);
             }
         }
-        const { game, matchAwareness } = context;
         // Dispatch missions.
-        const foundTargets = matchAwareness
-            .getHostilesNearPoint2d(this.defenceArea, this.radius)
-            .map((unit) => game.getUnitData(unit.unitId))
-            .filter((unit): unit is UnitData => !!unit && !isOwnedByNeutral(unit));
+        const foundTargets = getHostilesAtBase(context, this.defenceArea, this.radius);
 
         const update = this.squad.onAiUpdate(context, this, this.logger);
 
@@ -112,6 +106,11 @@ const DEFENCE_STARTING_RADIUS = 6;
 // Every game tick, we increase the defendable area by this amount.
 const DEFENCE_RADIUS_INCREASE_PER_GAME_TICK = 0.0001;
 
+// A hostile this close to a building of the base is an attack on the base.
+const BUILDING_DEFENCE_RADIUS = 8;
+// A building farther from the yard than this is an outpost, not a part of the base.
+const BASE_EXTENT = 25;
+
 function getDefenceRadius(game: GameApi): number {
     return DEFENCE_STARTING_RADIUS + DEFENCE_RADIUS_INCREASE_PER_GAME_TICK * game.getCurrentTick();
 }
@@ -131,12 +130,35 @@ function getDefendablePoints(context: SupabotContext): Vector2[] {
         .map((unit) => toVector2(unit.tile));
 }
 
-function getHostilesNearPoint(context: SupabotContext, point: Vector2, radius: number): UnitData[] {
-    const { game, matchAwareness } = context;
+/** The buildings of the base around `point`; one beyond BASE_EXTENT is an outpost. */
+function getBaseBuildings(game: GameApi, playerName: string, point: Vector2): Vector2[] {
+    return game
+        .getVisibleUnits(playerName, "self", (r) => r.type === ObjectType.Building)
+        .map((unitId) => game.getGameObjectData(unitId))
+        .filter((building): building is GameObjectData => building != null)
+        .map((building) => toVector2(building.tile))
+        .filter((tile) => tile.distanceTo(point) <= BASE_EXTENT);
+}
+
+/**
+ * The hostiles at the base around `point`: within `radius` of the point itself, or
+ * within BUILDING_DEFENCE_RADIUS of a building of that base. The nearest comes first.
+ */
+function getHostilesAtBase(context: SupabotContext, point: Vector2, radius: number): UnitData[] {
+    const { game, player, matchAwareness } = context;
+    const buildings = getBaseBuildings(game, player.name, point);
     return matchAwareness
-        .getHostilesNearPoint2d(point, radius)
+        .getHostilesNearPoint2d(point, BASE_EXTENT + BUILDING_DEFENCE_RADIUS)
         .map((unit) => game.getUnitData(unit.unitId))
-        .filter((unit): unit is UnitData => !!unit && !isOwnedByNeutral(unit));
+        .filter((unit): unit is UnitData => !!unit && !isOwnedByNeutral(unit))
+        .filter((unit) => {
+            const tile = toVector2(unit.tile);
+            return (
+                tile.distanceTo(point) <= radius ||
+                buildings.some((building) => building.distanceTo(tile) <= BUILDING_DEFENCE_RADIUS)
+            );
+        })
+        .sort((a, b) => toVector2(a.tile).distanceTo(point) - toVector2(b.tile).distanceTo(point) || a.id - b.id);
 }
 
 /**
@@ -145,7 +167,7 @@ function getHostilesNearPoint(context: SupabotContext, point: Vector2, radius: n
  */
 export function isBaseUnderAttack(context: SupabotContext): boolean {
     const radius = getDefenceRadius(context.game);
-    return getDefendablePoints(context).some((point) => getHostilesNearPoint(context, point, radius).length > 0);
+    return getDefendablePoints(context).some((point) => getHostilesAtBase(context, point, radius).length > 0);
 }
 
 export class DefenceMissionFactory {
@@ -166,7 +188,7 @@ export class DefenceMissionFactory {
 
         const defendableRadius = getDefenceRadius(game);
         for (const defendablePoint of getDefendablePoints(context)) {
-            const enemiesNearPoint = getHostilesNearPoint(context, defendablePoint, defendableRadius);
+            const enemiesNearPoint = getHostilesAtBase(context, defendablePoint, defendableRadius);
 
             if (enemiesNearPoint.length > 0) {
                 logger(

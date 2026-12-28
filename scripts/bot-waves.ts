@@ -4,7 +4,7 @@
 //
 // One JSON line per launched wave (`kind: "wave"`): who, tick, personality, how long it assembled, the units it left
 // with, and the roster it asked for. One line per finished attack (`kind: "end"`) with the reason. One line per match (`kind: "match"`): what each side owns at the end
-// and who fell. With BOT_TRACE=<ticks> also one line per bot and period (`kind: "trace"`): credits, buildings, army, the unit
+// and who fell. With BOT_TRACE=<ticks> also one line per bot and period (`kind: "trace"`): credits, ore income, buildings, army, the unit
 // queues, and what it lost since the last line, by victim and killer. Both bots are Brutal, 10000 credits, speed 6. It is a model: the live check is `bot-full-game`.
 import '../redalert2/src/game/gameobject/trait/HarvesterTrait'; // settles the MoveTask import cycle
 import { Engine } from '../redalert2/src/engine/Engine';
@@ -14,6 +14,8 @@ import {
 } from '../redalert2/src/game/ai/thirdpartbot/builtIn/bot/logic/mission/missions/attackMission';
 import { AiDifficulty } from '../redalert2/src/game/gameopts/GameOpts';
 import { EventType } from '../redalert2/src/game/event/EventType';
+import { HarvesterStatus } from '../redalert2/src/game/gameobject/trait/HarvesterTrait';
+import { ReturnOreTask } from '../redalert2/src/game/gameobject/task/harvester/ReturnOreTask';
 import { NO_TEAM_ID } from '../redalert2/src/game/gameopts/constants';
 import { Rules } from '../redalert2/src/game/rules/Rules';
 import { SoloPlayTurnManager } from '../redalert2/src/network/gamestate/SoloPlayTurnManager';
@@ -59,6 +61,14 @@ proto.onFinish = function (ids: number[], reason: string) {
     return onFinish.call(this, ids, reason);
 };
 
+const income = new Map<any, number>();
+const dump = (ReturnOreTask as any).dumpOneOreType;
+(ReturnOreTask as any).dumpOneOreType = function (theGame: any, owner: any, trait: any) {
+    const before = owner.credits;
+    const more = dump.call(this, theGame, owner, trait);
+    income.set(owner, (income.get(owner) ?? 0) + owner.credits - before);
+    return more;
+};
 const tally = (keys: string[]) => {
     const count: Record<string, number> = {};
     for (const key of keys.sort()) count[key] = (count[key] ?? 0) + 1;
@@ -82,14 +92,17 @@ function trace(): () => void {
             }
             if (game.currentTick % tracePeriod) continue;
             const owned = p.getOwnedObjects();
-            emit({ kind: 'trace', seed, bot: p.name, tick: game.currentTick, credits: p.credits,
+            emit({ kind: 'trace', seed, bot: p.name, tick: game.currentTick, credits: p.credits, income: income.get(p) ?? 0,
                 buildings: tally(owned.filter((o: any) => o.isBuilding()).map((o: any) => o.name)),
                 army: tally(owned.filter((o: any) => !o.isBuilding()).map((o: any) => o.name)),
                 idlePercent: p.production.getAllQueues().map((queue: any) =>
                     Math.round(100 * (idle.get(`${p.name}:${queue.type}`) ?? 0) / tracePeriod)),
                 queued: p.production.getAllQueues().map((queue: any) => queue.items.map((item: any) => item.rules.name).join('+')),
+                miners: owned.filter((o: any) => o.rules.harvester).map((o: any) =>
+                    `${o.name}@${o.tile.rx},${o.tile.ry} ${HarvesterStatus[o.harvesterTrait?.status]} ${o.harvesterTrait?.ore}/${o.harvesterTrait?.gems}`),
                 lost: tally(lost.get(p) ?? []) });
             lost.delete(p);
+            income.delete(p);
             for (const queue of p.production.getAllQueues()) idle.delete(`${p.name}:${queue.type}`);
         }
     };

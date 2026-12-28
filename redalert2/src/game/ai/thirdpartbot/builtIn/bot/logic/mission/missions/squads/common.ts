@@ -47,6 +47,23 @@ export function manageMoveMicro(attacker: UnitData, attackPoint: Vector2): Batch
     return withAirCooldown(attacker, BatchableAction.toPoint(attacker.id, OrderType.AttackMove, attackPoint));
 }
 
+function damagePerTick(weapon: UnitData["primaryWeapon"], target: UnitData): number {
+    if (!weapon || (target.zone === ZoneType.Air ? !weapon.projectileRules.isAntiAir : !weapon.projectileRules.isAntiGround)) {
+        return 0;
+    }
+    const verses = weapon.warheadRules.verses.get(target.rules.armor) ?? 1;
+    return weapon.rules.damage * verses / weapon.rules.rof;
+}
+
+function deploymentAdvantage(attacker: UnitData, target: UnitData): number {
+    const secondary = attacker.secondaryWeapon;
+    // DESO's radiation field deals damage over time. Its direct hit is only a trigger.
+    if (!secondary?.rules.damage || secondary.rules.radLevel > 0 || !secondary.rules.rof) {
+        return 1;
+    }
+    return damagePerTick(secondary, target) - damagePerTick(attacker.primaryWeapon, target);
+}
+
 export function manageAttackMicro(attacker: UnitData, target: UnitData): BatchableAction | null {
     if (attacker.ammo === 0) {
         return null;
@@ -56,9 +73,10 @@ export function manageAttackMicro(attacker: UnitData, target: UnitData): Batchab
         // Para (deployed weapon) range is 5.
         const deployedWeaponRange = attacker.secondaryWeapon?.maxRange || 5;
         const isDeployed = (attacker.stance as any) === StanceType.Deployed;
-        if (!isDeployed && (distance <= deployedWeaponRange || (attacker.attackState as any) === AttackState.JustFired)) {
+        const advantage = deploymentAdvantage(attacker, target);
+        if (!isDeployed && advantage > 0 && (distance <= deployedWeaponRange || (attacker.attackState as any) === AttackState.JustFired)) {
             return BatchableAction.noTarget(attacker.id, OrderType.DeploySelected, NONCE_GI_DEPLOY);
-        } else if (isDeployed && distance > deployedWeaponRange) {
+        } else if (isDeployed && (advantage < 0 || distance > deployedWeaponRange)) {
             return BatchableAction.noTarget(attacker.id, OrderType.DeploySelected, NONCE_GI_UNDEPLOY);
         }
     }
@@ -82,7 +100,8 @@ export function getAttackWeight(attacker: UnitData, target: UnitData, squadHasAi
     const { rx: x, ry: y } = attacker.tile;
     const { rx: hX, ry: hY } = target.tile;
 
-    if (!attacker.primaryWeapon?.projectileRules.isAntiAir && target.zone === ZoneType.Air) {
+    if (target.zone === ZoneType.Air && !attacker.primaryWeapon?.projectileRules.isAntiAir &&
+        (!DEPLOY_TO_FIRE_INFANTRY.has(attacker.name) || !attacker.secondaryWeapon?.projectileRules.isAntiAir)) {
         return null;
     }
 

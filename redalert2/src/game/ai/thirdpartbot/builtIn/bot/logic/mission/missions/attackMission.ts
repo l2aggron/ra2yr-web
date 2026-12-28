@@ -1,4 +1,4 @@
-import { FactoryType, GameApi, MovementZone, ObjectType, PlayerData, UnitData, Vector2 } from "../../../../game-api";
+import { FactoryType, GameApi, GameObjectData, MovementZone, ObjectType, PlayerData, TechnoRules, UnitData, Vector2 } from "../../../../game-api";
 import { CombatSquad } from "./squads/combatSquad";
 import { Mission, MissionAction, disbandMission, noop, requestSpecificUnits, requestUnits } from "../mission";
 import { MatchAwareness } from "../../awareness";
@@ -43,6 +43,13 @@ const ATTACK_MISSION_PRIORITY_RAMP = 1.01;
 const ATTACK_MISSION_MAX_PRIORITY = 50;
 // A wave takes the free fighters within this many cells of its rally point along (SPEC-BOT-33).
 const JOIN_RADIUS = 35;
+// An assembling team leaves with the whole army at home once that army is worth this
+// many times the fighters and defences of the strongest enemy, and at least this much.
+const MASS_RATIO = 1.5;
+const MASS_MINIMUM_COST = 4000;
+
+const onGround = (r: { naval: boolean; movementZone: MovementZone }) =>
+    !r.naval && r.movementZone !== MovementZone.Fly;
 
 /**
  * A mission that tries to attack a certain area.
@@ -151,7 +158,7 @@ export class AttackMission extends Mission<AttackFailReason> {
 
         const currentUnits = this.getUnitIds().length;
         const missingUnits = this.getMissingUnits(game, this.getDesiredComposition());
-        if (missingUnits.length === 0) {
+        if (missingUnits.length === 0 || this.outweighsEnemy(context)) {
             return this.launchWithFreeFighters(context);
         }
 
@@ -187,33 +194,68 @@ export class AttackMission extends Mission<AttackFailReason> {
      * SPEC-BOT-33: background production fills the base with tanks that no
      * roster names, and they stood there while infantry attacked alone. They
      * leave with the wave, unless the base needs them now. The controller
-     * grants only units that belong to no mission. An air or naval team goes
-     * alone: a ground unit would lead it (CombatSquad) and hold it at the shore.
+     * grants only unassigned units. A ground unit would lead an air or naval
+     * team and hold it at the shore.
      */
     private launchWithFreeFighters(context: MissionContext): MissionAction {
-        const { game, player, matchAwareness } = context;
+        const { game } = context;
         this.launch(game.getCurrentTick());
-        const onGround = (r: { naval: boolean; movementZone: MovementZone }) =>
-            !r.naval && r.movementZone !== MovementZone.Fly;
-        const hasGroundUnit = this.getUnitIds().some((id) => {
+        if (!this.takesFreeFighters || isBaseUnderAttack(context)) {
+            return noop();
+        }
+        // Aircraft bound to an airfield fly their own sorties: an empty one would hold the wave.
+        const fighters = this.hasGroundUnit(game)
+            ? this.getFightersAtRally(context, onGround)
+            : this.isAllAir(game)
+              ? this.getFightersAtRally(context, (r) => r.movementZone === MovementZone.Fly && !r.airportBound)
+              : [];
+        return fighters.length > 0 ? requestSpecificUnits(fighters, this.priority) : noop();
+    }
+
+    private hasGroundUnit(game: GameApi): boolean {
+        return this.getUnitIds().some((id) => {
             const rules = game.getUnitData(id)?.rules;
             return !!rules && onGround(rules);
         });
-        if (!this.takesFreeFighters || !hasGroundUnit || isBaseUnderAttack(context)) {
-            return noop();
-        }
+    }
+
+    private isAllAir(game: GameApi): boolean {
+        return this.getUnitIds().every((id) => game.getUnitData(id)?.rules.movementZone === MovementZone.Fly);
+    }
+
+    private getFightersAtRally(
+        { game, player, matchAwareness }: MissionContext,
+        accepts: (rules: TechnoRules) => boolean,
+    ): number[] {
         const rally = matchAwareness.getMainRallyPoint();
-        const fighters = game
-            .getVisibleUnits(
-                player.name,
-                "self",
-                (r) => r.isSelectableCombatant && !r.harvester && onGround(r),
-            )
+        return game
+            .getVisibleUnits(player.name, "self", (r) => r.isSelectableCombatant && !r.harvester && accepts(r))
             .filter((id) => {
                 const tile = game.getGameObjectData(id)?.tile;
                 return !!tile && rally.distanceTo(new Vector2(tile.rx, tile.ry)) <= JOIN_RADIUS;
             });
-        return fighters.length > 0 ? requestSpecificUnits(fighters, this.priority) : noop();
+    }
+
+    /** The army at home beats any one enemy: waiting for the last names of a roster only gives the lead away. */
+    private outweighsEnemy(context: MissionContext): boolean {
+        const { game, player } = context;
+        if (!this.takesFreeFighters || !this.hasGroundUnit(game) || isBaseUnderAttack(context)) {
+            return false;
+        }
+        const enemies = new Map<string, number>();
+        for (const id of game.getEnemyUnitsGlobal(player.name)) {
+            const unit = game.getGameObjectData(id);
+            if (!unit?.owner) continue;
+            const rules: TechnoRules = unit.rules;
+            if (!rules.harvester && (rules.isSelectableCombatant || rules.isBaseDefense)) {
+                enemies.set(unit.owner, (enemies.get(unit.owner) ?? 0) + rules.cost);
+            }
+        }
+        const own = this.getFightersAtRally(context, onGround).reduce(
+            (sum, id) => sum + (game.getGameObjectData(id)?.rules.cost ?? 0),
+            0,
+        );
+        return own >= MASS_MINIMUM_COST && own >= MASS_RATIO * Math.max(0, ...enemies.values());
     }
 
     private handleAttackingState(context: MissionContext) {
@@ -325,12 +367,17 @@ export class AttackMission extends Mission<AttackFailReason> {
     }
 }
 
+// The API declares a string but returns ObjectType values in matches.
+function hasType(unit: GameObjectData, type: ObjectType): boolean {
+    return (unit.type as string | ObjectType) === type;
+}
+
 // Calculates the weight for initiating an attack on the position of a unit or building.
 // This is separate from unit micro; the squad will be ordered to attack in the vicinity of the point.
 const getTargetWeight: (unitData: UnitData, tryFocusHarvester: boolean) => number = (unitData, tryFocusHarvester) => {
     if (tryFocusHarvester && unitData.rules.harvester) {
         return 100000;
-    } else if (unitData.type as any === ObjectType.Building) {
+    } else if (hasType(unitData, ObjectType.Building)) {
         return unitData.maxHitPoints * 10;
     } else {
         return unitData.maxHitPoints;
@@ -339,22 +386,22 @@ const getTargetWeight: (unitData: UnitData, tryFocusHarvester: boolean) => numbe
 
 /** Does this unit match the retail script's hunting intent? */
 function matchesIntent(unit: UnitData, intent: TargetIntent): boolean {
-    const rules: any = unit.rules;
+    const rules: TechnoRules = unit.rules;
     switch (intent) {
         case "harvesters":
             return !!rules.harvester || !!rules.refinery;
         case "buildings":
-            return (unit.type as any) === ObjectType.Building;
+            return hasType(unit, ObjectType.Building);
         case "defenses":
             return !!rules.isBaseDefense;
         case "factories":
             return rules.factory !== undefined && rules.factory !== FactoryType.None;
         case "power":
-            return (unit.type as any) === ObjectType.Building && (rules.power ?? 0) > 0;
+            return hasType(unit, ObjectType.Building) && (rules.power ?? 0) > 0;
         case "infantry":
-            return (unit.type as any) === ObjectType.Infantry;
+            return hasType(unit, ObjectType.Infantry);
         case "vehicles":
-            return (unit.type as any) === ObjectType.Vehicle;
+            return hasType(unit, ObjectType.Vehicle);
         default:
             return false;
     }
@@ -380,7 +427,7 @@ function generateTarget(
         let enemyUnits = gameApi
             .getVisibleUnits(playerData.name, "enemy")
             .map((unitId) => gameApi.getGameObjectData(unitId))
-            .filter((u): u is UnitData => !!u) as UnitData[];
+            .filter((u): u is UnitData => !!u);
         // FFA: concentrate on the focus enemy when we can see them.
         if (focusEnemyName) {
             const focused = enemyUnits.filter((u) => u.owner === focusEnemyName);
@@ -465,6 +512,21 @@ const ATTACK_MISSION_INITIAL_PRIORITY = 1;
 
 // Ticks per second at the base game speed, for profile delay conversion.
 const TICKS_PER_SECOND = 15;
+
+/** True while at least four of five enemy fighters are infantry, and before the first: barracks come first. */
+function isMostlyInfantry(game: GameApi, playerName: string): boolean {
+    const fighters = game.getEnemyUnitsGlobal(playerName)
+        .map((id) => game.getGameObjectData(id))
+        .filter((unit): unit is GameObjectData => !!unit?.rules?.isSelectableCombatant);
+    const infantry = fighters.filter((unit) => hasType(unit, ObjectType.Infantry)).length;
+    return infantry >= fighters.length * 0.8;
+}
+
+/** The same money in GIs: a Guardian GI costs two of them and does little to infantry. */
+function withoutTankHunters(units: UnitComposition): UnitComposition {
+    const { GGI = 0, ...rest } = units;
+    return GGI ? { ...rest, E1: (rest.E1 ?? 0) + 2 * GGI } : units;
+}
 
 export class AttackMissionFactory {
     recordLaunch(tick: number) {
@@ -684,9 +746,12 @@ export class AttackMissionFactory {
                 (entry) => this.costBias(entry) * (entry.totalCost > 5000 ? heavyBias : 1),
             );
             if (picked) {
-                const totalUnits = picked.taskForce.totalUnits;
+                const units = !isMostlyInfantry(game, context.player.name)
+                    ? picked.taskForce.units
+                    : withoutTankHunters(picked.taskForce.units);
+                const totalUnits = Object.values(units).reduce((sum, count) => sum + count, 0);
                 const composition: SideComposition = {
-                    composition: picked.taskForce.units,
+                    composition: units,
                     minimumUnits: Math.max(1, Math.ceil(totalUnits * 0.6 * armySizeMultiplier)),
                     maximumUnits: Math.max(1, Math.ceil(totalUnits * armySizeMultiplier)),
                 };

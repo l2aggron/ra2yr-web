@@ -9,7 +9,7 @@ export class AntiGroundStaticDefence implements AiBuildingRules {
         protected basePriority: number,
         protected baseAmount: number,
         protected groundStrength: number,
-        protected limit: number,
+        readonly limit: number,
     ) {}
 
     getPlacementLocation(

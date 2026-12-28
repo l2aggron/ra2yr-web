@@ -21,6 +21,7 @@ function scene(takesFreeFighters = true) {
     let tick = 0;
     const game = {
         getCurrentTick: () => tick,
+        getEnemyUnitsGlobal: () => [...units.values()].filter(u => u.owner !== 'Bot').map(u => u.id),
         rulesApi: { general: { dissolveUnfilledTeamDelay: DISSOLVE } },
         getGameObjectData: (id: number) => {
             const u = units.get(id);
@@ -129,13 +130,18 @@ describe('the attack wave of the built-in bot', () => {
             expect(s.at(0).type).toBe('noop');
             expect(s.attacking()).toBe(true);
         });
-        test('an air or a naval team goes alone', () => {
+        test('air and naval teams leave tanks behind', () => {
             for (const rules of [{ movementZone: MovementZone.Fly }, { naval: true }]) {
                 const s = scene();
                 s.join('GGI', 4, rules);
                 s.join('E1', 4, rules);
-                s.add('MTNK');
-                expect(s.at(0).type).toBe('noop');
+                const tank = s.add('MTNK');
+                const action = s.at(0);
+                if (rules.naval) expect(action.type).toBe('noop');
+                else {
+                    expect(action.type).toBe('requestSpecific');
+                    expect(action.unitIds).not.toContain(tank);
+                }
                 expect(s.attacking()).toBe(true);
             }
         });
