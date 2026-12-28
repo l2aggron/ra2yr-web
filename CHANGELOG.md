@@ -170,6 +170,8 @@ The longest entries, with retail addresses and measurements, are in
 - **Magnetron and what the victim carries.** Passengers of a lifted Battle Fortress keep
   firing, a Giant Squid lets go of a lifted ship, and a lifted Carrier loses its
   aircraft in flight. A vehicle dropped over a high bridge lands on the deck.
+- **The Magnetron's beam no longer lights an aircraft or a lifted vehicle** that retail
+  draws over it.
 - **Mastermind.** An overload shakes the hull and throws sparks, and armour now counts
   against its damage.
 - **Yuri and Yuri Prime.** A deployed Yuri fires sooner, on the frame that his art
