@@ -8,6 +8,7 @@ import { SuperWeaponsTrait } from './trait/SuperWeaponsTrait';
 import { SharedDetectDisguiseTrait } from './trait/SharedDetectDisguiseTrait';
 import { AiDifficulty } from '@/game/gameopts/GameOpts';
 import { OBS_COUNTRY_ID } from '@/game/gameopts/constants';
+import { SUPALOSA_BOTS } from '@/game/ai/thirdpartbot/builtIn/botProfiles';
 import { X87Chop } from '@/game/math/X87Chop';
 
 /** Retail difficulty index of the section a skirmish house takes (HouseClass+0x184). */
@@ -40,7 +41,9 @@ export class PlayerFactory {
         player.aiDifficulty = aiDifficulty;
         player.customBotId = customBotId;
         if (campaignIndex === undefined) {
-            this.assignHandicap(player, this.difficultyIndexFor(isAi, aiDifficulty));
+            // A Supalosa seat is Custom in the lobby; its house keeps the handicap of its level.
+            const level = SUPALOSA_BOTS.get(customBotId ?? '')?.difficulty ?? aiDifficulty;
+            this.assignHandicap(player, this.difficultyIndexFor(isAi, level));
         }
         else {
             this.assignCampaignHandicap(player, campaignIndex);

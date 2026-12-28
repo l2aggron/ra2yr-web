@@ -1,3 +1,4 @@
+import { AiDifficulty } from '@/game/gameopts/GameOpts';
 import { freezeTable } from './freezeTable';
 /**
  * Difficulty profiles for the built-in (Supalosa-derived) bot.
@@ -259,8 +260,8 @@ export function resolveBotConfig(profile: BotProfile, personality: BotPersonalit
 
 freezeTable([EASY_BOT_PROFILE, NORMAL_BOT_PROFILE, BRUTAL_BOT_PROFILE, BOT_PERSONALITIES]);
 
-export const SUPALOSA_BOTS: ReadonlyMap<string, { displayName: string; profile: BotProfile }> = new Map([
-    ['supalosa-easy', { displayName: 'Supalosa (Easy)', profile: EASY_BOT_PROFILE }],
-    ['supalosa-normal', { displayName: 'Supalosa (Normal)', profile: NORMAL_BOT_PROFILE }],
-    ['supalosa-brutal', { displayName: 'Supalosa (Brutal)', profile: BRUTAL_BOT_PROFILE }],
+export const SUPALOSA_BOTS: ReadonlyMap<string, { displayName: string; difficulty: AiDifficulty; profile: BotProfile }> = new Map([
+    ['supalosa-easy', { displayName: 'Supalosa (Easy)', difficulty: AiDifficulty.Easy, profile: EASY_BOT_PROFILE }],
+    ['supalosa-normal', { displayName: 'Supalosa (Normal)', difficulty: AiDifficulty.Normal, profile: NORMAL_BOT_PROFILE }],
+    ['supalosa-brutal', { displayName: 'Supalosa (Brutal)', difficulty: AiDifficulty.Brutal, profile: BRUTAL_BOT_PROFILE }],
 ]);

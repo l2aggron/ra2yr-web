@@ -215,6 +215,12 @@ describe('AC-3: a bot house takes 0 for Brutal, 2 for Easy, 1 for every other sl
         }
     });
 
+    test('a Supalosa seat takes the index of its level', () => {
+        const index = (id: string) => new PlayerFactory(factoryRules(), { humanPlayers: [human('me')], aiPlayers: [] }, [])
+            .createCombatant('ai', country(), 0, 'Gold', true, AiDifficulty.Custom, id).difficultyIndex;
+        expect(['supalosa-easy', 'supalosa-normal', 'supalosa-brutal', 'uploaded'].map(index)).toEqual([2, 1, 0, 1]);
+    });
+
     test('the house ROF multiplier is ROF[d] x the country ROF', () => {
         expect(bot(AiDifficulty.Brutal).rofMultiplier).toBe(Math.fround(0.8));
         expect(bot(AiDifficulty.Easy).rofMultiplier).toBe(Math.fround(1.2));
