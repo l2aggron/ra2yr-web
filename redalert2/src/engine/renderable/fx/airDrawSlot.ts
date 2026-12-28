@@ -3,7 +3,11 @@ import * as THREE from 'three';
 /**
  * Above the ground layers (MapTileLayer -2, MapSurface 5) and below overlay
  * lines and shroud. SPEC-MAG-90 protects later Air and Top hulls by stencil.
- * ceiling: animations still rely on the depth plane alone.
+ * ceiling: these still rely on the depth plane alone: animations, projectiles
+ * and the tree of a disguised Mirage, which VehicleDisguisePlugin draws. Give
+ * each its own stencil ref if one shows. A translucent object in front of a
+ * late hull inherits its mark, so the band skips it there. In the frame a band
+ * ends, a hull and another band can disagree on the rank.
  */
 export const FIRST_WAVE = 6;
 
