@@ -219,6 +219,19 @@ test('campaign speed AC-7 paused choice reaches the save, restored game and next
     expect(next).toMatchObject({ scenario: 'next.map', speed: 2 });
 });
 
+test('campaign speed AC-8 a choice under a chrono pause keeps the menu from ending that pause', async () => {
+    const { chronoGamePause } = await import('./ChronoScreenEffect');
+    const screen = screenFixture();
+    const game: any = { gameOpts: createCampaignGameOpts('test.map', 6), desiredSpeed: { value: 4 } };
+    const chronoPause = chronoGamePause(true, game, { pause() {}, resume() {} });
+    chronoPause.pause();
+    Object.assign(screen, { localPrefs: { setItem() {} }, chronoPause, pausedAtSpeed: game.desiredSpeed.value });
+    screen.setCampaignSpeed(game, 2);
+    expect(screen.pausedAtSpeed).toBe(Number.EPSILON);
+    chronoPause.resume();
+    expect(game.desiredSpeed.value).toBe(1);
+});
+
 test.skipIf(!locateGameRes().dir)('campaign speed AC-9 identical ALL1 hash after a speed change', async () => {
     const { createHeadlessGame } = await import('@/test/support/headlessGame');
     const engine = await loadHeadlessEngine(locateGameRes().dir!);

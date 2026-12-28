@@ -61,7 +61,8 @@ export class ChronoScreenEffect {
      * Retail 0x53B460. `frames` <= 0 does nothing (c:264169). `tickMs` is one effect frame in ms.
      * ceiling: retail counts effect frames in logical frames; the port counts them on the wall clock at
      * the tick period of the speed at the start (the drift is up to one frame in phases 1 and 2; phase 3
-     * runs while the game is paused, as in retail). Upgrade path: step from the simulation tick.
+     * runs while the game is paused, as in retail). An effect that starts on the last tick before the campaign
+     * menu pauses keeps the old period when the player picks another speed there. Upgrade path: step from the simulation tick.
      * ceiling: a repeated start while the game is paused by an earlier start keeps that one pause (retail
      * stacks a second pause count on its own).
      */
