@@ -86,23 +86,26 @@ export async function run({ page, config, expect, log }) {
                 const pixels = await probe(page, { op: 'pixels', threshold: 0 });
                 expect(Math.abs(pixels.zoom - wanted) < 1e-6 && !pixels.nonBlack, 'AC-13 black shroud below 1', { wanted, pixels });
             }
-            await setZoom(page, 1);
-            // The whole-map zoom clamps the pan to the map centre, so go back to the cast.
-            await panTo(page, centre);
         } finally {
             await page.evaluate(() => {
                 const d = window.__ra2debug;
                 const shroud = d.game.mapShroudTrait.getPlayerShroud(d.localPlayer);
-                shroud.reset();
                 shroud.tiles.set(window.__exactZoomTest.tiles);
                 shroud.fullyRevealed = window.__exactZoomTest.revealed;
+                // `full` redraws from the tiles; reset() sends `cover`, which paints them all black.
+                shroud.invalidateFull();
+                shroud.update();
             });
+            await setZoom(page, 1);
+            await panTo(page, centre);
             await page.waitForTimeout(600);
             const lit = await ground(0);
             expect(lit.explored > 0, 'Explored ground restored', lit);
         }
         for (const zoom of [1, 1.3]) {
             await setZoom(page, zoom);
+            // The map edge clamps the pan by the zoom, so go back to the cast at each one.
+            await panTo(page, centre);
             await page.waitForTimeout(400);
             const cast = await castInRect(page);
             expect(cast.length === 4 && cast.every(c => c.inside), 'Cast in view', cast);
@@ -189,7 +192,8 @@ async function measure(op) {
                 return (performance.now() - start) / 120;
             }
             try {
-                return { frames: 120, meanMs: { grid: time(false), exact: time(true) } };
+                const info = gl.getExtension('WEBGL_debug_renderer_info');
+                return { gpu: info && gl.getParameter(info.UNMASKED_RENDERER_WEBGL), frames: 120, meanMs: { grid: time(false), exact: time(true) } };
             } finally {
                 Renderer.exactZoom = exact;
                 w.updateCamera(pan, zoom);
