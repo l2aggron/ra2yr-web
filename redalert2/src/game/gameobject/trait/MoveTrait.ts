@@ -1,3 +1,4 @@
+import { DisableReason } from '@/game/gameobject/trait/DisableReason';
 import { fnv32a, pushHashDouble } from '@/util/math';
 import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
 import { NotifyTick } from "@/game/gameobject/trait/interface/NotifyTick";
@@ -102,7 +103,7 @@ const isMoveTask = (task: Task): boolean => {
 export class MoveTrait {
     private gameObject: GameObject;
     private tileOccupation: TileOccupation;
-    private disabled: boolean = false;
+    private disableMask = 0;
     private velocity: Vector3 = new Vector3();
     private reservedPathNodes: PathNode[] = [];
     private moveState: MoveState = MoveState.Idle;
@@ -153,10 +154,10 @@ export class MoveTrait {
         this.tileOccupation = tileOccupation;
     }
     isDisabled(): boolean {
-        return this.disabled;
+        return this.disableMask !== 0;
     }
-    setDisabled(disabled: boolean): void {
-        this.disabled = disabled;
+    setDisabled(value: boolean, reason = DisableReason.General): void {
+        this.disableMask = value ? this.disableMask | reason : this.disableMask & ~reason;
     }
     isMoving(): boolean {
         return this.moveState === MoveState.Moving;
@@ -173,7 +174,7 @@ export class MoveTrait {
         // WingedLocomotor.tickStationary still runs, sees zone Air and no
         // reserved pad, and crashes an AirportBound jet the moment it is
         // lifted — SPEC-MAG-54 would be unreachable.
-        if (this.disabled) {
+        if (this.isDisabled()) {
             return;
         }
         // The unit's tasks ran before this trait in the tick (UnitOrderTrait is
@@ -390,7 +391,7 @@ export class MoveTrait {
      * HoverHeading folded here.
      */
     getHash(): number {
-        const out = [this.disabled ? 1 : 0, this.moveState, this.collisionState];
+        const out = [this.disableMask, this.moveState, this.collisionState];
         pushHashDouble(out, this.velocity.x);
         pushHashDouble(out, this.velocity.y);
         pushHashDouble(out, this.velocity.z);
@@ -406,7 +407,7 @@ export class MoveTrait {
         return fnv32a(out);
     }
     debugGetState(): {
-        disabled: boolean;
+        disableMask: number;
         moveState: MoveState;
         collisionState: CollisionState;
         velocityX: number;
@@ -421,7 +422,7 @@ export class MoveTrait {
         lastTeleportTick: number;
     } {
         return {
-            disabled: this.disabled,
+            disableMask: this.disableMask,
             moveState: this.moveState,
             collisionState: this.collisionState,
             velocityX: this.velocity.x,

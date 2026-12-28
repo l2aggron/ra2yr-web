@@ -115,11 +115,7 @@ export function hoverSpeedStep(speed: number, desired: number, acceleration: num
  * and the ion storm test (0x4D71F3, IonSensitivesShouldBeOffline) have no stock trigger
  * in Yuri's Revenge; the building mission at 0x44C23A and the unit code at 0x73A521 are
  * unread. Upgrade path: a Powered flag on the unit that those paths clear.
- * ceiling: Power_Off also starts a spin of Random(20..30) facings per frame that decays
- * by one a frame; where the spin ends over water with the unit less than one level up,
- * the Process tail makes the unit's virtual call +0xEC (gamemd.exe.c:233856-233892),
- * which was not read and may be the sinking. Neither is ported. Upgrade path: gap row
- * 4.19c.
+ * HoverBobTrait handles the Power_Off spin and sinking at the end of Process.
  */
 export function isHoverPowered(unit: any): boolean {
     return !unit.robotControlTrait?.isOffline();
@@ -491,7 +487,9 @@ export class HoverLocomotor {
                 this.bodyFacing = FacingUtil.fromMapCoords(ahead);
             }
         }
-        if (this.bodyFacing !== undefined) {
+        // Set_SyncLog resets both facings each spin frame, so Update restarts
+        // the turn without advancing it (gamemd.exe.c:233855,234897).
+        if (this.bodyFacing !== undefined && !unit.hoverBobTrait?.isSpinning()) {
             unit.direction = FacingUtil.tick(unit.direction, this.bodyFacing, unit.rules.rot).facing;
         }
     }

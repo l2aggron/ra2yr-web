@@ -1,3 +1,4 @@
+import { DisableReason } from '@/game/gameobject/trait/DisableReason';
 import { BunkerWallsEvent } from '@/game/event/BunkerWallsEvent';
 import { BuildStatus } from '@/game/gameobject/BuildStatus';
 import type { EnterBunkerTask } from '@/game/gameobject/task/EnterBunkerTask';
@@ -84,7 +85,7 @@ export class TankBunkerTrait {
             building.addTrait(building.attackTrait);
         }
         this.syncWeapons(game);
-        building.attackTrait.setDisabled(false);
+        building.attackTrait.setDisabled(false, DisableReason.Occupancy);
     }
 
     [NotifyWarpChange.onChange](building: any, game: any, isWarping: boolean): void {
@@ -207,7 +208,7 @@ export class TankBunkerTrait {
             building.armedTrait.secondaryWeapon = undefined;
         }
         if (building.attackTrait) {
-            building.attackTrait.setDisabled(true);
+            building.attackTrait.setDisabled(true, DisableReason.Occupancy);
         }
         building.unitOrderTrait?.getTasks?.().forEach((task: any) => task.cancel?.());
     }

@@ -140,6 +140,11 @@ export class ObjectFactory {
                 gameObject.ammoTrait = new AmmoTrait(gameObject.rules.ammo, initialAmmo !== -1 ? initialAmmo : undefined);
                 gameObject.traits.add(gameObject.ammoTrait);
             }
+            // Check power after orders move the unit, before the hover spring.
+            if (gameObject.rules.poweredUnit && gameObject.isUnit()) {
+                gameObject.robotControlTrait = new RobotControlTrait(gameObject);
+                gameObject.traits.addToFront(gameObject.robotControlTrait);
+            }
             gameObject.unitOrderTrait = new UnitOrderTrait(gameObject);
             gameObject.traits.addToFront(gameObject.unitOrderTrait);
             if (gameObject.primaryWeapon || gameObject.secondaryWeapon) {
@@ -219,10 +224,6 @@ export class ObjectFactory {
             if (!gameObject.isBuilding()) {
                 gameObject.berserkTrait = new BerserkTrait(gameObject);
                 gameObject.traits.add(gameObject.berserkTrait);
-            }
-            if (gameObject.rules.poweredUnit && gameObject.isUnit()) {
-                gameObject.robotControlTrait = new RobotControlTrait(gameObject);
-                gameObject.traits.add(gameObject.robotControlTrait);
             }
             const weapons = [gameObject.primaryWeapon, gameObject.secondaryWeapon];
             const mindControlWeapon = weapons.find(weapon => weapon?.warhead.rules.mindControl);

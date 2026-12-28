@@ -87,6 +87,9 @@ export class Vehicle extends Techno {
     public turretTrait?: TurretTrait;
     public parasiteableTrait?: ParasiteableTrait;
     public tilterTrait?: TilterTrait;
+    get hoverBobTrait(): HoverBobTrait | undefined {
+        return this.traits.find(HoverBobTrait);
+    }
     get isMoving(): boolean {
         return this.moveTrait.isMoving();
     }

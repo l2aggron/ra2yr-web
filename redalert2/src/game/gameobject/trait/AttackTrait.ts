@@ -1,3 +1,4 @@
+import { DisableReason } from '@/game/gameobject/trait/DisableReason';
 import { hiddenByCloak } from '@/game/cloakVisibility';
 import { fnv32a } from '@/util/math';
 import { ArmorType } from "@/game/type/ArmorType";
@@ -43,7 +44,7 @@ export enum AttackState {
     JustFired = 5
 }
 export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
-    private disabled: boolean = false;
+    private disableMask = 0;
     private attackState: AttackState = AttackState.Idle;
     /** The weapon of the latest shot that raised `JustFired`; render-only, outside the lockstep hash. */
     lastFiredWeapon?: any;
@@ -119,10 +120,13 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
             this.attackState !== AttackState.CheckRange;
     }
     isDisabled(): boolean {
-        return this.disabled;
+        return this.disableMask !== 0;
     }
-    setDisabled(e: boolean): void {
-        this.disabled = e;
+    isDisabledOnlyBy(reason: DisableReason): boolean {
+        return this.disableMask === reason;
+    }
+    setDisabled(value: boolean, reason = DisableReason.General): void {
+        this.disableMask = value ? this.disableMask | reason : this.disableMask & ~reason;
     }
     /** 0x6F7780: range and line of sight of the chosen slot, without a fire or disguise test. */
     isCurrentTargetInRange(unit: any, game: any): boolean {
@@ -1276,7 +1280,7 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
      */
     getHash(): number {
         const out = [
-            this.disabled ? 1 : 0,
+            this.disableMask,
             this.attackState,
             this.currentTarget?.obj?.id ?? -1,
             this.currentTarget?.tile?.rx ?? -1,
@@ -1293,7 +1297,7 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         return fnv32a(out);
     }
     debugGetState(): {
-        disabled: boolean;
+        disableMask: number;
         attackState: AttackState;
         currentTargetObj: number;
         currentTargetRx: number;
@@ -1305,7 +1309,7 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         distributedFireHistory: number[][];
     } {
         return {
-            disabled: this.disabled,
+            disableMask: this.disableMask,
             attackState: this.attackState,
             currentTargetObj: this.currentTarget?.obj?.id ?? -1,
             currentTargetRx: this.currentTarget?.tile?.rx ?? -1,

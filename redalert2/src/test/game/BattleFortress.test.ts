@@ -2,6 +2,7 @@ import { MagnetizedTrait } from '@/game/gameobject/trait/MagnetizedTrait';
 import { describe, expect, test } from 'bun:test';
 // Weapon sits in the task-module import cycle; HarvesterTrait first gives the app's load order.
 import '@/game/gameobject/trait/HarvesterTrait';
+import { AttackTrait } from '@/game/gameobject/trait/AttackTrait';
 import { IniFile } from '@/data/IniFile';
 import { WeaponRules } from '@/game/rules/WeaponRules';
 import { CombatDamageRules } from '@/game/rules/CombatDamageRules';
@@ -166,8 +167,8 @@ test('Magnetron AC-5/6 gunners ignore only the lift disable', () => {
     for (const cause of ['disabled', 'warp', 'lift']) {
         const { game, transport, trait, tick } = scenario([passenger(1, 'M60', 10)]);
         trait.scanned = [{ tile: {} }];
-        transport.attackTrait.disabled = cause === 'disabled';
-        transport.attackTrait.setDisabled = (value: boolean) => transport.attackTrait.disabled = value;
+        transport.attackTrait = new AttackTrait({} as any, {} as any);
+        transport.attackTrait.setDisabled(cause === 'disabled');
         transport.warpedOutTrait = { isActive: () => cause === 'warp' };
         transport.magnetizedTrait = new MagnetizedTrait();
         transport.magnetizedTrait.refresh(transport, game, {});

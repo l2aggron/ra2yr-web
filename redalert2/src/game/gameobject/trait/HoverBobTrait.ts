@@ -1,3 +1,9 @@
+import { DeathType } from '../common/DeathType';
+import { currentMission, type MissionCarrier } from '../unit/crush';
+import { ZoneType } from '../unit/ZoneType';
+import { Mission } from '../../type/Mission';
+import { LandType } from '../../type/LandType';
+import { retailRawFacing } from './ParasiteableTrait';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 import { NotifySpawn } from '@/game/gameobject/trait/interface/NotifySpawn';
 import { Coords } from '@/game/Coords';
@@ -112,7 +118,7 @@ export function hoverSpringStep(state: HoverSpringState, input: HoverSpringInput
  * The height state of a hover unit: retail's spring instead of a fixed altitude.
  *
  * The height itself lives in the unit's position, as in retail (the spring reads
- * GetHeight and writes SetHeight); this trait keeps only vz. Nothing sets the height to
+ * GetHeight and writes SetHeight); this trait keeps vz. Nothing sets the height to
  * HoverHeight: the spring is the only reader of Rules+0x5CC, and the locomotor
  * constructor zeroes vz (asm 491482), so a new unit starts on the floor and the spring
  * lifts it.
@@ -124,6 +130,22 @@ export function hoverSpringStep(state: HoverSpringState, input: HoverSpringInput
  */
 export class HoverBobTrait {
     private vz: number = 0;
+    private spinning = false;
+    private spin = 0;
+
+    isSpinning(): boolean {
+        return this.spinning;
+    }
+
+    /** Hover Power_Off 0x516BF0, before Deactivate cancels the current order. */
+    powerOff(unit: MissionCarrier, world: World): void {
+        const mission = currentMission(unit);
+        if (mission === Mission.Sleep || mission === Mission.Enter) return;
+        this.spinning = true;
+        this.spin = world.generateRandomInt(20, 30);
+        if (world.generateRandomInt(0, 99) < 50) this.spin = -this.spin;
+    }
+
     /** The floor under the unit at the last step, in whole leptons; undefined forces no terrain shift. */
     private lastFloor: number | undefined;
     [NotifySpawn.onSpawn](gameObject: GameObject, world: World): void {
@@ -141,7 +163,7 @@ export class HoverBobTrait {
     [NotifyTick.onTick](gameObject: GameObject, world: World): void {
         // A Magnetron hold piggybacks the Jumpjet locomotor in retail, so the hover Process
         // and its spring do not run; MagnetizedTrait owns the height until the unit lands.
-        if (gameObject.magnetizedTrait?.isActive()) {
+        if (gameObject.limboData || gameObject.magnetizedTrait?.isActive()) {
             this.lastFloor = undefined;
             return;
         }
@@ -163,10 +185,11 @@ export class HoverBobTrait {
         const shift = this.lastFloor === undefined ? 0 : floor - this.lastFloor;
         const height = Math.round(Coords.tileHeightToWorld(position.tileElevation - bridgeElevation)) - shift;
         const hover = world.rules.general.hover;
+        const powered = isHoverPowered(gameObject);
         const next = hoverSpringStep({ height, vz: this.vz }, {
             phase: world.currentTick + 2 * gameObject.id,
             oddId: (gameObject.id & 1) === 1,
-            powered: isHoverPowered(gameObject),
+            powered,
             groundAheadHigher: this.isGroundAheadHigher(gameObject, world),
         }, {
             height: hover.height,
@@ -177,6 +200,25 @@ export class HoverBobTrait {
         this.vz = next.vz;
         this.lastFloor = floor;
         position.tileElevation = bridgeElevation + Coords.worldToTileHeight(next.height);
+        if (this.spinning) {
+            this.stepSpin(gameObject, world, powered, next.height, bridgeElevation);
+        }
+    }
+    // Process 0x514310, asm 492800-492908. Power_On leaves the spin running.
+    private stepSpin(unit: GameObject, world: World, powered: boolean, height: number, deck: number): void {
+        if (powered || height > 0) {
+            const facing = (retailRawFacing(unit.direction) + this.spin * 256) & 0xffff;
+            unit.direction = (-facing & 0xffff) * 360 / 65536;
+            this.spin -= Math.sign(this.spin);
+            if (this.spin !== 0) return;
+        }
+        this.spinning = false;
+        if (unit.tile.landType === LandType.Water && height + Math.round(Coords.tileHeightToWorld(deck)) < 104) {
+            // ceiling: no DropAsBomb fall for the last leptons. Sink on this frame.
+            unit.zone = ZoneType.Water;
+            unit.deathType = DeathType.Sink;
+            world.destroyObject(unit, undefined);
+        }
     }
     private bridgeElevation(gameObject: GameObject, world: World): number {
         return gameObject.onBridge
@@ -211,9 +253,10 @@ export class HoverBobTrait {
         const out: number[] = [];
         pushHashDouble(out, this.vz);
         pushHashDouble(out, this.lastFloor);
+        out.push(this.spinning ? 1 : 0, this.spin);
         return fnv32a(out);
     }
-    debugGetState(): { vz: number; lastFloor: number | null } {
-        return { vz: this.vz, lastFloor: this.lastFloor ?? null };
+    debugGetState(): { vz: number; lastFloor: number | null; spinning: boolean; spin: number } {
+        return { vz: this.vz, lastFloor: this.lastFloor ?? null, spinning: this.spinning, spin: this.spin };
     }
 }

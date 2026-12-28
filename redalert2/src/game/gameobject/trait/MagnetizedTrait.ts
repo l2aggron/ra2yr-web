@@ -1,3 +1,4 @@
+import { DisableReason } from '@/game/gameobject/trait/DisableReason';
 import { NotifyTick } from './interface/NotifyTick';
 import { NotifyUnspawn } from './interface/NotifyUnspawn';
 import { Coords } from '@/game/Coords';
@@ -54,10 +55,6 @@ export class MagnetizedTrait {
     private falling = false;
     private game: any;
     private lifter: any;
-    // Only the disables this trait applied are undone on release, so a robot
-    // tank with no control centre or a squid-held vehicle stays suppressed.
-    private disabledMove = false;
-    private disabledAttack = false;
     private crashRate = 0;
     private beamWeapon: any;
     // Where the victim is pulled to, in leptons - fixed at capture the way
@@ -116,14 +113,8 @@ export class MagnetizedTrait {
         this.beamWeapon = weapon;
         this.active = true;
         this.falling = false;
-        if (gameObject.moveTrait && !gameObject.moveTrait.isDisabled()) {
-            gameObject.moveTrait.setDisabled(true);
-            this.disabledMove = true;
-        }
-        if (gameObject.attackTrait && !gameObject.attackTrait.isDisabled()) {
-            gameObject.attackTrait.setDisabled(true);
-            this.disabledAttack = true;
-        }
+        gameObject.moveTrait?.setDisabled(true, DisableReason.Lift);
+        gameObject.attackTrait?.setDisabled(true, DisableReason.Lift);
         gameObject.zone = ZoneType.Air;
         // tileElevation already includes the deck height (MoveTrait).
         gameObject.onBridge = false;
@@ -191,7 +182,8 @@ export class MagnetizedTrait {
     }
 
     disablesAttack(): boolean {
-        return this.disabledAttack;
+        // Open-topped passengers may ignore only the lift.
+        return this.active && this.victim.attackTrait.isDisabledOnlyBy(DisableReason.Lift);
     }
 
     isActive(): boolean {
@@ -556,14 +548,8 @@ export class MagnetizedTrait {
         if (this.lifter?.magnetronVictim === gameObject) {
             this.lifter.magnetronVictim = undefined;
         }
-        if (this.disabledMove) {
-            gameObject.moveTrait?.setDisabled(false);
-            this.disabledMove = false;
-        }
-        if (this.disabledAttack) {
-            gameObject.attackTrait?.setDisabled(false);
-            this.disabledAttack = false;
-        }
+        gameObject.moveTrait?.setDisabled(false, DisableReason.Lift);
+        gameObject.attackTrait?.setDisabled(false, DisableReason.Lift);
         this.game = undefined;
         this.lifter = undefined;
         this.victim = undefined;
@@ -602,8 +588,6 @@ export class MagnetizedTrait {
             this.active ? 1 : 0,
             this.falling ? 1 : 0,
             this.lifter?.id ?? -1,
-            this.disabledMove ? 1 : 0,
-            this.disabledAttack ? 1 : 0,
         ];
         pushHashDouble(out, this.crashRate);
         pushHashString(out, this.beamWeapon?.name);
@@ -619,8 +603,6 @@ export class MagnetizedTrait {
         active: boolean;
         falling: boolean;
         lifter: number;
-        disabledMove: boolean;
-        disabledAttack: boolean;
         crashRate: number;
         beamWeapon: string | null;
         destination: boolean;
@@ -632,8 +614,6 @@ export class MagnetizedTrait {
             active: this.active,
             falling: this.falling,
             lifter: this.lifter?.id ?? -1,
-            disabledMove: this.disabledMove,
-            disabledAttack: this.disabledAttack,
             crashRate: this.crashRate,
             beamWeapon: this.beamWeapon?.name ?? null,
             destination: !!this.destination,

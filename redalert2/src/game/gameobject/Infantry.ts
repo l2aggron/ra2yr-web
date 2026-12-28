@@ -1,3 +1,4 @@
+import { DisableReason } from '@/game/gameobject/trait/DisableReason';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { ZoneType } from '@/game/gameobject/unit/ZoneType';
 import { StanceType } from '@/game/gameobject/infantry/StanceType';
@@ -90,8 +91,8 @@ export class Infantry extends Techno {
         if (value === StanceType.Deployed && this.panicTrait) {
             this.panicTrait.prone = false;
         }
-        this.moveTrait.setDisabled([StanceType.Deployed, StanceType.Cheer].includes(value));
-        this.attackTrait?.setDisabled([StanceType.Paradrop, StanceType.Cheer].includes(value));
+        this.moveTrait.setDisabled([StanceType.Deployed, StanceType.Cheer].includes(value), DisableReason.Stance);
+        this.attackTrait?.setDisabled([StanceType.Paradrop, StanceType.Cheer].includes(value), DisableReason.Stance);
     }
     /**
      * SPEC-NET-HASHCOV-7, after the Techno fields: the raw `_stance` (the getter folds in the

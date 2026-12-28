@@ -73,8 +73,14 @@ export class ExitFactoryTask extends MoveTask {
             return undefined;
         }
         const exitRow = this.exitRow;
-        return (node: any) => node.tile.ry !== exitRow &&
-            this.game.map.tileOccupation.isTileOccupiedBy(node.tile, this.factory);
+        // A Robot Tank shut down just beyond the door cannot scatter.
+        // ceiling: Three offline tanks can block all three exits until power
+        // returns. Verify retail routing before changing this case.
+        const occupation = this.game.map.tileOccupation;
+        return (node: any) => (node.tile.ry !== exitRow &&
+            occupation.isTileOccupiedBy(node.tile, this.factory)) ||
+            occupation.getGroundObjectsOnTile(node.tile).some((obj: any) =>
+                obj !== unit && obj.robotControlTrait?.isOffline());
     }
     canStopAtTile(unit: any, tile: any, onBridge: any): boolean {
         return !this.game.map.tileOccupation.isTileOccupiedBy(tile, this.factory) &&

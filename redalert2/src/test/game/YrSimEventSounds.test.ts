@@ -63,10 +63,10 @@ function robot(mute = false) {
     const rules = new TechnoRules(ObjectType.Vehicle, ini.getSection('ROBO') as any, 0, {} as any);
     if (mute) rules.activateSound = rules.deactivateSound = '';
     const buildings: any[] = [];
-    const obj = { name: 'ROBO', rules, tile, owner: { buildings }, unitOrderTrait: { getTasks: () => [] } };
+    const obj = { name: 'ROBO', rules, tile, traits: { find: () => undefined }, owner: { buildings }, unitOrderTrait: { getTasks: () => [] } };
     const trait = new RobotControlTrait(obj);
     const log: unknown[] = [];
-    const game = { events: { dispatch: (e: unknown) => log.push(e) } };
+    const game = { map: { getObjectsOnTile: () => [] }, events: { dispatch: (e: unknown) => log.push(e) } };
     const tick = () => {
         for (let i = 0; i < 32; ++i) trait[NotifyTick.onTick](obj, game);
         return log.splice(0);

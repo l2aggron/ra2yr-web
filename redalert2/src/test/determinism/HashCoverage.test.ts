@@ -435,7 +435,7 @@ const TABLE: TraitCase[] = [
         ac: 'AC-5',
         name: 'AttackTrait',
         make: () => set(new AttackTrait({} as any, {} as any), {
-            disabled: false,
+            disableMask: 0,
             attackState: 2,
             currentTarget: { obj: ref(11), tile: { rx: 5, ry: 6 } },
             passiveScanCooldownTicks: 3,
@@ -445,7 +445,7 @@ const TABLE: TraitCase[] = [
             distributedFireHistory: new Map([[ref(15), 40], [ref(16), 50]]),
         }),
         fields: [
-            { field: 'disabled', stateKey: 'disabled', mutate: (t) => flip(t, 'disabled') },
+            { field: 'disableMask', stateKey: 'disableMask', mutate: (t) => bump(t, 'disableMask', 2) },
             { field: 'attackState', stateKey: 'attackState', mutate: (t) => bump(t, 'attackState') },
             { field: 'currentTarget.obj.id', stateKey: 'currentTargetObj', mutate: (t) => (t.currentTarget = { obj: ref(99), tile: { rx: 5, ry: 6 } }) },
             { field: 'currentTarget (cell target)', stateKey: 'currentTargetObj', mutate: (t) => (t.currentTarget = { obj: undefined, tile: { rx: 5, ry: 6 } }) },
@@ -471,7 +471,7 @@ const TABLE: TraitCase[] = [
             const hover = new HoverMotion(1024, 0);
             set(hover, { speedFraction: 0.5, stepTick: 10 });
             return set(new MoveTrait({ direction: 64 } as any, {} as any), {
-                disabled: false,
+                disableMask: 0,
                 moveState: 3,
                 collisionState: 0,
                 velocity: new Vector3(1.5, 0, -2),
@@ -482,7 +482,7 @@ const TABLE: TraitCase[] = [
             });
         },
         fields: [
-            { field: 'disabled', stateKey: 'disabled', mutate: (t) => flip(t, 'disabled') },
+            { field: 'disableMask', stateKey: 'disableMask', mutate: (t) => bump(t, 'disableMask', 2) },
             { field: 'moveState', stateKey: 'moveState', mutate: (t) => bump(t, 'moveState', -1) },
             { field: 'collisionState', stateKey: 'collisionState', mutate: (t) => bump(t, 'collisionState') },
             { field: 'velocity.x', stateKey: 'velocityX', mutate: (t) => bump(t.velocity, 'x', DBL) },
@@ -1032,10 +1032,10 @@ const TABLE_REST: TraitCase[] = [
     {
         ac: 'AC-2',
         name: 'RobotControlTrait',
-        make: () => set(new RobotControlTrait({} as any), { offline: false, ticksUntilCheck: 7 }),
+        make: () => set(new RobotControlTrait({} as any), { offline: false }),
         fields: [
             { field: 'offline', stateKey: 'offline', mutate: (t) => flip(t, 'offline') },
-            { field: 'ticksUntilCheck', stateKey: 'ticksUntilCheck', mutate: (t) => bump(t, 'ticksUntilCheck', -1) },
+            { field: 'shutdownDeferred', stateKey: 'shutdownDeferred', mutate: (t) => flip(t, 'shutdownDeferred') },
         ],
     },
     {
@@ -1181,9 +1181,11 @@ const TABLE_REST: TraitCase[] = [
     {
         ac: 'AC-2',
         name: 'HoverBobTrait',
-        make: () => set(new HoverBobTrait(), { vz: 1.5, lastFloor: 100 }),
+        make: () => set(new HoverBobTrait(), { vz: 1.5, lastFloor: 100, spinning: true, spin: 25 }),
         fields: [
             { field: 'vz', stateKey: 'vz', mutate: (t) => bump(t, 'vz', DBL) },
+            { field: 'spinning', stateKey: 'spinning', mutate: (t) => flip(t, 'spinning') },
+            { field: 'spin', stateKey: 'spin', mutate: (t) => bump(t, 'spin', -1) },
             { field: 'lastFloor', stateKey: 'lastFloor', mutate: (t) => (t.lastFloor = undefined) },
         ],
     },
@@ -1485,8 +1487,6 @@ const TABLE_REST: TraitCase[] = [
             active: true,
             falling: false,
             lifter: ref(5),
-            disabledMove: true,
-            disabledAttack: false,
             crashRate: 5,
             beamWeapon: makeWeapon(),
             destination: new Vector2(1024.5, 2048),
@@ -1496,8 +1496,6 @@ const TABLE_REST: TraitCase[] = [
             { field: 'active', stateKey: 'active', mutate: (t) => flip(t, 'active') },
             { field: 'falling', stateKey: 'falling', mutate: (t) => flip(t, 'falling') },
             { field: 'lifter', stateKey: 'lifter', mutate: (t) => (t.lifter = ref(7)) },
-            { field: 'disabledMove', stateKey: 'disabledMove', mutate: (t) => flip(t, 'disabledMove') },
-            { field: 'disabledAttack', stateKey: 'disabledAttack', mutate: (t) => flip(t, 'disabledAttack') },
             { field: 'crashRate', stateKey: 'crashRate', mutate: (t) => bump(t, 'crashRate', DBL) },
             { field: 'beamWeapon name', stateKey: 'beamWeapon', mutate: (t) => (t.beamWeapon.rules = { ...t.beamWeapon.rules, name: 'HashTestGunStage2' }) },
             { field: 'destination x', stateKey: 'destinationX', mutate: (t) => (t.destination.x += DBL) },
@@ -1509,10 +1507,9 @@ const TABLE_REST: TraitCase[] = [
     {
         ac: 'AC-2',
         name: 'DrainableTrait',
-        make: () => set(new DrainableTrait({} as any), { drainer: ref(5), attackDisabledByDrain: true, powerDrained: false }),
+        make: () => set(new DrainableTrait({} as any), { drainer: ref(5), powerDrained: false }),
         fields: [
             { field: 'drainer', stateKey: 'drainer', mutate: (t) => (t.drainer = undefined) },
-            { field: 'attackDisabledByDrain', stateKey: 'attackDisabledByDrain', mutate: (t) => flip(t, 'attackDisabledByDrain') },
             { field: 'powerDrained', stateKey: 'powerDrained', mutate: (t) => flip(t, 'powerDrained') },
         ],
     },

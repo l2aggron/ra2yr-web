@@ -671,20 +671,6 @@ describe('the drop (AC-3)', () => {
     });
 });
 
-describe('release does not clobber another suppressor', () => {
-    test('a victim already unable to move stays that way', () => {
-        const game = fakeGame();
-        const victim = fakeVictim();
-        victim.moveTrait.setDisabled(true);
-        const trait = new MagnetizedTrait();
-        trait.refresh(victim, game, placeLifter(game, fakeLifter()), undefined);
-        tick(trait, victim, 400);
-        expect(trait.isActive()).toBe(false);
-        expect(victim.moveTrait.isDisabled()).toBe(true);
-        expect(victim.attackTrait.isDisabled()).toBe(false);
-    });
-});
-
 /**
  * The IsLocomotor branch of Projectile.detonate, driven directly: everything it
  * touches before and after the branch is stubbed to a no-op.

@@ -1,3 +1,4 @@
+import { DisableReason } from '@/game/gameobject/trait/DisableReason';
 import { DeathType } from '../common/DeathType';
 import { ZoneType } from '../unit/ZoneType';
 import { LandType } from '../../type/LandType';
@@ -49,7 +50,7 @@ const retailOctant = (raw: number): number => (((raw >>> 12) + 1) >>> 1) & 7;
 // raw = (360 - direction) * 0x10000 / 360. By port direction:
 //   0 -> (1,0)   45 -> (-1,1)   90 -> (0,1)   135 -> (1,1)
 //   180 -> (1,0) 225 -> (1,-1)  270 -> (0,1)  315 -> (1,1)
-const retailRawFacing = (direction: number): number => {
+export const retailRawFacing = (direction: number): number => {
     const degrees = (((360 - direction) % 360) + 360) % 360;
     return Math.round((degrees * 0x10000) / 360) & 0xffff;
 };
@@ -88,7 +89,7 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
         this.parasiteWeapon = weapon;
         this.damageTickCooldown = parasite.rules.organic ? getRockingTicks() : 0;
         if (weapon.warhead.rules.paralyzes) {
-            this.gameObject.moveTrait.setDisabled(true);
+            this.gameObject.moveTrait.setDisabled(true, DisableReason.Paralysis);
         }
         return true;
     }
@@ -100,9 +101,8 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
     }
     uninfest(): void {
         if (this.parasite) {
-            if (this.parasiteWeapon.warhead.rules.paralyzes &&
-                !this.gameObject.robotControlTrait?.isOffline()) {
-                this.gameObject.moveTrait.setDisabled(false);
+            if (this.parasiteWeapon.warhead.rules.paralyzes) {
+                this.gameObject.moveTrait.setDisabled(false, DisableReason.Paralysis);
             }
             this.parasite = undefined;
             this.parasiteWeapon = undefined;

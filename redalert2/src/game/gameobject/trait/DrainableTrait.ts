@@ -1,3 +1,4 @@
+import { DisableReason } from '@/game/gameobject/trait/DisableReason';
 import { fnv32a } from '@/util/math';
 import { NotifyDestroy } from './interface/NotifyDestroy';
 import { NotifyUnspawn } from './interface/NotifyUnspawn';
@@ -12,7 +13,6 @@ import { NotifyOwnerChange } from './interface/NotifyOwnerChange';
 export class DrainableTrait {
     private building: any;
     private drainer?: any;
-    private attackDisabledByDrain: boolean = false;
     private powerDrained: boolean = false;
     constructor(building: any) {
         this.building = building;
@@ -31,10 +31,7 @@ export class DrainableTrait {
         const building = this.building;
         // Retail link start calls CaptureManager::FreeAll on the target.
         building.mindControllerTrait?.releaseAll(game);
-        if (building.attackTrait && !building.attackTrait.isDisabled()) {
-            building.attackTrait.setDisabled(true);
-            this.attackDisabledByDrain = true;
-        }
+        building.attackTrait?.setDisabled(true, DisableReason.Drain);
         if (building.owner.powerTrait) {
             building.owner.powerTrait.setDrained(building, true, game);
             this.powerDrained = true;
@@ -49,10 +46,7 @@ export class DrainableTrait {
     }
     private undoEffects(game: any): void {
         const building = this.building;
-        if (this.attackDisabledByDrain) {
-            this.attackDisabledByDrain = false;
-            building.attackTrait?.setDisabled(false);
-        }
+        building.attackTrait?.setDisabled(false, DisableReason.Drain);
         if (this.powerDrained) {
             this.powerDrained = false;
             building.owner.powerTrait?.setDrained(building, false, game);
@@ -87,12 +81,11 @@ export class DrainableTrait {
     }
     /** SPEC-NET-HASHCOV-6, in debugGetState key order. Skipped: building (the owner of the trait). */
     getHash(): number {
-        return fnv32a([this.drainer?.id ?? -1, this.attackDisabledByDrain ? 1 : 0, this.powerDrained ? 1 : 0]);
+        return fnv32a([this.drainer?.id ?? -1, this.powerDrained ? 1 : 0]);
     }
-    debugGetState(): { drainer: number; attackDisabledByDrain: boolean; powerDrained: boolean } {
+    debugGetState(): { drainer: number; powerDrained: boolean } {
         return {
             drainer: this.drainer?.id ?? -1,
-            attackDisabledByDrain: this.attackDisabledByDrain,
             powerDrained: this.powerDrained,
         };
     }

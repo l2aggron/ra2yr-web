@@ -1,3 +1,4 @@
+import { DisableReason } from '@/game/gameobject/trait/DisableReason';
 import { NotifyUnspawn } from './interface/NotifyUnspawn';
 import { NotifyDestroy } from './interface/NotifyDestroy';
 import { NotifyTick } from './interface/NotifyTick';
@@ -147,13 +148,10 @@ export class GarrisonTrait {
      */
     updateOccupantWeapons(game: any): void {
         const building: any = this.building;
-        if (this.installOccupantWeapon(game)) {
-            building.attackTrait.setDisabled(false);
-        }
-        else if (building.armedTrait && !building.rules.primary) {
+        if (!this.installOccupantWeapon(game) && building.armedTrait && !building.rules.primary) {
             building.armedTrait.primaryWeapon = undefined;
             building.armedTrait.secondaryWeapon = undefined;
-            building.attackTrait?.setDisabled(true);
+            building.attackTrait?.setDisabled(true, DisableReason.Occupancy);
             building.unitOrderTrait?.getTasks?.().forEach((task: any) => task.cancel?.());
         }
     }
@@ -176,6 +174,7 @@ export class GarrisonTrait {
             building.attackTrait = new AttackTrait(game.map.tiles, game.map.tileOccupation);
             building.addTrait(building.attackTrait);
         }
+        building.attackTrait.setDisabled(false, DisableReason.Occupancy);
         const installed = building.armedTrait.primaryWeapon;
         if (installed?.rules.name !== weaponName) {
             const weapon = Weapon.factory(weaponName, WeaponType.Primary, building, game.rules);

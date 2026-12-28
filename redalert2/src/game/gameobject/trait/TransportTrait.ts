@@ -1,3 +1,4 @@
+import { DeathType } from '../common/DeathType';
 import { fnv32a } from '@/util/math';
 import { NotifyDestroy } from './interface/NotifyDestroy';
 import { ScatterTask } from '../task/ScatterTask';
@@ -62,7 +63,9 @@ export class TransportTrait {
         const isParasite = context?.weapon?.warhead.rules.parasite;
         const crushed = isCrushKill(context);
         // CrashableTrait sets the ground zone before a plane dies on impact.
-        if (crushed || forceDestroy || hasDeathWeapon || gameObject.zone === ZoneType.Air || isParasite ||
+        // DropAsBomb 0x5F3E70 kills even passengers that could swim.
+        const robotSink = gameObject.robotControlTrait && gameObject.deathType === DeathType.Sink;
+        if (robotSink || crushed || forceDestroy || hasDeathWeapon || gameObject.zone === ZoneType.Air || isParasite ||
             (gameObject.isAircraft?.() && gameObject.name === world.rules.general.paradrop.paradropPlane)) {
             for (const unit of this.units) {
                 this.removePassenger(world, unit, crushed ? undefined : context);

@@ -21,4 +21,5 @@
 // 37: MoveTask drops the forceMove option.
 // 38: buildings remember if they have changed owners for crew ejection.
 // 39: an attack wave drops its shrinking unit count and remembers if it takes free fighters.
-export const STATE_VERSION = 39;
+// 40: independent movement and attack disables, per-tick robot power and hover spin.
+export const STATE_VERSION = 40;

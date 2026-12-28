@@ -1,3 +1,4 @@
+import { DisableReason } from '@/game/gameobject/trait/DisableReason';
 import { CrateBonuses, addCrateBonuses, crateBonusState } from "@/game/gameobject/unit/CrateBonuses";
 import { ObjectType } from "@/engine/type/ObjectType";
 import { GarrisonTrait } from "@/game/gameobject/trait/GarrisonTrait";
@@ -257,13 +258,24 @@ export class Building extends Techno {
             offset: new Vector2(x - rx * Coords.LEPTONS_PER_TILE, y - ry * Coords.LEPTONS_PER_TILE),
         };
     }
+    override addTrait(trait: any): void {
+        super.addTrait(trait);
+        // A garrison or bunker can acquire its first gun after the drain started.
+        if (trait === this.attackTrait) {
+            this.updateAttackState();
+            trait.setDisabled(!!this.drainableTrait?.isDrained(), DisableReason.Drain);
+        }
+    }
+    private updateAttackState(): void {
+        this.attackTrait?.setDisabled(this.buildStatus !== BuildStatus.Ready ||
+            (!!this.poweredTrait && !this.poweredTrait.isPoweredOn()), DisableReason.BuildingState);
+    }
     update(context: any): void {
         if (this.buildStatus === BuildStatus.BuildUp &&
             !this.unitOrderTrait.hasTasks()) {
             this.unitOrderTrait.addTask(new WaitForBuildUpTask(context.rules.general.buildupTime, context));
         }
-        this.attackTrait?.setDisabled(this.buildStatus !== BuildStatus.Ready ||
-            (!!this.poweredTrait && !this.poweredTrait.isPoweredOn()));
+        this.updateAttackState();
         super.update(context);
     }
     override onOwnerChange(oldOwner: any, game: any): void {
