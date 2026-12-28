@@ -1,6 +1,6 @@
 import { STATIC_BODY_RENDER_ORDER } from "@/engine/renderable/entity/unit/bridgeRenderOrder";
 import * as ShpBuilder from "@/engine/renderable/builder/ShpBuilder";
-import { X87Chop } from "@/game/math/X87Chop";
+import { buildupTicksPerFrame } from "@/game/art/buildupTicks";
 import { recoilOffset } from "@/engine/renderable/entity/building/recoilOffset";
 import { gateFrame } from "@/engine/renderable/entity/building/gateFrame";
 import * as DamageType from "@/engine/renderable/entity/building/DamageType";
@@ -20,7 +20,7 @@ import * as DebugUtils from "@/engine/gfx/DebugUtils";
 import * as MapSpriteTranslation from "@/engine/renderable/MapSpriteTranslation";
 import * as BuildingAnimArtProps from "@/engine/renderable/entity/building/BuildingAnimArtProps";
 import { BunkerAnimPhase, BUNKER_CLOSE_INDICES, bunkerPhaseTransition, bunkerSpecialVisibility } from "@/engine/renderable/entity/building/bunkerAnimState";
-import { absorbActiveSlot, animDepthOffset, buildupAnimRate, refineryOreGaugeSlot } from "@/engine/renderable/entity/building/BuildingAnimArtProps";
+import { absorbActiveSlot, animDepthOffset, refineryOreGaugeSlot } from "@/engine/renderable/entity/building/BuildingAnimArtProps";
 import { zShapeFixTileOffset } from "@/engine/renderable/entity/building/zShapeFix";
 import { applyArtDepth } from "@/engine/renderable/entity/building/artDepth";
 import * as typeGuard from "@/util/typeGuard";
@@ -1159,7 +1159,7 @@ export class Building {
         var a = e.art;
         let n = new y.AnimProps(a, t);
         // AnimProps.frameCount is already the colour half of a shadowed strip,
-        // which is what has to fit in BuildupTime.
+        // which is what SPEC-BUILDUP-1 divides BuildupTime by.
         if (e.type === A.AnimationType.BUILDUP || e.type === A.AnimationType.UNBUILD) {
             if (this.gameObject.gateTrait) {
                 // Gates share the body SHP. Only the first strip builds and sells.
@@ -1171,11 +1171,8 @@ export class Building {
                 n.start = n.loopStart = 0;
                 n.end = n.loopEnd = n.frameCount - 1;
                 n.reverse = e.type === A.AnimationType.BUILDUP;
-                const ticks = Math.max(1, Math.trunc(X87Chop.div(X87Chop.mul(this.rules.general.buildupTime, 900), count)));
-                n.rate = y.AnimProps.defaultRate / ticks;
-            } else {
-                n.rate = buildupAnimRate(n.frameCount, this.rules.general.buildupTime);
             }
+            n.rate = y.AnimProps.defaultRate / buildupTicksPerFrame(n.frameCount, this.rules.general.buildupTime);
         }
         // A door is drawn by TechnoClass::DrawObject (0x705E00), which blits the
         // shadow half of whatever shape it gets; no art key gates it.

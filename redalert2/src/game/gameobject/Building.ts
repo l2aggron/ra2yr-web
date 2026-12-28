@@ -1,3 +1,4 @@
+import { buildupFrames, buildupTicks } from '@/game/art/buildupTicks';
 import { DisableReason } from '@/game/gameobject/trait/DisableReason';
 import { CrateBonuses, addCrateBonuses, crateBonusState } from "@/game/gameobject/unit/CrateBonuses";
 import { ObjectType } from "@/engine/type/ObjectType";
@@ -270,10 +271,13 @@ export class Building extends Techno {
         this.attackTrait?.setDisabled(this.buildStatus !== BuildStatus.Ready ||
             (!!this.poweredTrait && !this.poweredTrait.isPoweredOn()), DisableReason.BuildingState);
     }
+    getBuildupTicks(buildupTimeMinutes: number): number {
+        return buildupTicks(buildupFrames(this.art, !!this.gateTrait), buildupTimeMinutes);
+    }
     update(context: any): void {
         if (this.buildStatus === BuildStatus.BuildUp &&
             !this.unitOrderTrait.hasTasks()) {
-            this.unitOrderTrait.addTask(new WaitForBuildUpTask(context.rules.general.buildupTime, context));
+            this.unitOrderTrait.addTask(new WaitForBuildUpTask(Math.max(0, this.getBuildupTicks(context.rules.general.buildupTime) - 1), context));
         }
         this.updateAttackState();
         super.update(context);

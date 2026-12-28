@@ -1,12 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { IniFile } from '@/data/IniFile';
 import { AnimProps } from '@/engine/AnimProps';
-import { GameSpeed } from '@/game/GameSpeed';
 import { AnimationType } from '@/engine/renderable/entity/building/AnimationType';
 import {
     BuildingAnimArtProps,
     animDepthOffset,
-    buildupAnimRate,
 } from '@/engine/renderable/entity/building/BuildingAnimArtProps';
 
 // Task yr-shipyard-buildup: the buildup sprite REPLACES the building body, so
@@ -112,47 +110,5 @@ describe('a buildup strip plays its colour half, once, forwards', () => {
         const props = new AnimProps(artFor('GAYARD', AnimationType.UNBUILD), buildupShp(25) as any);
         expect(props.reverse).toBe(true);
         expect(props.frameCount).toBe(25);
-    });
-});
-
-describe('the buildup sequence ends when the building goes Ready', () => {
-    // Sim side: WaitForBuildUpTask -> WaitMinutesTask(BuildupTime), which is
-    // floor(BASE_TICKS_PER_SECOND * minutes * 60) ticks run at
-    // BASE_TICKS_PER_SECOND * speed ticks per second.
-    const simSeconds = (minutes: number, speed: number) =>
-        Math.floor(GameSpeed.BASE_TICKS_PER_SECOND * minutes * 60) /
-        (GameSpeed.BASE_TICKS_PER_SECOND * speed);
-    // Render side: Animation.update advances props.rate * speed frames/second.
-    const animSeconds = (frames: number, minutes: number, speed: number) =>
-        frames / (buildupAnimRate(frames, minutes) * speed);
-
-    const BUILDUP_TIME = 0.06; // [General] BuildupTime, rulesmd.ini
-
-    for (const setting of [1, 2, 3, 4, 5, 6]) {
-        test(`speed setting ${setting}: the strip and the wait last the same time`, () => {
-            const speed = GameSpeed.computeGameSpeed(setting);
-            const tick = 1 / (GameSpeed.BASE_TICKS_PER_SECOND * speed);
-            // Within one tick: WaitMinutesTask floors 15 * 0.06 * 60 to 53
-            // rather than 54, because 15 * 0.06 is 0.8999999999999999 in
-            // binary64. Anything larger than that means one of the two sides
-            // has lost the game-speed multiplier - the whole point of this
-            // check, since the strip would then finish before or long after
-            // the building goes Ready.
-            expect(Math.abs(animSeconds(25, BUILDUP_TIME, speed) - simSeconds(BUILDUP_TIME, speed)))
-                .toBeLessThanOrEqual(tick);
-        });
-    }
-
-    test('a strip that ignored the game speed would drift by whole seconds', () => {
-        const speed = GameSpeed.computeGameSpeed(6);
-        const unscaled = 25 / buildupAnimRate(25, BUILDUP_TIME);
-        expect(unscaled - simSeconds(BUILDUP_TIME, speed)).toBeGreaterThan(2);
-    });
-
-    test('the rate scales with the frame count, not with the strip length on disk', () => {
-        // gtyardmk.shp is 50 images = 25 colour + 25 shadow; feeding the raw
-        // image count in would run the yard's buildup at double speed.
-        expect(buildupAnimRate(25, BUILDUP_TIME)).toBeCloseTo(25 / 3.6, 10);
-        expect(buildupAnimRate(50, BUILDUP_TIME)).toBeCloseTo(2 * buildupAnimRate(25, BUILDUP_TIME), 10);
     });
 });

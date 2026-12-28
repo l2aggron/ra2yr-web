@@ -185,18 +185,6 @@ export function refineryOreGaugeSlot(storedOre: number, storage: number, slotCou
 export function absorbActiveSlot(passengerCount: number, slotCount: number): number {
     return Math.max(0, Math.min(passengerCount < 1 ? 0 : 1, slotCount - 1));
 }
-/**
- * Frames per second for a buildup/unbuild sequence: the whole strip has to run
- * in `[General] BuildupTime` minutes, because that is exactly how long the sim
- * holds the building in `BuildStatus.BuildUp` (`WaitForBuildUpTask` ->
- * `WaitMinutesTask`). Both sides are then scaled by the same game-speed
- * multiplier — `Animation.update` multiplies this rate by it, and the sim's
- * ticks run at it — so the sequence ends on the tick the building goes Ready
- * at every speed setting.
- */
-export function buildupAnimRate(frameCount: number, buildupTimeMinutes: number): number {
-    return frameCount / (60 * buildupTimeMinutes);
-}
 export class BuildingAnimArtProps {
     private animsByType: Map<AnimationType, BuildingAnimData[]>;
     constructor() {
