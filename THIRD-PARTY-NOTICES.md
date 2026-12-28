@@ -26,15 +26,24 @@ licensor who states the rights are someone else's cannot make it operative. This
 is documented rather than resolved. If Alexandru Ciucă objects, this repository
 comes down.
 
-## Skirmish AI — `redalert2/src/game/ai/thirdpartbot/**`
+## Skirmish AI up to 0.7.1 — removed
 
-Derived from [Supalosa's Chrono Divide bot](https://github.com/Supalosa/supalosa-chronodivide-bot).
+Up to 0.7.1 the skirmish AI was derived from
+[Supalosa's Chrono Divide bot](https://github.com/Supalosa/supalosa-chronodivide-bot).
+It stood in `redalert2/src/game/ai/thirdpartbot/builtIn/**`.
 
-**No licence is declared.** The repository contains no LICENSE file and both
-package manifests declare `"license": "UNLICENSED"`. The README invites forks,
-which signals intent but is not a grant. Used here pending an explicit licence.
+**No licence is declared** for that bot. The repository contains no LICENSE file and
+both package manifests declare `"license": "UNLICENSED"`. The README invites forks,
+which signals intent but is not a grant.
 
-Upstream contributed 7,367 lines; roughly 4,400 lines in this tree are new.
+The directory was removed in 0.8.0. The computer houses that replace it
+(`redalert2/src/game/house/**`, `redalert2/src/game/team/**`) were written for this
+repository. **The git history and the older releases still contain the bot's code.**
+
+What stays in `redalert2/src/game/ai/thirdpartbot/` is the loader, the sandbox and the
+interface for a bot that a player uploads, with an example bot. No bot of a third party
+is bundled. The credits text inside `redalert2/public/res/ra2cd.mix`, inherited from
+Chrono Divide, still names Supalosa.
 
 ## 7-Zip WebAssembly build — `redalert2/public/7zz.wasm`
 
@@ -57,10 +66,12 @@ Copyright © CubicleSoft. Dual-licensed **MIT or LGPL**.
 
 ## Designs studied, not copied
 
+Both were studied for the skirmish AI up to 0.7.1. The code that used them was removed
+with it.
+
 - **[OpenRA](https://github.com/OpenRA/OpenRA)** (GPL-3.0) — squad-state designs
-  (attack-or-flee evaluation, leader-based movement, air AA-safety) were
-  reimplemented for this engine rather than ported. Since this whole work is
-  GPL-3.0 with OpenRA credited, nothing turns on that distinction either way.
+  (attack-or-flee evaluation, leader-based movement, air AA-safety), reimplemented
+  rather than ported.
 - **EA's open-sourced C&C releases** — the Expert AI in Red Alert 1's
   `HOUSE.CPP` and Generals' skirmish pacing. Published by EA under GPL v3 *with
   additional terms*.

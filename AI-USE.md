@@ -1,6 +1,6 @@
 # How AI was used on this project
 
-Three models did different jobs. This file says which, because the commit
+Three models did different jobs in the original port. This file says which, because the commit
 history is authored by a human and won't tell you.
 
 ## Claude (Fable 5) — via Claude Code
@@ -28,19 +28,19 @@ across 35 files.
 
 ## GPT-5.6 Sol
 
-The skirmish AI.
+The skirmish AI up to 0.7.1, which is no longer in the tree.
 
-Supalosa's Chrono Divide bot was the starting point at 7,367 lines; the AI in
-this repo is 11,556, so this is roughly 4,400 lines of extension rather than a
-rewrite. The substantial piece is parsing the retail `aimd.ini` and wiring it in
-as the attack-team library — 132 TaskForces and 165 AITriggerTypes, with trigger
-conditions, per-difficulty enables and outcome weighting — plus the superweapon
-officer and the per-match personality and doctrine rolls.
+Supalosa's Chrono Divide bot was the starting point, and the model extended it: the
+retail `aimd.ini` as the attack-team library, a superweapon officer, and personality
+and doctrine rolls for each match. Some of that logic came from EA's open-sourced Red
+Alert 1. All of it was removed in 0.8.0. The git history still contains it.
 
-Some of that logic came from EA's open-sourced Red Alert 1, which the code cites
-by function name (`AI_Raise_Money`, `Super_Weapon_Handler` in `HOUSE.CPP`).
-Generals' skirmish pacing was read for reference but no Generals symbols appear
-in the code, so treat that as background rather than a direct port.
+## The computer opponents since 0.8.0
+
+The code that replaced the bot was also written with AI. OpenAI's Codex wrote most of
+it from plans made in Claude Code. The rules come from a decompile of the retail
+`gamemd.exe`, and part of the result was compared with retail's own code running on the
+same map and seed.
 
 ## What none of them did
 

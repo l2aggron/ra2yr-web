@@ -6,10 +6,9 @@
 **Red Alert 2 and Yuri's Revenge skirmish running natively on iPhone and
 iPad** — fully in English, with touch controls built for RTS (tap-select,
 drag-box, two-finger map grab, pinch zoom, long-press force-attack),
-mid-match save/load, retail-accurate lighting, and skirmish AI built out on top of Supalosa's
-Chrono Divide bot until you get a different opponent every match: per-match personalities ×
-strategic doctrines, the retail game's own 132 attack teams, superweapons
-fired like the original AI fired them, spies, garrisons, terror drones, and a roster that shifts every game.
+mid-match save/load, retail-accurate lighting, and computer opponents that follow
+the AI of the retail game: its base plan, its production rules and the attack teams
+of its own `aimd.ini`.
 
 No emulation, and no rewrite either: this is the real Chrono Divide-lineage
 TypeScript engine, with its core simulation loop and determinism model left
@@ -53,7 +52,7 @@ Released in slices, so the progress is readable one step at a time:
 | [0.6.0](../../releases/tag/v0.6.0) | one command that plays the game on macOS, Linux and Windows, a desktop icon on each, and six fixes found by playing |
 | [0.7.0](../../releases/tag/v0.7.0) | sprites drawn 1:1 as retail draws them, a re-import you can actually see, and five more fixes from playing |
 | [0.7.1](../../releases/tag/v0.7.1) | the title loop starts in the two cases 0.7.0 could not measure |
-| [0.8.0](../../releases/tag/v0.8.0) | both Yuri's Revenge campaigns, saves that hold the game state, network matches that check themselves, and the skirmish compared with retail type by type |
+| [0.8.0](../../releases/tag/v0.8.0) | both Yuri's Revenge campaigns, saves that hold the game state, network matches that check themselves, computer opponents that follow retail's own AI, and the skirmish compared with retail type by type |
 
 [CHANGELOG.md](CHANGELOG.md) states every one of them and why.
 
@@ -152,96 +151,45 @@ white-washed city blocks), and per-country loading-screen palettes (YR
 repainted every one; the engine was using the RA2 palette — hence the
 "16-bit-looking" load screens).
 
-### Making the AI worth playing
-The centerpiece, and the longest fight in the project. The stock bot idled
-behind three war factories, rushed the same conscripts every game, and once
-built twenty bio reactors. Five research-driven passes built the systems —
-and then a sixth pass discovered that several of them had never actually
-been running:
+### The computer opponent
+Since 0.8.0 an Easy, Normal or Brutal seat is played by the house AI of the retail
+game. The rules were read from a decompile of `gamemd.exe` 1.001. For some of them the
+result was also compared with retail's own code running on the same map and seed: the
+order of the base plan for three countries, and the cells of 38 planned buildings.
 
-1. **Diagnosis + the retail database.** The root causes were structural (army
-   units were only ever built when an attack mission requested them). The fix
-   came with a gift: the retail `aimd.ini` — 132 TaskForces, 165
-   AITriggerTypes — parsed and wired in as the attack-team library, with
-   conditions ("enemy owns ≥1 battle lab"), per-difficulty enables, and
-   outcome-weight feedback. Even the upstream bot project had this on its
-   wishlist.
-2. **Superweapons + squad brains.** A superweapon officer that fires nukes,
-   storms and dominators at the enemy's most valuable cluster, iron-curtains
-   its own armored push, chronoshifts vehicle squads, answers *your* launches
-   with Force Shield at retail's 90/50/10% by difficulty, and paradrops into
-   ongoing fights. Squads learned to retreat from lost fights (distilled from
-   OpenRA's attack-or-flee fuzzy logic), artillery holds stand-off range,
-   attacks arc in on center/flank/backdoor lanes.
-3. **No two skirmishes the same.** Per-match rolls: 6 personalities × 5
-   doctrines × an opening book × ±40% production-weight jitter × a mask that
-   benches a quarter of the attack-team deck each game. Country identity
-   (Iraq fields Desolators, Cuba terrorists, France Grand Cannons, Korea
-   Black Eagles). ~20 missing units and 6 missing buildings entered the
-   roster with micro-roles so specialists fight correctly — terror drones
-   hunt vehicles, commandos C4 buildings, demo trucks trade themselves for
-   structures. A counter-composition census answers what *you* build.
-4. **EA's own source code.** With RA1's `HOUSE.CPP` Expert AI and Generals'
-   skirmish AI open-sourced, the actual retail values replaced guesses:
-   trigger feedback at true retail strength (+20/−50 with the track-record
-   snowball), superweapon targeting from the real `AIIonCannon` value tables,
-   fire-on-ready timing, per-difficulty defense caps (easy AIs are nearly
-   undefended — that's what makes them beatable), the ±80% census misjudgment
-   that makes easy bots build wrong counters, grudge-based enemy focus, and
-   RA1's iconic fire-sale endgame.
-5. **Backporting the learnings.** OpenRA-style leader movement (the slowest
-   unit leads; pushes arrive as one fist), air discipline (flyers refuse
-   AA-saturated zones; air production pivots when you wall the sky), spy
-   infiltration (battle lab = stolen-tech units), Battle Fortress boarding,
-   and the RA1 desperation sell-ladder.
+- **Base.** When the MCV deploys, the house makes a list of buildings for its country
+  and difficulty, with extra refineries and defence slots at random places. It then
+  builds the list in order.
+- **Defences.** A slot becomes a defence on the weakest side of the base, chosen
+  against the forces of its current enemy, or a ring of walls.
+- **Money.** Below 1000 credits the house usually builds either structures or units, not both.
+  If it cannot pay for a lost refinery or harvester, it sells buildings. If it has no
+  factory left, it sells the base and attacks with everything.
+- **Attacks.** The teams come from the 165 triggers of the retail `aimd.ini`, each with
+  its own conditions and difficulty flags.
+- **Superweapons.** A ready weapon fires at a target chosen by retail's rules.
+  The Force Shield answers a strike near the base.
+- **Difficulty.** Brutal starts with five times the lobby money and has the most
+  defence slots. It also earns more from each load of ore, as in retail.
 
-6. **Finding out none of it was on.** A 19-agent review fixed 14 real bugs
-   and made the sim 2.2× faster — and the AI still played badly on device.
-   The reason is the most useful thing this project learned: **a bot that
-   does nothing throws nothing.** Error-free soak tests and per-tick
-   profiling both passed while large parts of the AI were inert. Three
-   defects were switching it off. A lobby validator written before "Brutal"
-   existed silently demoted every saved Brutal slot to Easy. A mission gate
-   nested a global `tick % 3` inside a per-bot phase-offset update —
-   arithmetic that, for most bots, is *never simultaneously true*, so they
-   ran no missions, no attacks and no superweapons for entire matches. And a
-   "failsafe" meant to unstick a dead bot queued buildings behind the real
-   queue controller's back, falling through to "extra power is always
-   useful" — forever. That single line is the true origin of the twenty bio
-   reactors, and its queue/cancel war with the real controller burned the
-   economy that should have been buying tanks.
+The AI follows retail in its weak points too. It can order a building again and again
+when its base has no room for it, and then nothing later in the plan is built. The
+known limits are in the [changelog](CHANGELOG.md).
 
-Then a 198-agent adversarial audit went looking for the rest, and confirmed
-72 findings across eleven dimensions. The pattern repeated: the same dead-gate
-arithmetic had also silenced the threat model for seven bots in eight (so
-defenses stopped at one of each type and nobody expanded); attack squads
-disbanded on their *first* update because a no-target timer started at zero;
-tech and superweapons scaled their desire by *current cash* while a healthy
-bot spends to zero, so those requests never formed; the war factory kept
-buying harvesters because miners outweighed tanks in the background pool;
-artillery was missing from that pool entirely; and bot reaction speed was
-derived from the wall clock against the game-speed slider, making every
-difficulty six times more sluggish per tick at the iPad's default speed than
-in the lab. Retail's hidden AI economy bonus (`AIVirtualPurifiers` — brutal
-refines ore at +100%) was simply never wired.
-
-The fix that matters most isn't in that list: **liveness is now asserted, not
-assumed.** `scripts/ai-liveness-probe.js` runs a mixed-difficulty match
-headlessly and fails the build if any bot stops thinking, stops forming
-attack waves, never projects force away from home, spams one structure, or
-accumulates queue cancels — and the iOS build script refuses `--device`
-without that sign-off. Alongside it is a habit rather than a tool: watch the
-game. Reveal the map, pan the camera onto each bot's base, screenshot it
-minute by minute, and judge it the way a player does. Every remaining issue
-in this list was found that way, not by a counter.
+**Before 0.8.0** these seats were played by an extended version of Supalosa's Chrono
+Divide bot, with its own personalities and strategies. That code was removed. One
+lesson from it stays: **a bot that does nothing throws nothing.** Error-free test
+matches passed while large parts of the bot never ran. For that reason
+`scripts/ai-liveness-probe.js` checks a running match. It fails if a computer house
+selects no attack trigger, builds nothing or forms no team, and `build-ios.sh --device`
+asks you to confirm that check.
 
 ### Making it cool (thermally)
 Frame-rate caps with the sim decoupled (60/30/uncapped graphics option,
 menus hard-capped at 30fps), no framebuffer preservation, scene-graph matrix
 auto-update disabled in favor of explicit updates, octree re-slotting only on
 tile changes — the earlier performance pass that took total frame CPU to
-~3.6ms, which the AI work then had to respect (and did — see the numbers
-above).
+~3.6ms.
 
 Then the iPad still ran hot, and CPU profiling said the wrong thing: rendering
 at one-eighth the pixels saved only 5% of frame CPU. The GPU does its work
@@ -339,9 +287,9 @@ seeding and all — start the launcher in shell mode: `./scripts/play.sh shell`
 | [`docs/PORTING_PLAYBOOK.md`](docs/PORTING_PLAYBOOK.md) | Engineering log: every failure mode, root cause, fix |
 | `redalert2/` | The engine (Bun + Vite + React + Three.js). Base: [huangkaoya/redalert2](https://github.com/huangkaoya/redalert2) @ `8c07f10` |
 | `redalert2/src/shell/` | Shell integration: first-launch asset seeding, shell detection, debug log pipe |
-| `redalert2/src/game/ai/thirdpartbot/builtIn/` | The skirmish AI: personalities, doctrines, retail trigger DB, superweapon officer, squad micro |
-| `redalert2/src/game/ai/.../ai-ini/aiTriggerDb.ts` | Parser/evaluator for the retail `aimd.ini` attack-team database |
-| `redalert2/src/game/ai/.../logic/superweapons.ts` | The superweapon officer (targeting, timing, anti-SW Force Shield) |
+| `redalert2/src/game/house/` | The computer house: base plan, building sites, defences, production, money, superweapons |
+| `redalert2/src/game/team/` | Attack teams: the retail `aimd.ini` triggers, team types and scripts |
+| `redalert2/src/game/ai/thirdpartbot/` | Loader and sandbox for a custom bot that a player uploads, with an example |
 | `redalert2/src/gui/screen/mainMenu/loadGame/` | Mid-match save/load |
 | `ios/` | XcodeGen project: Swift shell, WKWebView, bundle scheme handler |
 | `scripts/setup.sh` | One-shot setup: deps + retail import + next steps |
@@ -362,7 +310,7 @@ diff -rq /tmp/upstream/src redalert2/src | wc -l
 | | lines | whose |
 |---|---|---|
 | `redalert2/**` (engine, 1,300 files) | ~127,000 | Chrono Divide → RA2WEB → [huangkaoya/redalert2](https://github.com/huangkaoya/redalert2) @ `8c07f10` |
-| `redalert2/src/game/ai/thirdpartbot/**` | 7,367 upstream + ~4,400 here | [Supalosa's bot](https://github.com/Supalosa/supalosa-chronodivide-bot) — **no licence declared**, see Licence |
+| `redalert2/src/game/house/**`, `redalert2/src/game/team/**` (computer houses) | ~7,100 | this repo |
 | `ios/**` (Swift shell) | 444 lines of Swift | this repo |
 | `scripts/**` (import, build, probes) | ~2,600 | this repo |
 
@@ -394,10 +342,10 @@ Alexandru Ciucă's sufferance and comes down the day he asks.
 
 Two related gaps, stated rather than buried:
 
-- The skirmish AI derives from **Supalosa's Chrono Divide bot**, which declares
-  no licence at all (`"license": "UNLICENSED"` in both package manifests, no
-  LICENSE file). His README invites forks, but that is not a grant. Used here
-  pending an explicit licence from him.
+- Up to 0.7.1 the skirmish AI derived from **Supalosa's Chrono Divide bot**, which
+  declares no licence at all (`"license": "UNLICENSED"` in both package manifests, no
+  LICENSE file). His README invites forks, but that is not a grant. That code was
+  removed in 0.8.0. The git history and the older releases still contain it.
 - Vendored third-party components and their notices are listed in
   [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
@@ -426,26 +374,16 @@ name all of it:
 - **[huangkaoya/redalert2](https://github.com/huangkaoya/redalert2)** — the
   React + Three.js refactor this repo builds on directly.
 
-**The AI's teachers**
+**The computer opponents**
+- **The retail `aimd.ini`** — Westwood's own AI designers wrote the 132 task forces
+  and 165 triggers that the computer houses use. The file is read from your install.
 - **[Supalosa's Chrono Divide bot](https://github.com/Supalosa/supalosa-chronodivide-bot)**
-  (**no licence declared** — see Licence) — the foundation of the skirmish AI: missions, squads, threat maps,
-  and the scaffolding everything else was built into. Several fixes from its
-  newer branches (force-attack on disguised units, ammo gating, action
-  cooldowns) were ported back in.
-- **[OpenRA](https://github.com/OpenRA/OpenRA)** (GPL-3.0) — the squad-state
-  designs our combat micro learned from: the attack-or-flee evaluation,
-  leader-based squad movement, and the air-squad AA-safety rule. Algorithms
-  were studied and re-implemented for this engine, not copied.
-- **EA's official open-source releases** —
-  [CnC_Red_Alert](https://github.com/electronicarts/CnC_Red_Alert) (the
-  Expert AI in `HOUSE.CPP`: urgency systems, superweapon handling, the
-  fire-sale) and
-  [CnC_Generals_Zero_Hour](https://github.com/electronicarts/CnC_Generals_Zero_Hour)
-  (skirmish AI pacing and superweapon coordination). Releasing these was a
-  gift to the community; this project mined them gratefully.
-- **The retail `aimd.ini`** — Westwood's own AI designers authored the 132
-  attack teams and 165 triggers our bots now field. Their designers wrote
-  those; the bot just had to use them.
+  (**no licence declared** — see Licence) — the skirmish opponent up to 0.7.1. Its code
+  is no longer in the tree.
+- **[OpenRA](https://github.com/OpenRA/OpenRA)** (GPL-3.0) and EA's releases of
+  [CnC_Red_Alert](https://github.com/electronicarts/CnC_Red_Alert) and
+  [CnC_Generals_Zero_Hour](https://github.com/electronicarts/CnC_Generals_Zero_Hour) —
+  studied for the extensions to that bot, which were removed with it.
 
 **The reference keepers**
 - **[ModEnc](https://modenc.renegadeprojects.com)** — the C&C modding

@@ -19,8 +19,9 @@ versioning is [semantic](https://semver.org/spec/v2.0.0.html).
 
 This release turns a skirmish port into a game with a campaign. Both Yuri's Revenge
 campaigns start from the main menu, two or more players can finish a match over a local
-network without drifting apart, and a saved game stores the state of the match. Under
-that, the skirmish went through a type-by-type comparison with the retail binary.
+network without drifting apart, and a saved game stores the state of the match. The
+computer opponents in a skirmish now follow the AI of the retail game. Under that, the
+skirmish went through a type-by-type comparison with the retail binary.
 
 The longest entries, with retail addresses and measurements, are in
 [docs/0.8.0-details.md](docs/0.8.0-details.md).
@@ -35,8 +36,8 @@ The longest entries, with retail addresses and measurements, are in
 - **Nuclear missiles do damage.** In 0.7.1 the nuke, shrapnel and airburst payloads hit
   for nothing.
 - **Yuri's side reworked unit by unit**, from the Slave Miner to the Bio Reactor.
-- **A bot that rebuilds a lost refinery**, uses superweapons and attacks
-  buildings in full teams.
+- **Computer opponents that play by retail's own AI**: its base plan, its attack teams
+  from `aimd.ini` and its use of superweapons.
 
 ### Known limitations
 
@@ -47,15 +48,18 @@ The longest entries, with retail addresses and measurements, are in
   the player builds: Allied missions 1, 3 and 6, and Soviet mission 6.
 - **Only the two Yuri's Revenge campaigns are in.** The Red Alert 2 campaigns are
   not.
-- **Computer opponents in a skirmish are still the bot, not retail's AI.** The
-  computer houses inside a mission do follow retail's teams and scripts.
+- **A computer opponent can get stuck on one building.** If its base has no room for the
+  next building of the plan, it builds it, takes the money back and tries again, and
+  nothing later in the plan is built. On the map River Ram this happened with the Iron
+  Curtain. Retail did the same there.
+- **Computer opponents do not build upgrades for buildings.** The game has no building
+  upgrades yet.
 - **Play over the internet is not tested between two homes.** Room codes work through a
   public pairing server, but it gives out no relay addresses yet. Two players behind
   strict routers may not connect. The server accepts the game only from `localhost:4000`
   and the iOS app.
-- **The skirmish bots are still weak, Yuri's most of all.** It sends one to three units
-  at a time and won none of its eight test matches against the other two sides. A bot
-  with a large lead can also fail to finish the match.
+- **A LAN room does not check that there are two sides.** If every player joins the team
+  of the computers, the match has no enemies.
 - **A save made during a match does not load in a build with another state
   version.** The save at the start of each mission does.
 - **The mission movies come from the import script.** The import inside the browser
@@ -87,8 +91,8 @@ The longest entries, with retail addresses and measurements, are in
 #### Saving
 
 - **A save stores the state of the game instead of a replay of it.** This covers
-  campaign missions and skirmishes against the built-in bots. A skirmish with a custom
-  bot or a custom bot difficulty still saves a replay.
+  campaign missions and skirmishes against Easy, Normal and Brutal opponents. A skirmish
+  with a Custom seat, which plays an uploaded bot, still saves a replay.
 - **Each mission leaves a save at its start.** It survives a new build.
 - **A save is checked before the running game is left.** A damaged or incompatible file
   is refused with a message.
@@ -150,7 +154,7 @@ The longest entries, with retail addresses and measurements, are in
 
 - **Units choose between their two weapons, and among targets, by retail's rules.** An
   idle unit picks its target by threat.
-- **Bot units answer an attacker at any distance**, and return to their order
+- **Computer units answer an attacker at any distance**, and return to their order
   afterwards.
 - **Prism Towers support one another as a chain**, and support makes the beam wider. The
   Tesla Coil fires at the end of its charge.
@@ -231,29 +235,47 @@ The longest entries, with retail addresses and measurements, are in
 - **A destroyed or sold building leaves retail's crew**, Yuri's buildings included.
 - **A selected garrison shows its men to every player.**
 
-#### Match and bot
+#### Match
 
 - **Players start far apart.** Each next house takes the free start farthest from the
   others, and its first units stand in rings around it.
 - **Defeat follows retail with Short Game on and off.** Everything that a beaten player
   still owns is destroyed, and a skirmish ends with the last human player.
 - **The score screen has retail's columns, order and points**, and appears sooner.
-- **The bot keeps its economy alive.** It rebuilds a lost refinery and saves for a
-  second ore collector.
-- **The bot reaches its superweapon and uses it**, and finds room for buildings in a
-  dense base.
-- **Bot squads reach your base.** They used to circle on the way.
-- **Bot attacks come in full teams.** A team waits for its units, where it used to leave
-  early with less than half of them, and the free tanks at the base go with it.
-- **Bots defend the whole base**, where they watched only the area around the
-  construction yard, and they build ground defences by a plan.
-- **The Allied bot answers massed infantry.** It deploys a Guardian GI only when the
-  deployed weapon hurts the target more. In test matches against the Soviet bot it won
-  8 of 16, and it lost 15 of 16 before.
-- **A bot plays at full strength in a match with an observer.** It took the observer for
-  an enemy, and its update failed hundreds of times a match.
-- **Bot difficulty changes the rate of fire.** A Brutal bot shoots faster and an Easy
-  bot slower.
+
+#### Computer opponents
+
+- **Easy, Normal and Brutal seats play by the AI of the retail game.** The bot of 0.7.1
+  is removed. The Training Dummy stays.
+- **You can still upload your own bot for a Custom seat.** Without an uploaded bot the
+  seat is a Training Dummy. Four calls that only the old bot used left the bot API:
+  `map` (use `mapApi`), `getEnemyUnitsGlobal`, `getPurchaseValue` and `getRepairDelay`.
+- **The base follows a plan.** When its MCV deploys, the opponent lists the buildings of
+  its country and builds them in order. Extra refineries and defences stand at random
+  places in the list, so the order differs from match to match.
+- **Defences go to the weakest side of the base**, and their type answers the forces of
+  the current enemy. Some of them become a ring of walls. The plan has 25 places for
+  defences on Brutal, 20 to 22 on Normal and 6 on Easy.
+- **Attacks use the teams of `aimd.ini`.** The conditions and the difficulty flags of
+  the file decide which team comes.
+- **Money decides what is built.** Below 1000 credits the opponent usually builds
+  either structures or units, not both at once. If it cannot pay for a lost refinery or
+  harvester, it sells buildings to get one.
+- **An opponent without a factory sells its base and attacks with all its units**, once
+  its buildings have not been hit for a while.
+- **Superweapons fire when they are ready and have a target.** The target follows
+  retail's rules. The Iron Curtain and the Chronosphere are used by attack teams.
+  The Force Shield can answer a strike near the base.
+- **Brutal starts with five times the lobby money**, as in retail. Easy and Normal start
+  with the lobby money.
+- **Computer seats start on team D in Battle.** By default they are allies and do not
+  fight each other. Give them other teams or no team in the lobby to change that. In
+  Free For All they have no team. Seats that an older version saved with no team keep
+  it.
+- **If you only observe, change the team of one opponent.** A match with every computer
+  on team D has one side and does not start.
+- **Difficulty changes the rate of fire.** A Brutal opponent shoots faster and an Easy
+  one slower.
 
 #### Look and sound
 
@@ -277,7 +299,8 @@ The longest entries, with retail addresses and measurements, are in
 
 #### Crashes and freezes
 
-- **Placing a Gap Generator stopped the match**, for the player and for an Allied bot.
+- **Placing a Gap Generator stopped the match**, for the player and for an Allied
+  computer opponent.
 - **A unit that was hit as its target died stopped the match.**
 - **A replay went out of step with the match**, and failed on a disguised unit.
 
@@ -293,7 +316,7 @@ The longest entries, with retail addresses and measurements, are in
 - **A unit held by a Magnetron could not be shot**, and Stop did not release it.
 - **Vehicles never rocked** under a Terror Drone or a heavy hit.
 - **An enemy Spy, Mirage Tank or cloaked unit was drawn as if it were yours.**
-- **Two bots on the last lobby team of a small map fought each other.**
+- **Two computer opponents on the last lobby team of a small map fought each other.**
 - **A unit on a bridge and a unit under it shot at each other for ever.**
 - **A shell flew through the deck**, and a blast on the deck hurt those below.
 - **A click near the end of a bridge sent the unit onto it.**
