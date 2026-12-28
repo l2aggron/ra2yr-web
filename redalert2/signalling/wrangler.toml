@@ -1,4 +1,5 @@
-# Not deployed yet: a deploy and a Cloudflare account are the owner's call (task signalling-room).
+# Deploy: npx wrangler deploy. A relay for strict NATs needs a Cloudflare TURN key (dashboard: Realtime, TURN), set with
+# npx wrangler secret put TURN_KEY_ID and npx wrangler secret put TURN_KEY_API_TOKEN. Without it the room codes still work.
 # To check it in workerd, see SIGNALLING_URL in test/dev-server.test.ts.
 name = "ra2yr-signalling"
 main = "worker.ts"
