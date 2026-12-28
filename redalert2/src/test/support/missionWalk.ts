@@ -497,15 +497,16 @@ export function* walkMission(game: any, actions: Pick<ActionsApi, 'orderUnits'>,
             }
             if (!action && !defend) steps.push({ id, tick: fired.get(id)!, level: 0 });
         }
-        if (!opened || locks.at(-1) !== !!path.at(-1)?.finalLock || locks.some((locked, i) => locked !== (i % 2 === 0))) {
-            throw Error('Unpaired input locks ' + locks);
-        }
         const links = path.map(({ id }) => [id, fired.get(id)!] as const);
         const sequence = [...fired.keys()].filter(id => path.some(step => step.id === id));
         if (path.some(({ id }, i) => sequence[i] !== id)) throw Error('Out of order ' + sequence);
         checkResultTick(game.resultFlagTick, links.at(-1)![1]);
         yield* advance(() => game.status === GameStatus.Ended, limitTicks);
         if (game.localResult !== goal || game.status !== GameStatus.Ended) throw Error('Result ' + game.localResult);
+        // A short scene can still hold the lock when the last link fires, so the pairs are read at the end.
+        if (!opened || locks.at(-1) !== !!path.at(-1)?.finalLock || locks.some((locked, i) => locked !== (i % 2 === 0))) {
+            throw Error('Unpaired input locks ' + locks);
+        }
         return { steps, fired, links, locks, lockTicks, kills, landed, unreachable: [...unreachable].sort(), boarded: [...boarded.keys()], result: game.localResult, tick: game.currentTick };
     } finally {
         manager.executeActions = execute;
