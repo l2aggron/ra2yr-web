@@ -12,10 +12,15 @@ export class MixFile {
     private headerStart = 84;
     private index: Map<number, MixEntry>;
     private dataStart: number = 0;
-    constructor(stream: DataStream) {
+    constructor(stream: DataStream, private strict = false) {
         this.stream = stream;
         this.index = new Map<number, MixEntry>();
         this.parseHeader();
+        if (strict) {
+            for (const entry of this.index.values()) {
+                if (this.dataStart + entry.offset + entry.length > stream.byteLength) throw new Error("Invalid MIX bounds");
+            }
+        }
     }
     private parseHeader(): void {
         const flags = this.stream.readUint32();
@@ -85,6 +90,7 @@ export class MixFile {
                 break;
             }
         }
+        if (this.strict && (!successfulEntries || failedEntries)) throw new Error("Incomplete MIX index");
         return e.position;
     }
     public containsFile(filename: string): boolean {

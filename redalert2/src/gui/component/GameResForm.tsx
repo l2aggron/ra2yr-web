@@ -1,3 +1,4 @@
+import { Engine } from "../../engine/Engine";
 import React, { useState, useRef, useEffect, useCallback, DragEvent, FormEvent } from 'react';
 import classNames from 'classnames';
 import type { Strings } from '../../data/Strings';
@@ -56,9 +57,9 @@ export const GameResForm: React.FC<GameResFormProps> = ({ closable, strings, def
             {closable && (<div className="close-button" onClick={onClose} role="button" tabIndex={0} aria-label="Close">
                     
                 </div>)}
-            <div className="title">{strings.get("ts:gameres_locate_title")}</div>
+            <div className="title">{strings.get(Engine.isRedAlert2() ? "ts:gameres_title_ra2" : "ts:gameres_title_yr")}</div>
             <div className="browse-container">
-                <p>{strings.get("ts:gameres_import_desc")}</p>
+                <p>{strings.get(Engine.isRedAlert2() ? "ts:gameres_desc_ra2" : "ts:gameres_desc_yr")}</p>
                 <form className="link-container" onSubmit={handleSubmit}>
                     <p className="link-field">
                         <label htmlFor="archiveUrlInput">{strings.get("ts:gameres_download_url")}</label>

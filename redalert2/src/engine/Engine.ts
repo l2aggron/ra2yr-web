@@ -1,3 +1,4 @@
+import { mediaNames } from "./gameRes/installFiles";
 import { IniFile } from '../data/IniFile';
 import { ShpFile } from '../data/ShpFile';
 import { VxlFile } from '../data/VxlFile';
@@ -51,8 +52,8 @@ export enum EngineType {
 export class Engine {
     public static readonly UI_ANIM_SPEED = 2;
     public static rfsSettings = {
-        menuVideoFileName: "ra2ts_l.webm",
-        splashImgFileName: "glsl.png",
+        get menuVideoFileName() { return mediaNames(Engine.isRedAlert2()).menuVideoFileName; },
+        get splashImgFileName() { return mediaNames(Engine.isRedAlert2()).splashImgFileName; },
         mapDir: "maps",
         modDir: "mods",
         musicDir: "music",

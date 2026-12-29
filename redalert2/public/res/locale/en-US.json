@@ -1,4 +1,12 @@
 {
+    "ts:gameres_title_ra2": "Locate Red Alert 2",
+    "ts:gameres_title_yr": "Locate Yuri's Revenge",
+    "ts:gameres_desc_ra2": "Select the Red Alert 2 folder containing ra2.mix or choose an archive.",
+    "ts:gameres_desc_yr": "Select the Yuri's Revenge folder containing ra2.mix and ra2md.mix or choose an archive.",
+    "ts:import_missing_files": "Missing files in %s — %s",
+    "ts:import_without_music": "Music is unavailable. The game works without it.",
+    "ts:import_without_video": "The menu video is unavailable. The game works without it.",
+    "ts:import_without_both": "Music and the menu video are unavailable. The game works without them.",
  "gui:ok": "OK",
  "txt_copyright": "© 2000 ELECTRONIC ARTS INC. ALL RIGHTS RESERVED",
  "gui:wwbrand": "WESTWOOD STUDIOS™ IS AN ELECTRONIC ARTS™ BRAND",

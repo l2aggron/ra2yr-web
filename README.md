@@ -17,8 +17,9 @@ assets ship inside the app bundle and never touch the network.
 
 You need your own copy of
 Red Alert 2 + Yuri's Revenge ([Steam](https://store.steampowered.com/app/2229850/),
-part of the C&C Ultimate Collection). One script imports everything from
-your install:
+part of the C&C Ultimate Collection). You can import either Red Alert 2 or Yuri's Revenge
+from its installation folder in the game. For mission films, run the setup
+script to import the full set of assets:
 
 ```sh
 ./scripts/setup.sh /path/to/your/ra2/install

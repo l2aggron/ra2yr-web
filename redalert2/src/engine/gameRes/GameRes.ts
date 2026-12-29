@@ -1,3 +1,4 @@
+import { checksums, missingFiles } from "./installFiles";
 import { DataStream } from '../../data/DataStream';
 import { MixFile } from '../../data/MixFile';
 import { MixEntry } from '../../data/MixEntry';
@@ -78,7 +79,7 @@ export class GameRes {
         this.appResPath = appResPath;
         this.sentry = sentry;
     }
-    async init(persistedConfig: GameResConfig | undefined, onFatalError: FatalErrorCallback, onImportError: ImportErrorCallback): Promise<InitResult> {
+    async init(persistedConfig: GameResConfig | undefined, onFatalError: FatalErrorCallback, onImportError: ImportErrorCallback, showNotice: (text: string) => Promise<void>): Promise<InitResult> {
         let resourcesLoadedSuccessfully = false;
         let configRequiresSave = false;
         let createdBlobUrl: string | undefined;
@@ -137,21 +138,15 @@ export class GameRes {
             console.warn("No storage adapters available.");
         }
         let currentConfig = persistedConfig;
-        if (!currentConfig && rfs) {
-            const rootDir = rfs.getRootDirectory();
-            console.log('[GameRes] Checking for existing game files. RFS rootDir:', rootDir);
-            if (rootDir && await this.lookForGameFiles(rootDir)) {
-                console.log('[GameRes] Found game files in local storage, creating config');
+        if (!currentConfig || currentConfig.source === GameResSource.Local || currentConfig.source === GameResSource.Archive) {
+            const root = rfs?.getRootDirectory();
+            if (!root || !await this.lookForGameFiles(root)) {
+                currentConfig = undefined;
+            } else if (!currentConfig) {
                 currentConfig = new GameResConfig("");
                 currentConfig.source = GameResSource.Local;
                 configRequiresSave = true;
             }
-            else {
-                console.log('[GameRes] No game files found in local storage');
-            }
-        }
-        else {
-            console.log('[GameRes] Skipping game file check. currentConfig:', currentConfig, 'rfs:', rfs);
         }
         let modRfsDir: RealFileSystemDir | undefined;
         if (rfs) {
@@ -247,12 +242,15 @@ export class GameRes {
                     const rootDir = rfs.getRootDirectory();
                     if (!rootDir)
                         throw new Error("RFS root directory not available for import");
-                    await new GameResImporter(this.appConfig, this.strings, this.sentry).import(userSelection, rootDir, (text, image) => {
+                    const absent = await new GameResImporter(this.appConfig, this.strings).import(userSelection, rootDir, (text, image) => {
                         updateSplashScreen(text, image);
                         if (text)
                             console.info(text);
                     });
-                    console.info("Game assets successfully imported.");
+                    if (absent.music || absent.menuVideo) {
+                        const key = absent.music && absent.menuVideo ? "both" : absent.music ? "music" : "video";
+                        await showNotice(this.strings.get("ts:import_without_" + key));
+                    }
                 }
                 catch (e: any) {
                     console.error("Failed to import game assets", e);
@@ -315,12 +313,9 @@ export class GameRes {
         return specificModDir;
     }
     private async lookForGameFiles(rfsDir: RealFileSystemDir): Promise<boolean> {
-        const entries = await rfsDir.listEntries();
-        console.log('[GameRes.lookForGameFiles] Entries in directory:', entries);
-        const requiredFiles = ["language.mix", "multi.mix", "ra2.mix"];
-        const hasAllFiles = requiredFiles.every((fileName) => entries.includes(fileName));
-        console.log('[GameRes.lookForGameFiles] Required files:', requiredFiles, 'Has all files:', hasAllFiles);
-        return hasAllFiles;
+        const files: string[] = [];
+        for await (const file of rfsDir.getFileHandles()) files.push(file.name);
+        return missingFiles(files, Engine.isRedAlert2()).length === 0;
     }
     private async migrateStorageToNative(nativeFsHandle: FileSystemDirectoryHandle, onProgress: LoadProgressCallback): Promise<boolean> {
         const migrationPendingKey = "_storage_migration_pending";
@@ -487,15 +482,11 @@ export class GameRes {
         return cdnLoader;
     }
     private async checkMixesIntegrity(rfsDir: RealFileSystemDir): Promise<void> {
-        const mixesToVerify = new Map<string, string[]>([
-            ["ra2.mix", ["E7BA3BE", "5DC70844"]],
-            ["multi.mix", ["984EFDB6", "3CDB648F"]],
-        ]);
-        for (const [mixName, expectedCrcs] of mixesToVerify.entries()) {
+        for (const [mixName, expectedCrcs] of checksums.entries()) {
             let file: File;
             let buffer: ArrayBuffer;
             try {
-                file = await rfsDir.getRawFile(mixName, true);
+                file = await rfsDir.getRawFile(mixName);
                 buffer = await file.arrayBuffer();
             }
             catch (e: any) {
@@ -527,7 +518,7 @@ export class GameRes {
             const cdnBaseUrl = config.getCdnBaseUrl();
             if (!cdnBaseUrl)
                 throw new Error("CDN Load: Base URL missing.");
-            onProgress(this.strings.get("TS:Downloading"), cdnBaseUrl + Engine.rfsSettings.splashImgFileName);
+            onProgress(this.strings.get("TS:Downloading"), cdnBaseUrl + "glsl.png");
             const coreMixesToLoad: ResourceType[] = [
                 ResourceType.Ini,
                 ResourceType.Ui,
@@ -636,7 +627,7 @@ export class GameRes {
         const splashFileName = Engine.rfsSettings.splashImgFileName;
         if (config.isCdn()) {
             const cdnBaseUrl = config.getCdnBaseUrl();
-            return cdnBaseUrl ? cdnBaseUrl + splashFileName : undefined;
+            return cdnBaseUrl ? cdnBaseUrl + "glsl.png" : undefined;
         }
         let splashFile: File | undefined;
         if (modDir) {

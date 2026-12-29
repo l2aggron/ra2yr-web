@@ -25,6 +25,7 @@ import { Palette } from "../redalert2/src/data/Palette";
 import { IniFile } from "../redalert2/src/data/IniFile";
 import { VirtualFile } from "../redalert2/src/data/vfs/VirtualFile";
 import { ImageUtils } from "../redalert2/src/engine/gfx/ImageUtils";
+import { requiredFiles, optionalFile, mediaNames, tauntsDir } from "../redalert2/src/engine/gameRes/installFiles";
 import { mixDatabase } from "../redalert2/src/engine/mixDatabase";
 import { campaignMaps } from "../redalert2/src/game/campaign/MissionProgression";
 import { readCampaigns } from "../redalert2/src/game/campaign/CampaignList";
@@ -187,7 +188,7 @@ mkdirSync(join(OUT, "music"), { recursive: true });
 mkdirSync(TMP, { recursive: true });
 
 console.log("== Copying core mixes");
-for (const name of ["ra2.mix", "language.mix", "multi.mix"]) {
+for (const name of requiredFiles(true)) {
     copyFileSync(retailFile(name), join(OUT, name));
     console.log(`   ${name}`);
 }
@@ -196,15 +197,11 @@ console.log("== Extracting English strings -> redalert2/public/general.csf");
 const langMix = openMix(retailFile("language.mix"));
 extractTo(langMix, "ra2.csf", join(ROOT, "redalert2", "public", "general.csf"));
 
-// Yuri's Revenge keeps its own title loop and splash art in langmd.mix — the
-// video under the same name as the RA2 one, the splash under glslmd.shp/
-// glsmd.pal. This is a Yuri's Revenge port, so the expansion's art wins where
-// it exists; an RA2-only install still gets the RA2 originals below.
 const langmdMix = (() => {
     try {
         return openMix(retailFile("langmd.mix"));
     } catch (e) {
-        console.warn(`   (no langmd.mix: ${(e as Error).message}) — menu art falls back to Red Alert 2`);
+        console.warn(`   (no langmd.mix: ${(e as Error).message})`);
         return undefined;
     }
 })();
@@ -228,73 +225,46 @@ if (HAS_FFMPEG) {
     console.warn("   (skip) no ffmpeg");
 }
 
-console.log("== Converting menu video (ra2ts_l.bik -> ra2ts_l.webm)");
-const videoMix = langmdMix?.containsFile("ra2ts_l.bik") ? langmdMix : langMix;
-const videoMixName = videoMix === langmdMix ? "langmd.mix" : "language.mix";
-if (!HAS_FFMPEG) {
-    console.warn("   (skip) no ffmpeg");
-} else if (videoMix.containsFile("ra2ts_l.bik")) {
-    const bikPath = join(TMP, "ra2ts_l.bik");
-    extractTo(videoMix, "ra2ts_l.bik", bikPath);
-    execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", bikPath, "-c:v", "libvpx", "-b:v", "1M", "-an", join(OUT, "ra2ts_l.webm")]);
-    console.log(`   ra2ts_l.webm (from ${videoMixName})`);
-} else {
-    console.warn("   (skip) ra2ts_l.bik not found in language.mix");
-}
-
-console.log("== Extracting splash image (-> glsl.png)");
-// ra2.mix is 280 MB, so it is only opened when the YR splash is absent.
-const splashSource = langmdMix?.containsFile("glslmd.shp") && langmdMix.containsFile("glsmd.pal")
-    ? { mix: langmdMix, shpName: "glslmd.shp", palName: "glsmd.pal", from: "langmd.mix" }
-    : (() => {
-          const localMix = new MixFile(openMix(retailFile("ra2.mix")).openFile("local.mix").stream);
-          return { mix: localMix, shpName: "glsl.shp", palName: "gls.pal", from: "ra2.mix > local.mix" };
-      })();
-const shp = new ShpFile(splashSource.mix.openFile(splashSource.shpName));
-const pal = new Palette(splashSource.mix.openFile(splashSource.palName));
-const bitmap = ImageUtils.convertShpToBitmap(shp, pal);
-const rgba = new Uint8Array(bitmap.width * bitmap.height * 4);
-for (let i = 0; i < bitmap.data.length; i++) {
-    const paletteIndex = bitmap.data[i];
-    const color = pal.colors[paletteIndex];
-    rgba[i * 4] = color?.r ?? 0;
-    rgba[i * 4 + 1] = color?.g ?? 0;
-    rgba[i * 4 + 2] = color?.b ?? 0;
-    rgba[i * 4 + 3] = paletteIndex === 0 ? 0 : 255;
-}
-writeFileSync(join(OUT, "glsl.png"), encodePng(bitmap.width, bitmap.height, rgba));
-console.log(`   glsl.png (${bitmap.width}x${bitmap.height}, ${splashSource.shpName} from ${splashSource.from})`);
-
-// --- Yuri's Revenge (md) content ------------------------------------------
-console.log("== Copying YR mixes");
-for (const name of ["ra2md.mix", "langmd.mix", "multimd.mix", "expandmd01.mix"]) {
+for (const classic of [true, false]) {
+    const language = classic ? langMix : langmdMix;
+    if (!language) continue;
+    const {menuVideoFileName, splashImgFileName} = mediaNames(classic);
+    if (HAS_FFMPEG && language.containsFile("ra2ts_l.bik")) {
+        try {
+            const bikPath = join(TMP, "ra2ts_l.bik");
+            extractTo(language, "ra2ts_l.bik", bikPath);
+            execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", bikPath, "-c:v", "libvpx", "-b:v", "1M", "-an", join(OUT, menuVideoFileName)]);
+        } catch (error) {
+            console.warn("Skipping", menuVideoFileName, error);
+        }
+    }
     try {
-        copyFileSync(retailFile(name), join(OUT, name));
+        const source = classic ? new MixFile(openMix(retailFile("ra2.mix")).openFile("local.mix").stream) : language;
+        const shp = new ShpFile(source.openFile(classic ? "glsl.shp" : "glslmd.shp"));
+        const pal = new Palette(source.openFile(classic ? "gls.pal" : "glsmd.pal"));
+        const bitmap = ImageUtils.convertShpToBitmap(shp, pal);
+        const rgba = new Uint8Array(bitmap.width * bitmap.height * 4);
+        for (let i = 0; i < bitmap.data.length; i++) {
+            const paletteIndex = bitmap.data[i];
+            const color = pal.colors[paletteIndex];
+            rgba[i * 4] = color?.r ?? 0;
+            rgba[i * 4 + 1] = color?.g ?? 0;
+            rgba[i * 4 + 2] = color?.b ?? 0;
+            rgba[i * 4 + 3] = paletteIndex === 0 ? 0 : 255;
+        }
+        writeFileSync(join(OUT, splashImgFileName), encodePng(bitmap.width, bitmap.height, rgba));
+    } catch (error) {
+        console.warn("Skipping", splashImgFileName, error);
+    }
+}
+
+console.log("== Copying expansion archives and map packs");
+for (const entry of readdirSync(RETAIL)) {
+    const name = entry.toLowerCase();
+    if (requiredFiles(true).includes(name) || name === "theme.mix" || name === "thememd.mix") continue;
+    if (requiredFiles(false).includes(name) || optionalFile(name, false)) {
+        copyFileSync(join(RETAIL, entry), join(OUT, name));
         console.log(`   ${name}`);
-    } catch {
-        console.warn(`   (skip) ${name} not found — YR content unavailable`);
-    }
-}
-
-// The campaign scenarios: after the core mixes the VFS mounts every
-// mapsmdNN.mix from the resource root, or every mapsNN.mix when there is no
-// mapsmdNN.mix (VirtualFileSystem.loadScenarioMixFiles), as retail's secondary
-// mix init does: gamemd.exe.c c:255377-255409 (MAPSMD*), c:255411-255440
-// (MAPS*, only when no MAPSMD), c:255444-255477 (the CD branch). Both sets are
-// copied so an RA2 resource root works too.
-console.log("== Copying scenario archives (maps*.mix, mapsmd*.mix)");
-for (const entry of readdirSync(RETAIL)) {
-    if (/^maps(md)?\d\d\.mix$/i.test(entry)) {
-        copyFileSync(join(RETAIL, entry), join(OUT, entry.toLowerCase()));
-        console.log(`   ${entry.toLowerCase()}`);
-    }
-}
-
-console.log("== Copying bonus map packs (*.mmx, *.yro)");
-for (const entry of readdirSync(RETAIL)) {
-    if (/\.(mmx|yro)$/i.test(entry)) {
-        copyFileSync(join(RETAIL, entry), join(OUT, entry.toLowerCase()));
-        console.log(`   ${entry.toLowerCase()}`);
     }
 }
 
@@ -336,7 +306,7 @@ try {
 
 console.log("== Copying multiplayer taunts (Taunts/*.wav)");
 try {
-    const tauntsSrc = retailFile("Taunts");
+    const tauntsSrc = retailFile(tauntsDir);
     mkdirSync(join(OUT, "Taunts"), { recursive: true });
     let tauntCount = 0;
     for (const entry of readdirSync(tauntsSrc)) {

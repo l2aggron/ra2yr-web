@@ -7,9 +7,11 @@ import { IniFile } from './data/IniFile';
 import { IniSection } from './data/IniSection';
 import SplashScreenComponent from './gui/component/SplashScreen';
 import type { ComponentProps } from 'react';
-import { CsfFile, CsfLanguage, csfLocaleMap } from './data/CsfFile';
 import { Strings } from './data/Strings';
-import { yurisRevengeOnlyStrings } from './data/yurisRevengeOnlyStrings';
+import { archiveStrings, mergeGameStrings, parseGameStrings } from "./engine/gameRes/gameStrings";
+import { MissingFilesError } from "./engine/gameRes/importError/MissingFilesError";
+import { ChecksumError } from "./engine/gameRes/importError/ChecksumError";
+import { FileNotFoundError as GameResFileNotFoundError } from "./engine/gameRes/importError/FileNotFoundError";
 import { VirtualFile } from './data/vfs/VirtualFile';
 import { DataStream } from './data/DataStream';
 import { version as appVersion } from './version';
@@ -109,6 +111,8 @@ export class Application {
     private viewportAdapter: ViewportAdapter;
     public config!: Config;
     private strings!: Strings;
+    private needsArchiveStrings = false;
+    private localeLabels: Record<string, string> = {};
     private localPrefs: LocalPrefs;
     private rootEl: HTMLElement | null = null;
     private runtimeVars: MockConsoleVars;
@@ -240,17 +244,21 @@ export class Application {
             const dataStream = new DataStream(arrayBuffer, 0, DataStream.LITTLE_ENDIAN);
             dataStream.dynamicSize = false;
             const virtualFile = new VirtualFile(dataStream, csfFileName);
-            const csfFileInstance = new CsfFile(virtualFile);
+            const csfFileInstance = parseGameStrings(virtualFile);
             this.strings = new Strings(csfFileInstance);
             this.currentLocale = csfFileInstance.getIsoLocale() || currentConfig.defaultLocale;
             console.log(`[Application] CSF file "${csfFileName}" loaded. Detected/Set Locale: ${this.currentLocale}. Loaded ${Object.keys(this.strings.getKeys()).length} keys from CSF.`);
         }
         catch (error) {
             console.error(`[Application] Failed to load or parse CSF file "${csfFileName}":`, error);
-            console.warn('[Application] Falling back to empty Strings object for CSF part.');
+            this.needsArchiveStrings = true;
             this.strings = new Strings();
             this.currentLocale = currentConfig.defaultLocale;
         }
+        await this.loadLocaleLabels();
+        mergeGameStrings(this.strings, undefined, this.localeLabels);
+    }
+    private async loadLocaleLabels() {
         const jsonLocaleFile = `res/locale/${this.currentLocale}.json?v=${this.getVersion()}`;
         console.log(`[Application] Attempting to load JSON locale file: ${jsonLocaleFile}`);
         try {
@@ -260,7 +268,7 @@ export class Application {
             }
             const jsonData = await jsonResponse.json();
             if (jsonData) {
-                this.strings.fromJson(jsonData);
+                this.localeLabels = jsonData;
                 console.log(`[Application] JSON locale file "${jsonLocaleFile}" loaded and merged. Total keys now: ${Object.keys(this.strings.getKeys()).length}.`);
             }
             else {
@@ -271,7 +279,6 @@ export class Application {
             console.error(`[Application] Failed to load or parse JSON locale file "${jsonLocaleFile}":`, error);
             console.warn(`[Application] Continuing without strings from ${jsonLocaleFile}.`);
         }
-        this.strings.fillMissing(yurisRevengeOnlyStrings);
         console.log('[Application] Translations loading finished. Final locale: ', this.currentLocale);
         console.log('[Application] Sample string GUI:OKAY ->', this.strings.get('GUI:OKAY'));
         console.log('[Application] Sample string GUI:Cancel ->', this.strings.get('GUI:Cancel'));
@@ -621,7 +628,25 @@ export class Application {
         let gameResConfig = this.loadGameResConfig(this.localPrefs);
         try {
             const gameRes = new GameRes(this.getVersion(), modName || undefined, this.fsAccessLib, this.localPrefs, this.strings, this.rootEl, this.createSplashScreenInterface(), this.viewportAdapter, this.config, "res/", this.sentry);
-            const { configToPersist, cdnResLoader } = await gameRes.init(gameResConfig, (error, strings) => this.handleGameResLoadError(error, strings), (error, strings) => this.handleGameResImportError(error, strings));
+            const { configToPersist, cdnResLoader } = await gameRes.init(
+                gameResConfig,
+                (error, strings) => this.handleGameResLoadError(error, strings),
+                (error, strings) => this.handleGameResImportError(error, strings),
+                text => new BasicErrorBoxApi(this.viewport, this.strings, this.rootEl!).show(text),
+            );
+            if (this.needsArchiveStrings && Engine.vfs) {
+                try {
+                    const table = archiveStrings(Engine.vfs, Engine.isRedAlert2());
+                    const locale = table.getIsoLocale();
+                    if (locale && locale !== this.currentLocale) {
+                        this.currentLocale = locale;
+                        await this.loadLocaleLabels();
+                    }
+                    mergeGameStrings(this.strings, table, this.localeLabels);
+                } catch (error) {
+                    console.warn("Could not read game strings", error);
+                }
+            }
             try {
                 const vfsAny: any = (Engine as any).vfs;
                 if (vfsAny?.debugListFileOwners) {
@@ -1117,24 +1142,15 @@ export class Application {
             element: { style: { display: 'none' } }
         };
     }
+    private resourceFileMessage(error: Error, strings: Strings) {
+        if (error instanceof MissingFilesError) return strings.get("ts:import_missing_files", error.folder, error.files.join(", "));
+        if (error instanceof ChecksumError) return strings.get("ts:import_checksum_mismatch", error.fileName);
+        if (error instanceof GameResFileNotFoundError) return strings.get("ts:import_file_not_found", error.fileName);
+    }
     private async handleGameResLoadError(error: Error, strings: Strings, fatal: boolean = false): Promise<void> {
         let errorMessage = strings.get("ts:import_load_files_failed");
-        if (error.name === "ChecksumError") {
-            const fileField = (error as any).file || '';
-            const template = strings.get("ts:import_checksum_mismatch");
-            const replaced = template.indexOf("%s") >= 0 ?
-                template.replace(/%s/g, fileField) :
-                template + " " + fileField;
-            errorMessage += "\n\n" + replaced;
-        }
-        else if (error.name === "FileNotFoundError") {
-            const fileField = (error as any).file || '';
-            const template = strings.get("ts:import_file_not_found");
-            const replaced = template.indexOf("%s") >= 0 ?
-                template.replace(/%s/g, fileField) :
-                template + " " + fileField;
-            errorMessage += "\n\n" + replaced;
-        }
+        const detail = this.resourceFileMessage(error, strings);
+        if (detail) errorMessage += "\n\n" + detail;
         else if (error.name === "DownloadError" || error.message?.match(/XHR error|Failed to fetch/i)) {
             errorMessage += "\n\n" + strings.get("ts:downloadfailed");
         }
@@ -1175,14 +1191,8 @@ export class Application {
     }
     private async handleGameResImportError(error: Error, strings: Strings): Promise<void> {
         let errorMessage = strings.get("ts:import_failed");
-        if (error.name === "FileNotFoundError") {
-            const fileField = (error as any).file || '';
-            const template = strings.get("ts:import_file_not_found");
-            const replaced = template.indexOf("%s") >= 0 ?
-                template.replace(/%s/g, fileField) :
-                template + " " + fileField;
-            errorMessage += "\n\n" + replaced;
-        }
+        const detail = this.resourceFileMessage(error, strings);
+        if (detail) errorMessage += "\n\n" + detail;
         else if (error.name === "InvalidArchiveError") {
             errorMessage += "\n\n" + strings.get("ts:import_invalid_archive");
         }
@@ -1199,14 +1209,6 @@ export class Application {
         }
         else if (error.name === "NoWebAssemblyError") {
             errorMessage += "\n\n" + strings.get("ts:import_no_web_assembly");
-        }
-        else if (error.name === "ChecksumError") {
-            const fileField = (error as any).file || '';
-            const template = strings.get("ts:import_checksum_mismatch");
-            const replaced = template.indexOf("%s") >= 0 ?
-                template.replace(/%s/g, fileField) :
-                template + " " + fileField;
-            errorMessage += "\n\n" + replaced;
         }
         else if (error.name === "DownloadError" || error.message?.match(/XHR error|Failed to fetch|CompileError: WebAssembly|SystemJS|NetworkError|Load failed/i)) {
             errorMessage += "\n\n" + strings.get("ts:downloadfailed");

@@ -128,6 +128,22 @@ export class RealFileSystemDir {
         const rawFile = await this.getRawFile(filename, skipCaseFix);
         return VirtualFile.fromRealFile(rawFile);
     }
+    async writeBlob(name: string, blob: Blob): Promise<void> {
+        try {
+            const file = await this.handle.getFileHandle(name, {create: true});
+            const writer = await file.createWritable();
+            try {
+                await writer.write(blob);
+                await writer.close();
+            } catch (error) {
+                await writer.abort().catch(() => {});
+                throw error;
+            }
+        } catch (error) {
+            if (error instanceof DOMException && error.name === "QuotaExceededError") throw new StorageQuotaError(undefined, error);
+            throw error;
+        }
+    }
     async writeFile(virtualFile: VirtualFile, filenameOverride?: string): Promise<void> {
         const resolvedFilename = filenameOverride ?? virtualFile.filename;
         try {

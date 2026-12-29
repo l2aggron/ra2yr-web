@@ -1,4 +1,12 @@
 {
+    "ts:gameres_title_ra2": "查找《红色警戒 2》",
+    "ts:gameres_title_yr": "查找《尤里的复仇》",
+    "ts:gameres_desc_ra2": "请选择包含 ra2.mix 的《红色警戒 2》文件夹或压缩包。",
+    "ts:gameres_desc_yr": "请选择包含 ra2.mix 和 ra2md.mix 的《尤里的复仇》文件夹或压缩包。",
+    "ts:import_missing_files": "%s 缺少以下文件：%s",
+    "ts:import_without_music": "音乐不可用，游戏仍可正常运行。",
+    "ts:import_without_video": "菜单视频不可用，游戏仍可正常运行。",
+    "ts:import_without_both": "音乐和菜单视频不可用，游戏仍可正常运行。",
     "gui:ok": "确定",
     "txt_copyright": "© 2025 网页红井制作组保留渲染引擎和联机服务的权利",
     "gui:wwbrand": "美术素材版权为EA所有，目前正在逐步替换中",
