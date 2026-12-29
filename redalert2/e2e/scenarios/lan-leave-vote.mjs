@@ -22,10 +22,6 @@ async function configure(host, guest, third, expect) {
         await ownTeam.locator('.select-value').click();
         await ownTeam.locator('.option', { hasText: /^A$/ }).click();
     }
-    // The two joining humans default to A and a new computer defaults to D.
-    const enemy = slots.nth(3).locator('.player-name');
-    await enemy.locator('.select-value').click();
-    await enemy.locator('.option', { hasText: 'Training Dummy' }).click();
     for (const side of [host, guest, third]) {
         await waitFor(side.page, () => {
             const opts = window.__ra2debug.lan.roomSnapshot.roomState.gameOpts;

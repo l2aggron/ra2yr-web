@@ -254,6 +254,12 @@ export async function hostRoom(page, { map = LAN_MAP, fixedTeams = false, speed 
     await setRoomOption(page, 'gameSpeed', speed);
     await setRoomOption(page, 'unitCount', unitCount);
     await setRoomOption(page, 'shortGame', shortGame);
+    if (fixedTeams) {
+        // Humans default to team A and a new computer to D. A room with one side may not start.
+        const enemy = page.locator('.player-slot:not(.player-slot-header)').nth(3).locator('.player-name');
+        await enemy.locator('.select-value').click();
+        await enemy.locator('.option', { hasText: 'Training Dummy' }).click();
+    }
     const state = await lanSnapshot(page);
     if (!fixedTeams && (state.gameOpts?.mapName ?? '').toLowerCase() !== map.toLowerCase()) {
         throw new Error(`the room opened on map "${state.gameOpts?.mapName}", not the requested "${map}"`);

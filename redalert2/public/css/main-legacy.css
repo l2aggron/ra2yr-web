@@ -823,8 +823,24 @@ input[type="range"]:focus {
     height: 22px;
 }
 
-#ra2web-root .lobby-form:not(.lobby-form-sp) .slider-item input[type="text"] {
+#ra2web-root .lobby-form:not(.lobby-form-sp) .slider-item input {
     height: 21px;
+}
+
+#ra2web-root .lobby-form:not(.lobby-form-sp) .slider-item input::-webkit-slider-runnable-track {
+    height: 21px;
+}
+
+#ra2web-root .lobby-form:not(.lobby-form-sp) .slider-item input::-moz-range-track {
+    height: 21px;
+}
+
+#ra2web-root .lobby-form:not(.lobby-form-sp) .slider-item input::-webkit-slider-thumb {
+    height: 19px;
+}
+
+#ra2web-root .lobby-form:not(.lobby-form-sp) .slider-item input::-moz-range-thumb {
+    height: 19px;
 }
 
 #ra2web-root .lobby-form .leave-options {
