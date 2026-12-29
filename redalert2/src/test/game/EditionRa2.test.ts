@@ -14,8 +14,10 @@ if (!dir || !process.env.RA2_BOOT_TEST_CHILD) {
     test.skipIf(!dir)('classic boot and missions in isolation', () => {
         const child = Bun.spawnSync([process.execPath, 'test', import.meta.path], {
             env: { ...process.env, RA2_BOOT_TEST_CHILD: '1' },
-            stderr: 'inherit', stdout: 'inherit',
+            stderr: 'pipe', stdout: 'pipe', timeout: 110000,
         });
+        // The chunk runner counts the summary lines of its log, so the child speaks only on failure.
+        if (child.exitCode !== 0) console.error(child.stderr.toString().slice(-8000));
         expect(child.exitCode).toBe(0);
     }, 120000);
 } else {

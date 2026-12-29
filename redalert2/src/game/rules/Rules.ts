@@ -541,6 +541,10 @@ export class Rules {
     }
     private readColorAdd(): void {
         const section = this.ini.getSection("ColorAdd");
+        if (!section) {
+            // Normal for classic rules.ini; with Yuri's Revenge rules every additive tint is lost.
+            this.logger?.warn("No [ColorAdd] section: additive tints are off");
+        }
         this.colorAdd = section ? parseColorAdd(section) : [];
     }
     private readObjects(objectType: ObjectType, typeMap: Map<number, string>, rulesMap: Map<string, ObjectRules>): void {

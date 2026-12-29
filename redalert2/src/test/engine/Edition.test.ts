@@ -1,4 +1,5 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
+import { EvaSpecs } from '@/engine/sound/EvaSpecs';
 import { loadHeadlessEngine, locateGameRes } from '../support/headlessGame';
 import { Engine } from '@/engine/Engine';
 import { Strings } from '@/data/Strings';
@@ -32,5 +33,12 @@ test.skipIf(!dir)('AC-3 YR keeps every mode and override in file order', async (
 
 test.skipIf(!dir)('AC-10 replay reads the YR EVA dialog list', async () => {
     await loadHeadlessEngine(dir!);
-    expect(Engine.getEvaIni()).toBe(Engine.getIni('evamd.ini'));
+    const { ReplayScreen } = await import('@/gui/screen/replay/ReplayScreen');
+    const read = spyOn(EvaSpecs.prototype, 'readIni').mockImplementation(() => { throw Error('stop after the ini'); });
+    try {
+        expect(() => (ReplayScreen.prototype as any).onGameStart.call({})).toThrow('stop after the ini');
+        expect(read.mock.calls[0][0]).toBe(Engine.getIni('evamd.ini'));
+    } finally {
+        read.mockRestore();
+    }
 });
