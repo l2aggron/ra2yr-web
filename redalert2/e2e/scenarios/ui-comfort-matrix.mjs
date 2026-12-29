@@ -19,7 +19,8 @@ const WINDOWS = [[1280, 720, 1], [1920, 1080, 1.5], [2560, 1440, 2], [3840, 2160
 /** The menu buttons slide in again after every size change; wait until they rest and take clicks. */
 async function menuAtRest(page) {
     await page.waitForFunction(() => {
-        const now = [...document.querySelectorAll('.menu-button')].map((node) => {
+        // A hidden button has no width: while they slide, all of them are hidden.
+        const now = [...document.querySelectorAll('.menu-button')].filter(node => node.getBoundingClientRect().width).map((node) => {
             const { x, y, width } = node.getBoundingClientRect();
             return [node.textContent, Math.round(x), Math.round(y), Math.round(width)].join();
         }).join(';');
@@ -91,6 +92,7 @@ export async function run({ page, config, expect, table }) {
         const { fillMenu, uiScale, mapScale } = window.__ra2debug.generalOptions.graphics;
         return [fillMenu.value, uiScale.value, mapScale.value];
     }), [false, 1, 1], 'AC-15 the reset button');
+    await menuAtRest(page);
     await shot('options-original');
     await mouseClick(page, 'Back');
     await page.getByText(/^Single Player$/i).last().waitFor({ state: 'visible' });
