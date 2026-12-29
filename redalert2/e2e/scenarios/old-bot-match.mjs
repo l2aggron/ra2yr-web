@@ -30,16 +30,24 @@ export async function run({ page, config, expect, log }) {
         const house = game.getCombatants().find(p => p.isAi);
         const adapter = game.botManager.bots.get(house);
         window.__e2eCast.opponent = house.getOwnedObjects().filter(o => o.isSpawned && o.tile);
-        return { id: house.customBotId, adapter: adapter?.constructor.name };
+        const around = (x, y, r) => [-r, r].flatMap(dx => [-r, r].map(dy => ({ rx: x + dx, ry: y + dy })))
+            .filter(({ rx, ry }) => game.map.tiles.getByMapCoords(rx, ry));
+        const start = game.map.startingLocations[house.startLocation];
+        const home = window.__e2eCast.home.tile;
+        return {
+            id: house.customBotId, adapter: adapter?.constructor.name,
+            base: around(start.x, start.y, 13), yard: around(home.rx, home.ry, 12),
+        };
     });
     expect(setup.id === customBotId && setup.adapter === 'BuiltInBotAdapter',
         'AC-15 Supalosa Normal uses the built-in adapter', setup);
     await revealMap(page);
     // Two bases do not fit one frame at the lowest zoom, so the shot follows the phase: first the bot's base,
     // then the passive yard. `seen` asks the engine's projection whether the asserted objects are on screen.
-    const shoot = async (key, what) => {
-        const revealed = await revealCast(page, [key]);
-        const framed = await frameCast(page, [key], { maxZoom: 0.6 });
+    // A `maxZoom` above 2 frees the camera from the map edge, where the bot's base stands (as `frameBots` does).
+    const shoot = async (key, extraTiles, what) => {
+        const revealed = await revealCast(page, [key], { extraTiles });
+        const framed = await frameCast(page, [key], { extraTiles, maxZoom: 2.5 });
         expect(revealed.clear, `AC-15 ${what} is clear of shroud`, revealed.shrouded);
         expect(framed.visible, `AC-15 ${what} is visible`, framed);
     };
@@ -48,7 +56,7 @@ export async function run({ page, config, expect, log }) {
         const hidden = view ? [...view.off, ...view.shrouded].filter(o => ids.includes(o.id)) : null;
         expect(hidden && !hidden.length, `AC-15 ${what} on screen`, hidden);
     };
-    await shoot('opponent', "The bot's base");
+    await shoot('opponent', setup.base, "The bot's base");
     const title = 'AC-15 Supalosa Normal at speed 6';
     await markAction(page, { caption: title + '\nBuild a yard, refinery, barracks and war factory' });
 
@@ -79,7 +87,7 @@ export async function run({ page, config, expect, log }) {
             built = state;
             await seen(state.buildings.filter(o => BASE.includes(o.name)).map(o => o.id), 'The four buildings are');
             await page.waitForTimeout(3000);
-            await shoot('home', 'The passive yard');
+            await shoot('home', setup.yard, 'The passive yard');
             await caption(page, title + '\nThree or more fighters come and damage the passive yard');
         }
         // One dog or conscript near the yard can be a scout; an attack is a group that hits the yard.
