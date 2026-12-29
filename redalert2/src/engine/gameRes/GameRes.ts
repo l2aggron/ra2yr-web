@@ -314,7 +314,8 @@ export class GameRes {
     }
     private async lookForGameFiles(rfsDir: RealFileSystemDir): Promise<boolean> {
         const files: string[] = [];
-        for await (const file of rfsDir.getFileHandles()) files.push(file.name);
+        // An interrupted import can leave an empty entry, which counts as missing.
+        for await (const file of rfsDir.getRawFiles()) if (file.size) files.push(file.name);
         return missingFiles(files, Engine.isRedAlert2()).length === 0;
     }
     private async migrateStorageToNative(nativeFsHandle: FileSystemDirectoryHandle, onProgress: LoadProgressCallback): Promise<boolean> {

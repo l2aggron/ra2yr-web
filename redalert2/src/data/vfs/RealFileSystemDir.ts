@@ -131,12 +131,18 @@ export class RealFileSystemDir {
     async writeBlob(name: string, blob: Blob): Promise<void> {
         try {
             const file = await this.handle.getFileHandle(name, {create: true});
-            const writer = await file.createWritable();
             try {
-                await writer.write(blob);
-                await writer.close();
+                const writer = await file.createWritable();
+                try {
+                    await writer.write(blob);
+                    await writer.close();
+                } catch (error) {
+                    await writer.abort().catch(() => {});
+                    throw error;
+                }
             } catch (error) {
-                await writer.abort().catch(() => {});
+                // A failed write keeps the old content; only an entry made just now is empty.
+                if (!(await file.getFile()).size) await this.handle.removeEntry(name).catch(() => {});
                 throw error;
             }
         } catch (error) {

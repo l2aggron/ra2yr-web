@@ -17,7 +17,7 @@ async function loadConverter() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
         await Promise.race([converter.load(), new Promise<never>((_, reject) => {
-            timer = setTimeout(() => reject(Error("FFmpeg load timed out")), 60000);
+            timer = setTimeout(() => reject(Error("FFmpeg load timed out")), 180000);
         })]);
         return converter;
     } catch (error) {
@@ -55,6 +55,7 @@ async function splash(root: RealFileSystemDir, classic: boolean, name: string) {
     await root.writeBlob(name, await ImageUtils.convertShpToPng(shp, palette));
 }
 
+// ceiling: media skipped here come back only with another folder import or the setup script.
 export async function importMedia(root: RealFileSystemDir, classic: boolean, load = loadConverter,
     onItem: (name: string, percent?: number) => void = () => {}) {
     const {splashImgFileName, menuVideoFileName} = mediaNames(classic);

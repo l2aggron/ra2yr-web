@@ -25,7 +25,7 @@ import { Palette } from "../redalert2/src/data/Palette";
 import { IniFile } from "../redalert2/src/data/IniFile";
 import { VirtualFile } from "../redalert2/src/data/vfs/VirtualFile";
 import { ImageUtils } from "../redalert2/src/engine/gfx/ImageUtils";
-import { requiredFiles, optionalFile, mediaNames, tauntsDir } from "../redalert2/src/engine/gameRes/installFiles";
+import { requiredFiles, optionalFile, mediaNames } from "../redalert2/src/engine/gameRes/installFiles";
 import { mixDatabase } from "../redalert2/src/engine/mixDatabase";
 import { campaignMaps } from "../redalert2/src/game/campaign/MissionProgression";
 import { readCampaigns } from "../redalert2/src/game/campaign/CampaignList";
@@ -306,7 +306,7 @@ try {
 
 console.log("== Copying multiplayer taunts (Taunts/*.wav)");
 try {
-    const tauntsSrc = retailFile(tauntsDir);
+    const tauntsSrc = retailFile("Taunts");
     mkdirSync(join(OUT, "Taunts"), { recursive: true });
     let tauntCount = 0;
     for (const entry of readdirSync(tauntsSrc)) {

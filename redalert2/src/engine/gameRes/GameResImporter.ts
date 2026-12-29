@@ -10,7 +10,7 @@ import type { Config } from '../../Config';
 import type { Strings } from '../../data/Strings';
 import { MissingFilesError } from "./importError/MissingFilesError";
 import { missingFiles, optionalFile, requiredFiles, tauntsDir } from "./installFiles";
-import { installFolder, storeFile, validMix } from "./installFolder";
+import { installFolder, storeFile, storeOptional, validMix } from "./installFolder";
 import { importMedia } from "./importMedia";
 
 function formatBytes(bytes: number): string {
@@ -114,7 +114,8 @@ export class GameResImporter {
                 const file = new File([fs.readFile(extracted).slice()], leaf);
                 fs.unlink(extracted);
                 if (required && !await validMix(name, file)) throw new ChecksumError("Damaged archive", name);
-                await storeFile(taunt ? await root.getOrCreateDirectory(tauntsDir) : root, leaf, file, required);
+                if (required) await storeFile(root, leaf, file);
+                else await storeOptional(taunt ? await root.getOrCreateDirectory(tauntsDir) : root, leaf, file);
             }
             fs.unlink(input);
         } else {

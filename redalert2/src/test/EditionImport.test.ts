@@ -3,7 +3,7 @@ import { MixEntry } from "../data/MixEntry";
 import { RealFileSystemDir } from "../data/vfs/RealFileSystemDir";
 import { Strings } from "../data/Strings";
 import { CsfFile } from "../data/CsfFile";
-import { installFolder } from "../engine/gameRes/installFolder";
+import { installFolder, storeOptional } from "../engine/gameRes/installFolder";
 import { missingFiles, mediaNames, optionalFile } from "../engine/gameRes/installFiles";
 import { importMedia } from "../engine/gameRes/importMedia";
 import { VirtualFile } from "../data/vfs/VirtualFile";
@@ -19,7 +19,7 @@ function mix(entry: string) {
     return bytes;
 }
 const classic = { "RA2.MIX": mix("local.mix"), "multi.mix": mix("map"), "language.mix": mix("ra2.csf") };
-function folder(entries: Record<string, ArrayBuffer> = {}) {
+function folder(entries: Record<string, ArrayBuffer> = {}, failWrite = "") {
     const writes: string[] = [];
     const files = new Map(Object.entries(entries).map(([name, bytes]) => [name, new File([bytes], name)]));
     const handle = {
@@ -27,15 +27,19 @@ function folder(entries: Record<string, ArrayBuffer> = {}) {
         async *entries() {
             for (const name of files.keys()) yield [name, await this.getFileHandle(name)];
         },
+        async removeEntry(name: string) { files.delete(name); },
         async getDirectoryHandle(name: string, options?: FileSystemGetDirectoryOptions) {
             if (options?.create) writes.push(name);
             throw new DOMException("", "NotFoundError");
         },
         async getFileHandle(name: string, options?: FileSystemGetFileOptions) {
             if (!options?.create && !files.has(name)) throw new DOMException("", "NotFoundError");
+            if (options?.create && !files.has(name)) files.set(name, new File([], name));
             return { kind: "file", name, getFile: async () => files.get(name),
                 createWritable: async () => ({
+                    abort: async () => {},
                     write: async (file: File) => {
+                        if (name === failWrite) throw new DOMException("", "QuotaExceededError");
                         expect(file).toBeInstanceOf(File);
                         writes.push(name);
                         files.set(name, file);
@@ -44,7 +48,7 @@ function folder(entries: Record<string, ArrayBuffer> = {}) {
             };
         },
     } as unknown as FileSystemDirectoryHandle;
-    return { handle, root: new RealFileSystemDir(handle), writes };
+    return { handle, root: new RealFileSystemDir(handle), writes, files };
 }
 test("AC-21/22 missing names before writes", async () => {
     const target = folder();
@@ -71,6 +75,21 @@ test("AC-27 keep valid files, replace damage, ignore extras and self-copy", asyn
     expect(target.writes.sort()).toEqual(["language.mix", "maps01.mix", "multi.mix"]);
     await installFolder(source.handle, source.root, true, new Map());
     expect(source.writes).toEqual([]);
+});
+test("AC-27 a damaged optional archive is skipped and the stored one stays", async () => {
+    const target = folder({"maps01.mix": mix("map")});
+    const source = folder({...classic, "maps01.mix": mix("map").slice(0, 10), "x.mmx": new ArrayBuffer(0)});
+    await installFolder(source.handle, target.root, true, new Map());
+    expect(target.writes.sort()).toEqual(["language.mix", "multi.mix", "ra2.mix"]);
+    expect(target.files.get("maps01.mix")!.size).toBe(19);
+});
+test("AC-26/28 a failed write leaves no empty entry and blocks only a required file", async () => {
+    const optional = folder({}, "theme.mix");
+    await storeOptional(optional.root, "theme.mix", new File([mix("a")], "theme.mix"));
+    expect([...optional.files.keys()]).toEqual([]);
+    const required = folder({}, "ra2.mix");
+    await expect(installFolder(folder(classic).handle, required.root, true, new Map())).rejects.toThrow();
+    expect(required.files.has("ra2.mix")).toBe(false);
 });
 test("AC-28 edition requirements", () => {
     expect(missingFiles(Object.keys(classic), true)).toEqual([]);
