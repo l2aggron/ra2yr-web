@@ -49,6 +49,8 @@ interface GameModes {
 interface GameOptions {
     gameMode: string;
     shortGame: boolean;
+    leaveRule?: string;
+    leaveVote?: boolean;
     cratesAppear: boolean;
     superWeapons: boolean;
     destroyableBridges: boolean;
@@ -183,6 +185,10 @@ export const DiploForm: React.FC<DiploFormProps> = ({ strings, playerInfos, loca
           <div>
             {[
             `${strings.get("GUI:GameType")}: ${gameTypeLabel}`,
+            ...(!singlePlayer ? [
+                `${strings.get("GUI:LeaveRule")}: ${strings.get("GUI:LeaveRule" + (gameOpts.leaveRule ?? "strongest"))}`,
+                `${strings.get("GUI:LeaveVote")}: ${formatBoolean(gameOpts.leaveVote ?? false)}`,
+            ] : []),
             `${strings.get("GUI:ShortGame")}: ${formatBoolean(gameOpts.shortGame)}`,
             `${strings.get("GUI:CratesAppear")}: ${formatBoolean(gameOpts.cratesAppear)}`,
             `${strings.get("GUI:SuperWeaponsAllowed")}: ${formatBoolean(gameOpts.superWeapons)}`,

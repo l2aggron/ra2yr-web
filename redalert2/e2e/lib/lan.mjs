@@ -229,7 +229,7 @@ export async function setRoomOption(page, name, value) {
  * Host side: LAN screen, Create Room on `map`, then speed, start units and short
  * game set and read back from the room state. Returns the room's game options.
  */
-export async function hostRoom(page, { map = LAN_MAP, speed = config.gameSpeed, unitCount = 10, shortGame = true } = {}) {
+export async function hostRoom(page, { map = LAN_MAP, fixedTeams = false, speed = config.gameSpeed, unitCount = 10, shortGame = true } = {}) {
     await setLobbyMap(page, map);
     await toLanSetup(page);
     await clickLabel(page, 'Create Room');
@@ -237,6 +237,14 @@ export async function hostRoom(page, { map = LAN_MAP, speed = config.gameSpeed, 
     await page.waitForFunction(() => /Use Map/i.test(document.getElementById('ra2web-root')?.innerText ?? ''),
         null, { timeout: 30_000 });
     await page.waitForTimeout(500);
+    if (fixedTeams) {
+        // The mode list is loaded from this installation's multiplayer INIs.
+        await page.locator('.game-mode-list [data-fixed-teams="true"]').first().click();
+        await page.locator('.game-mode-list .selected[data-fixed-teams="true"]').waitFor();
+        const mapRow = page.locator('.map-sel-map [data-map-slots="4"]').first();
+        await mapRow.click();
+        await page.locator('.map-sel-map .selected[data-map-slots="4"]').waitFor();
+    }
     await clickLabel(page, 'Use Map');
     await waitFor(page, () => {
         const room = window.__ra2debug?.lan?.roomSnapshot;
@@ -247,7 +255,7 @@ export async function hostRoom(page, { map = LAN_MAP, speed = config.gameSpeed, 
     await setRoomOption(page, 'unitCount', unitCount);
     await setRoomOption(page, 'shortGame', shortGame);
     const state = await lanSnapshot(page);
-    if ((state.gameOpts?.mapName ?? '').toLowerCase() !== map.toLowerCase()) {
+    if (!fixedTeams && (state.gameOpts?.mapName ?? '').toLowerCase() !== map.toLowerCase()) {
         throw new Error(`the room opened on map "${state.gameOpts?.mapName}", not the requested "${map}"`);
     }
     return state;
@@ -728,17 +736,17 @@ export function runOutDir(name) {
  * `holder.pair` gets each browser as soon as it launches, so the caller's
  * `finally` closes whatever opened, whatever fails after.
  */
-export async function pairedRoom({ launch, log }, name, holder, { room = {}, taps = {}, third = false } = {}) {
+export async function pairedRoom({ launch, log }, name, holder, { room = {}, taps = {}, third = false, pairingAc } = {}) {
     const pair = await openLanPair(launch, log, holder, { third });
     const roomState = await hostRoom(pair.host.page, room);
     log(`  room: ${JSON.stringify(roomState.gameOpts)}`);
     for (const side of sidesOf(pair)) await armLanTap(side.page, taps[side.role]);
-    await captionBoth(pair, name, `${third ? 'AC-4' : 'AC-1'}: pairing by the pasted invite and join response`);
+    await captionBoth(pair, name, `${pairingAc ?? (third ? 'AC-4' : 'AC-1')}: pairing by the pasted invite and join response`);
     const markAt = now();
     await settle(1500);
     let pairing = await pairPages(pair.host, pair.guest, log);
     if (third) {
-        await captionBoth(pair, name, 'AC-4: second invite, connecting all three players');
+        await captionBoth(pair, name, `${pairingAc ?? 'AC-4'}: second invite, connecting all three players`);
         pairing = await pairPages(pair.host, pair.third, log, 3, [pair.guest]);
         if (await pair.host.page.locator('[data-lan-action="create-or-invite"]').isVisible()) {
             await pair.host.page.locator('.lan-dialog-close').click();

@@ -365,6 +365,8 @@ export class PregameController {
             destroyableBridges: gameOpts.destroyableBridges,
             multiEngineer: gameOpts.multiEngineer,
             multiEngineerCount: engineersToCapture(this.rules.audioVisual.conditionRed),
+            leaveRule: gameOpts.leaveRule ?? 'classic',
+            leaveVote: gameOpts.leaveVote ?? false,
             noDogEngiKills: gameOpts.noDogEngiKills,
             gameSpeed: gameOpts.gameSpeed,
             credits: gameOpts.credits,
@@ -424,6 +426,14 @@ export class PregameController {
             },
             onToggleMultiEngineer: (value: boolean) => {
                 this.applyGameOption((opts) => (opts.multiEngineer = value));
+                onStateChange();
+            },
+            onChangeLeaveRule: (value: NonNullable<GameOpts['leaveRule']>) => {
+                this.applyGameOption(opts => opts.leaveRule = value);
+                onStateChange();
+            },
+            onToggleLeaveVote: (value: boolean) => {
+                this.applyGameOption(opts => opts.leaveVote = value);
                 onStateChange();
             },
             onToggleNoDogEngiKills: (value: boolean) => {
@@ -558,6 +568,8 @@ export class PregameController {
             hostTeams: false,
             destroyableBridges: preferredOpts.destroyableBridges,
             multiEngineer: preferredOpts.multiEngineer,
+            leaveRule: preferredOpts.leaveRule,
+            leaveVote: preferredOpts.leaveVote,
             noDogEngiKills: preferredOpts.noDogEngiKills,
             humanPlayers: [
                 {

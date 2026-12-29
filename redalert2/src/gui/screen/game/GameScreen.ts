@@ -15,6 +15,8 @@ import { DevToolsApi } from '@/tools/DevToolsApi';
 import { GameAnimationLoop } from '@/engine/GameAnimationLoop';
 import { GameResultPopup } from '@/gui/screen/game/component/GameResultPopup';
 import { gameResultPresentation } from '@/gui/screen/game/gameResultPresentation';
+import { HtmlView } from '@/gui/jsx/HtmlView';
+import { LeaveVotePanel, voteRows } from './component/LeaveVotePanel';
 import { jsx } from '@/gui/jsx/jsx';
 import { SoundHandler } from '@/gui/screen/game/SoundHandler';
 import { StorageKey } from '@/LocalPrefs';
@@ -1480,6 +1482,10 @@ export class GameScreen extends RootScreen {
             const renderableManager = uiInitResult.worldViewInitResult.renderableManager;
             const textColor = hud.getTextColor?.();
             const worldInteractionFactory = new A.WorldInteractionFactory(localPlayer, game, game.unitSelection, renderableManager, this.uiScene, worldScene, this.pointer, this.renderer, this.keyBinds, this.generalOptions, this.runtimeVars.freeCamera, this.runtimeVars.debugPaths, this.config.devMode, document, this.minimap, this.strings, textColor, game.debugText, this.battleControlApi, uiInitResult.worldViewInitResult.ovlPalette);
+            // ReplayScreen owns playback. Here this.replay is the live recording.
+            if (!this.isSinglePlayer) {
+                this.initLeaveVote(game, localPlayer, actionQueue, actionFactory);
+            }
             this.playerUi = new CombatantUi(game, localPlayer, this.isSinglePlayer, actionQueue, actionFactory, this.sidebarModel, this.renderer, worldScene, soundHandler, messageList, this.sound, eva, worldInteractionFactory, menu, this.pointer, this.runtimeVars, this.speedCheat, this.strings, tauntHandler, renderableManager, superWeaponFxHandler, beaconFxHandler, this.messageBoxApi, this.config.discordUrl);
         }
         this.playerUi.init?.(hud, restored ? () => {
@@ -1571,6 +1577,45 @@ export class GameScreen extends RootScreen {
         game.gameOpts.gameSpeed = position;
         this.localPrefs.setItem(StorageKey.CampSpeed, String(position));
     }
+    private initLeaveVote(game: any, localPlayer: any, actionQueue: any, actionFactory: any): void {
+        const onVote = (departed: number, recipient: number) => {
+            const action = actionFactory.create(ActionType.LeaveVote);
+            action.player = localPlayer;
+            action.departed = departed;
+            action.recipient = recipient;
+            actionQueue.push(action);
+        };
+        let panel: any;
+        let nextRefresh = 0;
+        const hide = () => {
+            if (!panel) return;
+            this.uiScene.remove(panel);
+            panel.destroy();
+            panel = undefined;
+        };
+        const refresh = () => {
+            const timeMs = performance.now();
+            if (timeMs < nextRefresh) return;
+            nextRefresh = timeMs + 250;
+            if (!game.pendingDepartures.length) return hide();
+            const rows = voteRows(game, localPlayer);
+            if (!rows.length) return hide();
+            if (panel) {
+                panel.getHtmlContainer().applyOptions((props: { rows: typeof rows }) => props.rows = rows);
+                return;
+            }
+            [panel] = this.jsxRenderer.render(jsx(HtmlView, {
+                x: 12, y: 90, component: LeaveVotePanel, props: { rows, strings: this.strings, onVote },
+            }));
+            this.uiScene.add(panel);
+        };
+        this.renderer.onFrame.subscribe(refresh);
+        this.disposables.add(() => {
+            this.renderer.onFrame.unsubscribe(refresh);
+            hide();
+        });
+    }
+
     private initGameMenuEvents(menu: GameMenu, eva: any, game: any, localPlayer: any, actionQueue: any, actionFactory: any): void {
         menu.onSpeedChange = position => this.setCampaignSpeed(game, position);
         menu.bindPointer(this.pointer, this.messageBoxApi);

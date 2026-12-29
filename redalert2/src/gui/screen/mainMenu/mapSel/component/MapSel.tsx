@@ -18,6 +18,7 @@ interface GameMode {
     id: number;
     label: string;
     description?: string;
+    mpDialogSettings?: { mustAlly?: boolean; allyChangeAllowed?: boolean };
 }
 interface MapSelProps {
     strings: any;
@@ -64,6 +65,7 @@ export const MapSel: React.FC<MapSelProps> = ({ strings, gameModes, maps, select
     };
     return React.createElement("div", { className: "map-sel-form" }, React.createElement("div", { className: "map-sel-title" }, strings.get("GUI:SelectEngagement")), React.createElement("div", { className: "map-sel-body" }, React.createElement("div", { className: "map-sel-game-mode" }, React.createElement(List, { title: strings.get("GUI:GameType"), className: "game-mode-list", tooltip: strings.get("STT:ScenarioListGameType") }, gameModes.map((gameMode) => React.createElement(ListItem, {
         key: gameMode.id,
+        ...{ "data-fixed-teams": gameMode.mpDialogSettings?.mustAlly && gameMode.mpDialogSettings.allyChangeAllowed === false },
         selected: selectedGameMode?.id === gameMode.id,
         tooltip: gameMode.description ? strings.get(gameMode.description) : undefined,
         onClick: () => onSelectGameMode(gameMode),
@@ -82,6 +84,7 @@ export const MapSel: React.FC<MapSelProps> = ({ strings, gameModes, maps, select
         const isSelected = map.mapName === selectedMapName;
         return React.createElement(ListItem, {
             key: map.mapName,
+            ...{ "data-map-slots": map.maxSlots },
             selected: isSelected,
             innerRef: isSelected ? selectedRef : null,
             onClick: () => onSelectMap(map.mapName, false),

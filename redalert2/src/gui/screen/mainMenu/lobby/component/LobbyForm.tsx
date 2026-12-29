@@ -6,7 +6,7 @@ import { Chat } from "@/gui/component/Chat";
 import { CountrySelect } from "@/gui/component/CountrySelect";
 import { ColorSelect } from "@/gui/component/ColorSelect";
 import { PingIndicator } from "@/gui/component/PingIndicator";
-import { AiDifficulty } from "@/game/gameopts/GameOpts";
+import { AiDifficulty, leaveRules, type LeaveRule } from "@/game/gameopts/GameOpts";
 import { Image } from "@/gui/component/Image";
 import { StartPosSelect } from "@/gui/component/StartPosSelect";
 import { TeamSelect } from "@/gui/component/TeamSelect";
@@ -23,6 +23,10 @@ interface LobbyFormProps {
     playerSlots: any[];
     shortGame: boolean;
     mcvRepacks: boolean;
+    leaveRule?: LeaveRule;
+    leaveVote?: boolean;
+    onChangeLeaveRule?: (value: LeaveRule) => void;
+    onToggleLeaveVote?: (checked: boolean) => void;
     cratesAppear: boolean;
     superWeapons: boolean;
     hostTeams?: boolean;
@@ -215,6 +219,19 @@ export class LobbyForm extends React.Component<LobbyFormProps> {
               </label>
             </div>
           </div>
+          {!isSingleplayer && <div className="leave-options" data-r-tooltip={strings.get("STT:LeaveOptions")}>
+            <span>{strings.get("GUI:LeaveRule")}</span>
+            <div data-leave-rule={props.leaveRule}>
+              <Select name="leaveRule" ariaLabel={strings.get("GUI:LeaveRule")} initialValue={props.leaveRule} disabled={!isHost} onSelect={props.onChangeLeaveRule}>
+                {leaveRules.map(rule => <Option key={rule} value={rule} label={strings.get("GUI:LeaveRule" + rule)}/>)}
+              </Select>
+            </div>
+            <label>
+              <input type="checkbox" name="leaveVote" data-leave-vote="" checked={props.leaveVote ?? false}
+                disabled={!isHost} onChange={e => props.onToggleLeaveVote?.(e.target.checked)}/>{" "}
+              {strings.get("GUI:LeaveVote")}
+            </label>
+          </div>}
         </div>
 
         {this.props.beforeChatContent !== undefined ? (<div className="lobby-form-before-chat">{this.props.beforeChatContent}</div>) : null}

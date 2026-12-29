@@ -1,5 +1,7 @@
-import { GameOpts } from '@/game/gameopts/GameOpts';
+import { type GameOpts, type LeaveRule, leaveRules } from '@/game/gameopts/GameOpts';
 export class PreferredHostOpts {
+    leaveRule: LeaveRule = 'classic';
+    leaveVote = false;
     gameSpeed: number = 6;
     credits: number = 10000;
     unitCount: number = 10;
@@ -30,10 +32,14 @@ export class PreferredHostOpts {
             Number(this.destroyableBridges),
             Number(this.multiEngineer),
             Number(this.noDogEngiKills),
+            this.leaveRule,
+            Number(this.leaveVote),
         ].join(';');
     }
     unserialize(data: string): this {
-        const [gameSpeed, credits, unitCount, shortGame, superWeapons, buildOffAlly, mcvRepacks, cratesAppear, slotsClosed, hostTeams = '0', destroyableBridges = '1', multiEngineer, noDogEngiKills] = data.split(';');
+        const [gameSpeed, credits, unitCount, shortGame, superWeapons, buildOffAlly, mcvRepacks, cratesAppear, slotsClosed, hostTeams = '0', destroyableBridges = '1', multiEngineer, noDogEngiKills, rule, vote] = data.split(';');
+        this.leaveRule = leaveRules.find(value => value === rule) ?? 'classic';
+        this.leaveVote = vote === '1';
         this.gameSpeed = Number(gameSpeed);
         this.credits = Number(credits);
         this.unitCount = Number(unitCount);
@@ -66,6 +72,8 @@ export class PreferredHostOpts {
         return this;
     }
     applyGameOpts(gameOpts: GameOpts): this {
+        this.leaveRule = gameOpts.leaveRule ?? 'classic';
+        this.leaveVote = gameOpts.leaveVote ?? false;
         this.gameSpeed = gameOpts.gameSpeed;
         this.credits = gameOpts.credits;
         this.unitCount = gameOpts.unitCount;

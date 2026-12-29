@@ -808,6 +808,41 @@ input[type="range"]:focus {
     column-fill: auto;
 }
 
+/* Keep the network settings within the original 114px. */
+#ra2web-root .lobby-form:not(.lobby-form-sp) .game-options-left {
+    height: 88px;
+}
+
+#ra2web-root .lobby-form:not(.lobby-form-sp) .game-options-left > div {
+    margin-bottom: 4px;
+    break-inside: avoid;
+}
+
+#ra2web-root .lobby-form:not(.lobby-form-sp) .game-options-right > div {
+    margin-block: 0;
+    height: 22px;
+}
+
+#ra2web-root .lobby-form:not(.lobby-form-sp) .slider-item input[type="text"] {
+    height: 21px;
+}
+
+#ra2web-root .lobby-form .leave-options {
+    clear: both;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+#ra2web-root .leave-options .select {
+    width: 230px;
+}
+
+#ra2web-root .leave-options .select-layer {
+    top: auto;
+    bottom: 26px;
+}
+
 #ra2web-root .lobby-form.lobby-form-sp .game-options-left {
     column-gap: 0;
     width: 250px;

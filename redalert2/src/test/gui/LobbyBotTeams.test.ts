@@ -138,3 +138,16 @@ test('AC-37 classic lobby replaces saved Yuri bots and keeps Russian bots', () =
     expect(bots[1].countryId).toBe(RANDOM_COUNTRY_ID);
     expect(bots[2].countryId).toBe(8);
 });
+
+test('the host publishes each departure setting to guests', () => {
+    const { lobby } = makeLobby(4);
+    lobby.rules.audioVisual = { conditionRed: 0.25 };
+    const changes: unknown[] = [];
+    const form = lobby.createLobbyFormProps({
+        onStateChange: () => changes.push([lobby.gameOpts.leaveRule, lobby.gameOpts.leaveVote]),
+    });
+    form.onChangeLeaveRule('weakest');
+    form.onToggleLeaveVote(true);
+    expect(changes).toEqual([['weakest', undefined], ['weakest', true]]);
+    expect(lobby.createLobbyFormProps({})).toMatchObject({ leaveRule: 'weakest', leaveVote: true });
+});

@@ -85,3 +85,13 @@ describe('skirmish lobby Superweapons default (skirmish-superweapons-default)', 
         expect(restored.shortGame).toBe(false);
     });
 });
+test('departure preferences survive storage and old or invalid fields reset them', () => {
+    const old = '6;10000;10;1;1;1;1;0;2,3;0;1;0;0';
+    const opts = new PreferredHostOpts();
+    opts.applyGameOpts({ ...opts, leaveRule: 'noBuild', leaveVote: true } as any);
+    expect(new PreferredHostOpts().unserialize(opts.serialize())).toMatchObject({ leaveRule: 'noBuild', leaveVote: true });
+    for (const data of [old, old + ';bad;2']) {
+        expect(opts.unserialize(data)).toMatchObject({ leaveRule: 'classic', leaveVote: false });
+        expect([...opts.slotsClosed]).toEqual([2, 3]);
+    }
+});
