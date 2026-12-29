@@ -62,7 +62,6 @@ export class GameRes {
     private strings: Strings;
     private rootEl: HTMLElement;
     private splashScreen: any;
-    private viewport: Viewport;
     private appConfig: Config;
     private appResPath: string;
     private sentry?: any;
@@ -74,7 +73,6 @@ export class GameRes {
         this.strings = strings;
         this.rootEl = rootEl;
         this.splashScreen = splashScreen;
-        this.viewport = viewport;
         this.appConfig = appConfig;
         this.appResPath = appResPath;
         this.sentry = sentry;
@@ -189,7 +187,7 @@ export class GameRes {
                 await onFatalError(e, this.strings);
             }
         }
-        const gameResBoxApi = new GameResBoxApi(this.viewport, this.strings, this.rootEl, this.fsAccessLib as any);
+        const gameResBoxApi = new GameResBoxApi(this.strings, this.rootEl, this.fsAccessLib as any);
         let archiveUrlFallback = this.appConfig.gameResArchiveUrl;
         while (!resourcesLoadedSuccessfully) {
             console.log('[GameRes] Resources not loaded successfully, prompting user for game files');

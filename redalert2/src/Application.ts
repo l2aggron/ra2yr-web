@@ -567,8 +567,6 @@ export class Application {
         this.applyRootLayout(this.viewport.value);
         if (this.splashScreenUpdateCallback) {
             this.splashScreenUpdateCallback({
-                width: this.viewport.value.width,
-                height: this.viewport.value.height,
                 parentElement: this.rootEl,
                 loadingText: 'Initializing...'
             });
@@ -598,8 +596,6 @@ export class Application {
         const locale = this.config.defaultLocale;
         if (this.splashScreenUpdateCallback) {
             this.splashScreenUpdateCallback({
-                width: this.viewport.value.width,
-                height: this.viewport.value.height,
                 parentElement: this.rootEl,
                 loadingText: 'Loading translations...'
             });
@@ -613,8 +609,6 @@ export class Application {
         }
         if (this.splashScreenUpdateCallback) {
             this.splashScreenUpdateCallback({
-                width: this.viewport.value.width,
-                height: this.viewport.value.height,
                 parentElement: this.rootEl,
                 loadingText: this.strings.get("gui:loadingex"),
                 copyrightText: this.strings.get("txt_copyright") + "\n" + this.strings.get("gui:wwbrand"),
@@ -1130,8 +1124,6 @@ export class Application {
                 console.log(`[Application] Splash Loading: "${text}"`);
                 if (this.splashScreenUpdateCallback) {
                     this.splashScreenUpdateCallback({
-                        width: this.viewport.value.width,
-                        height: this.viewport.value.height,
                         parentElement: this.rootEl,
                         loadingText: text
                     });
@@ -1141,8 +1133,6 @@ export class Application {
                 console.log(`[Application] Splash Background: ${url}`);
                 if (this.splashScreenUpdateCallback) {
                     this.splashScreenUpdateCallback({
-                        width: this.viewport.value.width,
-                        height: this.viewport.value.height,
                         parentElement: this.rootEl,
                         backgroundImage: url
                     });
@@ -1152,8 +1142,6 @@ export class Application {
                 console.log(`[Application] Splash Copyright: ${text}`);
                 if (this.splashScreenUpdateCallback) {
                     this.splashScreenUpdateCallback({
-                        width: this.viewport.value.width,
-                        height: this.viewport.value.height,
                         parentElement: this.rootEl,
                         copyrightText: text
                     });
@@ -1163,8 +1151,6 @@ export class Application {
                 console.log(`[Application] Splash Disclaimer: ${text}`);
                 if (this.splashScreenUpdateCallback) {
                     this.splashScreenUpdateCallback({
-                        width: this.viewport.value.width,
-                        height: this.viewport.value.height,
                         parentElement: this.rootEl,
                         disclaimerText: text
                     });

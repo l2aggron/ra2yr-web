@@ -9,7 +9,7 @@ import { retryNoWebgl } from '../lib/browser.mjs';
 import { resizeDevice } from '../lib/layout.mjs';
 
 export const boot = 'self';
-export const description = 'The folder dialog of a new player at 640x480, 1080p and 4K (AC-17, AC-20)';
+export const description = 'First-start folder dialog at 640x480, 1080p and 4K (AC-17, AC-20), then dialog and splash on resize (import-dialog-not-relaid AC-1, AC-2)';
 
 export async function run({ launch, config, expect }) {
     await fs.mkdir(config.outDir, { recursive: true });
@@ -25,20 +25,21 @@ export async function run({ launch, config, expect }) {
             await context.route('**/general*.csf*', route => route.fulfill({ status: 404 }));
             await context.route('https://unpkg.com/**', route => route.abort());
             const browse = page.locator('.browse-buttons button').first();
-            for (const [width, height] of [[1920, 1080], [3840, 2160], [640, 480]]) {
-                await resizeDevice(page, width, height);
-                // Every size is a start of its own: the dialog is placed once, when it opens.
-                await page.goto(pageUrl('?edition=yr'));
-                await browse.waitFor({ timeout: 60_000 });
-                const state = await browse.evaluate((node) => {
+            function measure() {
+                return browse.evaluate((node) => {
                     const { left, top, right, bottom } = node.getBoundingClientRect();
-                    const root = document.getElementById('ra2web-root').getBoundingClientRect();
+                    const rootEl = document.getElementById('ra2web-root');
+                    const root = rootEl.getBoundingClientRect();
+                    const splash = [...rootEl.children].find(el =>
+                        el.style.position === 'relative' && el.style.backgroundPosition === '50% 50%'
+                    )?.getBoundingClientRect();
                     // The outermost element narrower than the page is the dialog.
                     let panel = node;
                     while (panel.parentElement && panel.parentElement.id !== 'ra2web-root' && panel.parentElement.getBoundingClientRect().width < root.width - 2) panel = panel.parentElement;
                     const box = panel.getBoundingClientRect();
                     const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
                     return {
+                        splash: splash && [splash.left, splash.top, splash.right, splash.bottom],
                         button: [left, top, right, bottom], root: [root.left, root.top, root.right, root.bottom],
                         dialog: [box.left, box.top, box.right, box.bottom],
                         inside: box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight,
@@ -47,9 +48,28 @@ export async function run({ launch, config, expect }) {
                         clickable: node === hit || node.contains(hit),
                     };
                 });
+            }
+            for (const [width, height] of [[1920, 1080], [3840, 2160], [640, 480]]) {
+                await resizeDevice(page, width, height);
+                await page.goto(pageUrl('?edition=yr'));
+                await browse.waitFor({ timeout: 60_000 });
+                const state = await measure();
                 const ac = width < 800 ? 'AC-20' : 'AC-17';
                 expect(state.inside && state.centred && state.whole && state.clickable, `${ac} the folder dialog is whole and clickable at ${width}`, state);
                 await page.screenshot({ path: path.join(config.outDir, `ui-default-first-start-${width}.png`) });
+            }
+            for (const [width, height] of [[1920, 1080], [640, 480], [1350, 669]]) {
+                await resizeDevice(page, width, height);
+                await page.waitForFunction(() => {
+                    const root = document.getElementById('ra2web-root').getBoundingClientRect();
+                    return Math.abs(root.width - innerWidth) < 4 && Math.abs(root.height - innerHeight) < 4;
+                }, undefined, { timeout: 5_000 });
+                const state = await measure();
+                expect(state.inside && state.centred && state.whole && state.clickable,
+                    `import-dialog-not-relaid AC-1 the folder dialog stays centred, whole and clickable at ${width}x${height}`, state);
+                expect(!!state.splash && state.splash.every((edge, i) => Math.abs(edge - state.root[i]) <= 1),
+                    `import-dialog-not-relaid AC-2 the splash covers the root at ${width}x${height}`, state);
+                await page.screenshot({ path: path.join(config.outDir, `ui-default-first-start-resize-${width}.png`) });
             }
         } finally {
             await context?.close();

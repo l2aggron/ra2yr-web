@@ -1,7 +1,5 @@
 import React, { useEffect, useRef, useState, MutableRefObject } from 'react';
 export interface SplashScreenProps {
-    width: number;
-    height: number;
     parentElement: HTMLElement | null;
     backgroundImage?: string;
     loadingText?: string;
@@ -9,7 +7,7 @@ export interface SplashScreenProps {
     disclaimerText?: string;
     onRender?: () => void;
 }
-const SplashScreen: React.FC<SplashScreenProps> = ({ width, height, parentElement, backgroundImage, loadingText, copyrightText, disclaimerText, onRender, }) => {
+const SplashScreen: React.FC<SplashScreenProps> = ({ parentElement, backgroundImage, loadingText, copyrightText, disclaimerText, onRender, }) => {
     const [rendered, setRendered] = useState(false);
     const elRef = useRef<HTMLDivElement | null>(null) as MutableRefObject<HTMLDivElement | null>;
     const loadingElRef = useRef<HTMLDivElement | null>(null) as MutableRefObject<HTMLDivElement | null>;
@@ -19,6 +17,8 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ width, height, parentElemen
         if (parentElement && !rendered) {
             const div = document.createElement('div');
             elRef.current = div;
+            div.style.width = '100%';
+            div.style.height = '100%';
             div.style.backgroundColor = 'black';
             div.style.color = 'white';
             div.style.padding = '10px';
@@ -50,12 +50,6 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ width, height, parentElemen
             }
         }
     }, [parentElement, rendered, onRender]);
-    useEffect(() => {
-        if (elRef.current) {
-            elRef.current.style.width = `${width}px`;
-            elRef.current.style.height = `${height}px`;
-        }
-    }, [width, height]);
     useEffect(() => {
         if (elRef.current) {
             if (backgroundImage === "") {
