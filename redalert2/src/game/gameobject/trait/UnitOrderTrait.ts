@@ -32,6 +32,11 @@ interface Task {
     children?: Task[];
     getTargetLinesConfig?(gameObject: GameObject): any;
 }
+function appendTaskFields(task: Task, out: number[]): void {
+    if (task.getSimulationFields) out.push(...task.getSimulationFields());
+    // A hull turn normally runs as a child of the order that requested it.
+    if (task.children) for (const child of task.children) appendTaskFields(child, out);
+}
 interface Order {
     isValid(): boolean;
     isAllowed(): boolean;
@@ -332,19 +337,22 @@ export class UnitOrderTrait implements NotifyTick, NotifyOwnerChange, NotifyTele
         out.push(this.queuedOrders.size, this.tasks.length);
         for (const task of this.tasks) {
             out.push(task.status);
-            if (task.getSimulationFields) out.push(...task.getSimulationFields());
+            appendTaskFields(task, out);
         }
         out.push(this.paralyzedUntil, this.waypointPath ? this.waypointPath.waypoints.length : -1);
         return fnv32a(out);
     }
     debugGetState(): { orders: number[]; queuedOrders: number; tasks: number[]; taskFields?: number[][]; waypoints: number; paralyzedUntil: number } {
+        const taskFields = this.tasks.map((task) => {
+            const fields: number[] = [];
+            appendTaskFields(task, fields);
+            return fields;
+        });
         return {
             orders: this.orders.map((order) => Number(order.orderType)),
             queuedOrders: this.queuedOrders.size,
             tasks: this.tasks.map(task => task.status),
-            ...(this.tasks.some(task => task.getSimulationFields) && {
-                taskFields: this.tasks.map(task => task.getSimulationFields?.() ?? []),
-            }),
+            ...(taskFields.some(fields => fields.length) && { taskFields }),
             paralyzedUntil: this.paralyzedUntil,
             waypoints: this.waypointPath ? this.waypointPath.waypoints.length : -1,
         };

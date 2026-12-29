@@ -264,7 +264,7 @@ describe('deploy key feedback', () => {
 describe('MorphIntoTask deploy event', () => {
     test('AC-15: a vehicle morphing into a building dispatches BuildingPlaceEvent carrying deployedFrom', () => {
         const events: any[] = [];
-        const placed: any = { healthTrait: {} };
+        const placed: any = { healthTrait: {}, startBuildup: () => undefined };
         const unit: any = {
             isBuilding: () => false, isVehicle: () => true, tile: {}, owner: {}, rules: {}, purchaseValue: 1,
             healthTrait: { health: 5 }, dispose: () => undefined, parasiteableTrait: undefined,

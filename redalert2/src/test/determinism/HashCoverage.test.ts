@@ -31,6 +31,7 @@ import { AmmoTrait } from '@/game/gameobject/trait/AmmoTrait';
 import { VeteranTrait } from '@/game/gameobject/trait/VeteranTrait';
 import { ReturnToMinerTask } from '@/game/gameobject/task/harvester/ReturnToMinerTask';
 import { UnitOrderTrait } from '@/game/gameobject/trait/UnitOrderTrait';
+import { TurnTask } from '@/game/gameobject/task/TurnTask';
 import { HealthTrait } from '@/game/gameobject/trait/HealthTrait';
 import { HarvesterTrait } from '@/game/gameobject/trait/HarvesterTrait';
 import { MindControllableTrait } from '@/game/gameobject/trait/MindControllableTrait';
@@ -533,10 +534,11 @@ const TABLE: TraitCase[] = [
         make: () => {
             const orders = [{ orderType: OrderType.Move }, { orderType: OrderType.Guard }];
             const chase = set(new ReturnToMinerTask({}), { status: TaskStatus.Running, targetTile: { rx: 5, ry: 7 } });
+            const parent = { status: TaskStatus.NotStarted, children: [new TurnTask(90)] };
             return set(new UnitOrderTrait({} as any), {
                 orders,
                 queuedOrders: new Set([orders[1]]),
-                tasks: [chase, { status: TaskStatus.NotStarted }],
+                tasks: [chase, parent],
                 waypointPath: { waypoints: [{}, {}] },
             });
         },
@@ -547,6 +549,7 @@ const TABLE: TraitCase[] = [
             { field: 'queuedOrders size', stateKey: 'queuedOrders', mutate: (t) => t.queuedOrders.add(t.orders[0]) },
             { field: 'ReturnToMinerTask rx', stateKey: 'taskFields', mutate: (t) => bump(t.tasks[0].targetTile, 'rx') },
             { field: 'ReturnToMinerTask ry', stateKey: 'taskFields', mutate: (t) => bump(t.tasks[0].targetTile, 'ry') },
+            { field: 'child TurnTask left', stateKey: 'taskFields', mutate: (t) => bump(t.tasks[1].children[0], 'left') },
             { field: 'tasks length', stateKey: 'tasks', mutate: (t) => t.tasks.pop() },
             { field: 'tasks status', stateKey: 'tasks', mutate: (t) => (t.tasks[1].status = TaskStatus.Running) },
             { field: 'waypointPath (absent)', stateKey: 'waypoints', mutate: (t) => (t.waypointPath = undefined) },

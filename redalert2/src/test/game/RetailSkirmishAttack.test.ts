@@ -1,6 +1,11 @@
 import '@/game/gameobject/trait/HarvesterTrait';
 import { test, expect, afterEach } from 'bun:test';
 import { isRetailAiHouse } from '@/game/house/isRetailAiHouse';
+import { DeployIntoTask } from '@/game/gameobject/task/morph/DeployIntoTask';
+import type { Building } from '@/game/gameobject/Building';
+import type { Vehicle } from '@/game/gameobject/Vehicle';
+import { TurnTask } from '@/game/gameobject/task/TurnTask';
+import { BuildStatus } from '@/game/gameobject/BuildStatus';
 import { Team } from '@/game/team/Team';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { createHeadlessGame, loadHeadlessEngine, loadMapFile, locateGameRes } from '@/test/support/headlessGame';
@@ -166,3 +171,56 @@ for (const side of ['Americans','Russians','YuriCountry']) {
         expect(contact.length).toBeGreaterThan(0);
     }, 600000);
 }
+
+for (const computer of [true, false]) {
+    test(`yard timing for the ${computer ? 'starting AI' : 'player'} MCV`, async () => {
+        const game = await setup('Americans');
+        const house = game.getCombatants().find(p => p.isAi === computer)!;
+        const mcv = [...house.getOwnedObjectsByType(ObjectType.Vehicle)].find(u => u.name === 'AMCV') as Vehicle;
+        if (computer) {
+            expect(mcv.unitOrderTrait.getTasks()[0]).toBeInstanceOf(DeployIntoTask);
+        } else {
+            while (game.currentTick < 100) game.update();
+            mcv.direction = 0;
+            mcv.unitOrderTrait.addTask(new DeployIntoTask(game));
+        }
+        const start = game.currentTick;
+        while (game.currentTick < start + 55) {
+            game.update();
+            const yard = [...house.buildings].find(b => b.name === 'GACNST') as Building | undefined;
+            const elapsed = game.currentTick - start;
+            if (elapsed < 26) expect(yard).toBeUndefined();
+            else {
+                expect(yard?.buildStatus).toBe(elapsed === 55 ? BuildStatus.Ready : BuildStatus.BuildUp);
+                expect(yard!.getBuildupElapsed(game.rules.general.buildupTime)).toBeGreaterThanOrEqual(0);
+            }
+        }
+    });
+}
+
+test('restoring a turn preserves the hash through deployment', async () => {
+    const game = await setup('Americans');
+    while (game.currentTick < 12) game.update();
+    const house = game.getCombatants().find(p => p.isAi)!;
+    const mcv = house.getOwnedObjectsByType(ObjectType.Vehicle)[0] as Vehicle;
+    const deploy = mcv.unitOrderTrait.getTasks()[0];
+    const turn = deploy.children![0];
+    expect(turn).toBeInstanceOf(TurnTask);
+    const hash = game.getHash();
+    deploy.children![0] = new TurnTask(180);
+    expect(game.getHash()).not.toBe(hash);
+    deploy.children![0] = turn;
+    const snapshot = encode(game);
+    function finish() {
+        const hashes = [game.getHash()];
+        while (game.currentTick < 55) {
+            game.update();
+            hashes.push(game.getHash());
+        }
+        return hashes;
+    }
+    const expected = finish();
+    restore(game, snapshot);
+    expect(finish()).toEqual(expected);
+
+});

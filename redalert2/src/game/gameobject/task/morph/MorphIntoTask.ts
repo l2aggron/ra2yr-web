@@ -93,6 +93,8 @@ export class MorphIntoTask extends Task {
             this.game.unspawnObject(unit);
             unit.dispose();
             [newObject] = constructionWorker.placeAt(this.morphInto.name, tile);
+            // Vehicle deployment (0x7393C0) takes one tick longer than sidebar placement.
+            newObject.startBuildup(this.game, 1);
             newObject.healthTrait.health = unit.healthTrait.health;
             if (!this.game.isCampaign && morphTarget.constructionYard) this.game.houseProduction?.yardDeployed(newObject);
             unit.slaveMinerTrait?.handOver(newObject, this.game);

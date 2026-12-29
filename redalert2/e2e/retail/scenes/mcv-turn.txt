@@ -1,0 +1,77 @@
+# How long a hull turns before an MCV becomes a yard (yr-port 5.20). Hull facing +0x388: desired, +4 start, +8 the frame of
+# the turn, +0x10 its length. The deploy facing is 0x80. p*: the player's MCVs, sent by the Unload mission at F20.
+# c*: MCVs of a Brutal computer, which send themselves. The names carry the facing of the start in hex.
+seed 12345
+ini Skirmish Slot01 4,0,-2
+ini Skirmish GameSpeed 0
+ini Skirmish SuperWeaponsAllowed yes
+ini Skirmish CratesAppear no
+limit 900
+only
+field since 0xC0 4
+field queued 0xB4 4
+field status 0xBC 4
+field desired 0x388 2
+field start 0x38C 2
+field turnat 0x390 4
+field turnfor 0x398 4
+field rot 0x39C 2
+field deploying 0x68C 1
+at 10 create p00 AMCV 0 56 24
+at 10 byte p00 0x389 0x0
+at 10 byte p00 0x38d 0x0
+at 20 mission p00 16
+at 10 create p20 AMCV 0 62 24
+at 10 byte p20 0x389 0x20
+at 10 byte p20 0x38d 0x20
+at 20 mission p20 16
+at 10 create p40 AMCV 0 68 24
+at 10 byte p40 0x389 0x40
+at 10 byte p40 0x38d 0x40
+at 20 mission p40 16
+at 10 create p60 AMCV 0 74 24
+at 10 byte p60 0x389 0x60
+at 10 byte p60 0x38d 0x60
+at 20 mission p60 16
+at 10 create p80 AMCV 0 56 30
+at 10 byte p80 0x389 0x80
+at 10 byte p80 0x38d 0x80
+at 20 mission p80 16
+at 10 create pC0 AMCV 0 62 30
+at 10 byte pC0 0x389 0xc0
+at 10 byte pC0 0x38d 0xc0
+at 20 mission pC0 16
+at 10 create p7D AMCV 0 68 30
+at 10 byte p7D 0x389 0x7d
+at 10 byte p7D 0x38d 0x7d
+at 20 mission p7D 16
+at 10 create pA3 AMCV 0 74 30
+at 10 byte pA3 0x389 0xa3
+at 10 byte pA3 0x38d 0xa3
+at 20 mission pA3 16
+at 160 create c00 AMCV 1 56 36
+at 160 byte c00 0x389 0x0
+at 160 byte c00 0x38d 0x0
+at 160 create c20 AMCV 1 62 36
+at 160 byte c20 0x389 0x20
+at 160 byte c20 0x38d 0x20
+at 160 create c40 AMCV 1 68 36
+at 160 byte c40 0x389 0x40
+at 160 byte c40 0x38d 0x40
+at 160 create c60 AMCV 1 74 36
+at 160 byte c60 0x389 0x60
+at 160 byte c60 0x38d 0x60
+at 160 create c80 AMCV 1 56 42
+at 160 byte c80 0x389 0x80
+at 160 byte c80 0x38d 0x80
+at 160 create cC0 AMCV 1 62 42
+at 160 byte cC0 0x389 0xc0
+at 160 byte cC0 0x38d 0xc0
+at 160 create c7D AMCV 1 68 42
+at 160 byte c7D 0x389 0x7d
+at 160 byte c7D 0x38d 0x7d
+at 160 create cA3 AMCV 1 74 42
+at 160 byte cA3 0x389 0xa3
+at 160 byte cA3 0x38d 0xa3
+dump 0 260 1
+end 260

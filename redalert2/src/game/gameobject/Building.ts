@@ -272,6 +272,10 @@ export class Building extends Techno {
         this.attackTrait?.setDisabled(this.buildStatus !== BuildStatus.Ready ||
             (!!this.poweredTrait && !this.poweredTrait.isPoweredOn()), DisableReason.BuildingState);
     }
+    startBuildup(context: any, extraTicks = 0): void {
+        const ticks = Math.max(0, this.getBuildupTicks(context.rules.general.buildupTime) - 1);
+        this.unitOrderTrait.addTask(new WaitForBuildUpTask(ticks + extraTicks, context));
+    }
     getBuildupTicks(buildupTimeMinutes: number): number {
         return buildupTicks(buildupFrames(this.art, !!this.gateTrait), buildupTimeMinutes);
     }
@@ -279,7 +283,7 @@ export class Building extends Techno {
     getBuildupElapsed(buildupTimeMinutes: number): number {
         const task = this.unitOrderTrait.getCurrentTask();
         const wait = task instanceof WaitForBuildUpTask ? task.children[0] : undefined;
-        return wait instanceof WaitTicksTask ? this.getBuildupTicks(buildupTimeMinutes) - 1 - wait.ticksLeft : 0;
+        return wait instanceof WaitTicksTask ? Math.max(0, this.getBuildupTicks(buildupTimeMinutes) - 1 - wait.ticksLeft) : 0;
     }
     /** A sold yard leaves at stage 23 of its strip (UndeploysInto and no archive target, gamemd.exe.c:68858). */
     getSaleTicks(buildupTimeMinutes: number): number {
@@ -292,7 +296,7 @@ export class Building extends Techno {
     update(context: any): void {
         if (this.buildStatus === BuildStatus.BuildUp &&
             !this.unitOrderTrait.hasTasks()) {
-            this.unitOrderTrait.addTask(new WaitForBuildUpTask(Math.max(0, this.getBuildupTicks(context.rules.general.buildupTime) - 1), context));
+            this.startBuildup(context);
         }
         this.updateAttackState();
         super.update(context);

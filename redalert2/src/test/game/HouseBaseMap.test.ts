@@ -42,6 +42,8 @@ test('3.4c AC-19..21 all01umd sells the old device and waits for the new one to 
         expect(fired.has('0B8A090C')).toBe(true);
         for (let i = 0; i < 100; i++) advance();
         expect([...house.buildings].some((b: any) => b.name === 'YAPPET')).toBe(false);
+        // A soldier who wanders over the site holds the finished device back until he leaves.
+        for (let i = 0; i < 400 && ![...house.buildings].some((b: any) => b.name === 'YAPPPT'); i++) advance();
         const device = [...house.buildings].find((b: any) => b.name === 'YAPPPT');
         expect([device?.tile.rx, device?.tile.ry]).toEqual([46, 69]);
         for (let i = 100; i < 1000; i++) advance();

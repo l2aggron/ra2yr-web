@@ -25,4 +25,5 @@
 // 41: retail house AI drives the skirmish seats; the built-in bot state is gone.
 // 42: the pack task remembers that it is a sale.
 // 43: Guard pass and deferred deployment state, team member send ticks.
-export const STATE_VERSION = 43;
+// 44: hull turns remember their initial facing, step and remaining ticks.
+export const STATE_VERSION = 44;

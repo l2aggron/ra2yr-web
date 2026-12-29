@@ -1,3 +1,4 @@
+import { deployGuardMcvs } from './house/mcv';
 import { isRetailAiHouse } from './house/isRetailAiHouse';
 import { BunkerWallsEvent } from '@/game/event/BunkerWallsEvent';
 import { CloakSensorMap } from './player/CloakSensorMap';
@@ -282,6 +283,13 @@ export class Game {
         this.botManager.init(this);
         for (const radar of this.traits.filter(RadarTrait)) radar.startFreeRadar(this);
         this.triggers.init(this);
+        if (!this.isCampaign && this.houseProduction) {
+            for (const house of this.getAllPlayers()) {
+                if (isRetailAiHouse(house, this) && !house.defeated && house.iq >= this.rules.iq.production) {
+                    deployGuardMcvs(this, house, false);
+                }
+            }
+        }
     }
     // Retail MPGameModeClass::AllyTeams (0x5D74A0) allies every pair of
     // non-passive houses whose lobby team is the same, whatever the team id:

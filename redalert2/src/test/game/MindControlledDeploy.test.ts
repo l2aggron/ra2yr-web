@@ -145,7 +145,7 @@ function fakeGame(opts: { mcvRepacks?: boolean } = {}) {
         getConstructionWorker: (owner: any) => ({
             canPlaceAt: () => true,
             placeAt: (name: string) => {
-                const building = fakeTechno(RULES[name], owner);
+                const building = Object.assign(fakeTechno(RULES[name], owner), { startBuildup() {} });
                 placed.push(building);
                 return [building];
             },

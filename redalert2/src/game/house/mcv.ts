@@ -20,7 +20,7 @@ for (const sign of [-1, 1]) {
 }
 for (const x of [-1, -2, -3, -4, 1, 2, 3, 4]) offsets.push([x, 0]);
 
-export function deployGuardMcvs(game: Game, house: Player): void {
+export function deployGuardMcvs(game: Game, house: Player, scatterBlocked = true): void {
     for (const unit of house.getOwnedObjectsByType(ObjectType.Vehicle) as any[]) {
         const yard = unit.rules.deploysInto;
         if (!yard || !game.rules.ai.buildConst.includes(yard) || unit.guardMode || !unit.unitOrderTrait.isIdle()) continue;
@@ -33,7 +33,9 @@ export function deployGuardMcvs(game: Game, house: Player): void {
                 break;
             }
         }
-        if (!destination) queueScatter(game, unit);
+        if (!destination) {
+            if (scatterBlocked) queueScatter(game, unit);
+        }
         else unit.unitOrderTrait.addTask(destination === unit.tile
             ? new DeployIntoTask(game) : new MoveTask(game, destination, false));
     }

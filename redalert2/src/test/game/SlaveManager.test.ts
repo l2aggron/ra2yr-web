@@ -48,7 +48,7 @@ function fixture() {
         changeObjectOwner: (obj: any, to: any) => { obj.owner = to; },
         getUnitSelection: () => ({ isSelected: () => false,
             getOrCreateSelectionModel: () => ({ getControlGroupNumber: () => undefined }) }),
-        getConstructionWorker: () => ({ canPlaceAt: () => !game.refused, placeAt: () => [miner(false)] }),
+        getConstructionWorker: () => ({ canPlaceAt: () => !game.refused, placeAt: () => [Object.assign(miner(false), { startBuildup() {} })] }),
         unspawnObject(obj: any) { obj.isSpawned = false; },
         createUnitForPlayer(r: any) {
             if (r.type === ObjectType.Vehicle) return miner(true);

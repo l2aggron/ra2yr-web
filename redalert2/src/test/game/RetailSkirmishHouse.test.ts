@@ -126,6 +126,8 @@ test('Guard MCV tries the north offsets in retail order before driving', async (
     const { game, ai } = await setup();
     const mcv = ai.getOwnedObjectsByType(ObjectType.Vehicle)[0] as any;
     const { rx, ry } = mcv.tile;
+    // The start gives the order before the first tick; the pass under test needs an idle MCV.
+    mcv.unitOrderTrait.cancelAllTasks();
     const worker = game.getConstructionWorker(ai);
     const checks: number[][] = [];
     const placement = spyOn(worker, 'canPlaceAt').mockImplementation((_name, cell) => {
@@ -165,6 +167,8 @@ test('quiet retail house is hashed and stays idle through deployment', async () 
     restore(fresh.game, saved);
     expect(fresh.ai.quietAi).toBeTrue();
     fresh.game.dispose();
+    // The start gave its order before the house became quiet.
+    for (const unit of ai.getOwnedObjectsByType(ObjectType.Vehicle) as any[]) unit.unitOrderTrait.cancelAllTasks();
     game.aiTriggers!.state(ai).left = 1;
     for (let i = 0; i < 400; i++) game.update();
     expect(ai.buildings.size).toBe(0);
