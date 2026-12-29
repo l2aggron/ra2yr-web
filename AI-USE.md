@@ -38,7 +38,7 @@ across 35 files.
 
 ## GPT-5.6 Sol
 
-The skirmish AI up to 0.7.1. Since 0.8.0 it is the separate opponent Supalosa in the lobby.
+The skirmish AI up to 0.7.1. Since 0.8.0 the lobby no longer offers it; its code is still in the tree.
 
 Supalosa's Chrono Divide bot was the starting point, and the model extended it: the
 retail `aimd.ini` as the attack-team library, a superweapon officer, and personality

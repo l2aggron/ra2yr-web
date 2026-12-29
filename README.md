@@ -90,9 +90,9 @@ this project from the decompile, and it uses the attack teams of your own `aimd.
 
 It follows retail in its weak points too. The changelog lists them.
 
-**Supalosa (Easy), (Normal) and (Brutal)** are a second family of opponents, an extended version of
-[Supalosa's Chrono Divide bot](https://github.com/Supalosa/supalosa-chronodivide-bot). Up to 0.7.1 it
-was the only one. **Custom** takes a bot of your own.
+**Custom** takes a bot of your own. Up to 0.7.1 the opponents were an extended version of
+[Supalosa's Chrono Divide bot](https://github.com/Supalosa/supalosa-chronodivide-bot). Its code is still
+in the tree, but the lobby does not offer it.
 
 ## How fidelity is checked
 
@@ -127,7 +127,7 @@ No retail code and no whole retail file is in the current tree. Unit tests quote
 |---|---|
 | `redalert2/` | the game: Bun, Vite, React, Three.js |
 | `redalert2/src/game/` | the simulation; `house/` and `team/` hold the computer opponents, `trigger/` the mission scripts |
-| `redalert2/src/game/ai/thirdpartbot/` | the Supalosa bot (`builtIn/`) and the loader for a bot of your own |
+| `redalert2/src/game/ai/thirdpartbot/` | the loader for a bot of your own, and the bot of 0.7.1 (`builtIn/`, not offered in the lobby) |
 | `redalert2/src/network/lan/` | network matches between browsers |
 | `redalert2/signalling/` | the small server that pairs two players by a room code |
 | `redalert2/e2e/` | scripted scenes in the running game, and the tools that observe retail |

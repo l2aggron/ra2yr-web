@@ -5,7 +5,7 @@ incorporated, with its licence and copyright as published by its author. Where a
 component declares no licence, that is stated plainly rather than guessed at.
 
 The base project dates its own modifications **2 August 2026**. This fork's
-modifications are dated **1 September to 28 December 2026**. They are the commits after
+modifications are dated **1 September to 30 December 2026**. They are the commits after
 `991945d`; reproduce the exact set with `git diff 991945d HEAD --stat`.
 
 ---
@@ -26,10 +26,10 @@ licensor who states the rights are someone else's cannot make it operative. This
 is documented rather than resolved. If Alexandru Ciucă objects, this repository
 comes down.
 
-## The Supalosa opponent — `redalert2/src/game/ai/thirdpartbot/builtIn/**`
+## The Supalosa bot — `redalert2/src/game/ai/thirdpartbot/builtIn/**`
 
 Derived from [Supalosa's Chrono Divide bot](https://github.com/Supalosa/supalosa-chronodivide-bot).
-Up to 0.7.1 it was the only skirmish AI. Since 0.8.0 it is a separate opponent in the lobby.
+Up to 0.7.1 it was the only skirmish AI. Since 0.8.0 the lobby does not offer it, but the code still ships.
 
 Licensed **MIT**, Copyright (c) 2022-2026 Supalosa and contributors. The author added the
 licence on 1 December 2026 (upstream commit `39b987b`). The bot source under that commit is

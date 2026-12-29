@@ -109,7 +109,7 @@ The longest entries, with retail addresses and measurements, are in
 
 - **A save stores the state of the game instead of a replay of it.** This covers
   campaign missions and skirmishes against Easy, Normal and Brutal opponents. A skirmish
-  with a Custom seat or a Supalosa opponent still saves a replay.
+  with a Custom seat still saves a replay.
 - **Each mission leaves a save at its start.** It survives a new build.
 - **A save is checked before the running game is left.** A damaged or incompatible file
   is refused with a message.
@@ -280,8 +280,8 @@ The longest entries, with retail addresses and measurements, are in
 
 - **Easy, Normal and Brutal seats play by the AI of the retail game.** The Training
   Dummy stays.
-- **The bot of 0.7.1 is a separate opponent.** Pick Supalosa (Easy), (Normal) or (Brutal)
-  in the lobby. A match against it saves a replay.
+- **The bot of 0.7.1 is no longer in the lobby.** It was based on Supalosa's Chrono Divide
+  bot. Its code stays in the tree.
 - **You can still upload your own bot for a Custom seat.** Without an uploaded bot the
   seat is a Training Dummy.
 - **The base follows a plan.** When its MCV deploys, the opponent lists the buildings of

@@ -44,16 +44,14 @@ test('AC-9 a LAN room carries the id of the seat to its peers', () => {
     expect(create(received.gameOpts.aiPlayers[1].customBotId)).toBeInstanceOf(BuiltInBotAdapter);
 });
 
-test('AC-8 AC-13 lobby order and protected built-in ids with and without uploads', () => {
+test('AC-13 the lobby offers no Supalosa seat; built-in ids are protected with and without uploads', () => {
     const previous = BotRegistry.getInstance();
     (BotRegistry as any).instance = undefined;
     try {
         const registry = BotRegistry.getInstance();
         const names = (): Map<string, string> => (PregameController.prototype as any).buildAvailableAiNames();
         const initial = ['Normal', 'Easy', 'Brutal', 'Medium'];
-        const keys = ids.map(id => 'Custom:' + id);
-        expect([...names().keys()]).toEqual([...initial, 'Custom', ...keys]);
-        expect(keys.map(key => names().get(key))).toEqual(levels.map(level => 'Supalosa (' + level + ')'));
+        expect([...names().keys()]).toEqual([...initial, 'Custom']);
         expect(registry.getUploadedBots()).toEqual([]);
         expect(create()).toBeInstanceOf(DummyBot);
         const upload = { id: ids[0], displayName: 'Upload', version: '1', author: 'user', factory: () => ({}) as any };
@@ -66,7 +64,7 @@ test('AC-8 AC-13 lobby order and protected built-in ids with and without uploads
         expect(registry.serializeUploadedBots()).toBe('[]');
         registry.registerWithSource({ ...upload, id: 'user' }, 'source', 'bot.ts');
         expect(create()).toBeInstanceOf(ThirdPartyBotAdapter);
-        expect([...names().keys()]).toEqual([...initial, 'Custom:user', ...keys]);
+        expect([...names().keys()]).toEqual([...initial, 'Custom:user']);
         expect(JSON.parse(registry.serializeUploadedBots()).map((b: { id: string }) => b.id)).toEqual(['user']);
     } finally {
         (BotRegistry as any).instance = previous;
