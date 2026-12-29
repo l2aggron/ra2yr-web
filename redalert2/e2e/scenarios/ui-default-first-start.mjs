@@ -33,10 +33,7 @@ export async function run({ launch, config, expect }) {
                     const splash = [...rootEl.children].find(el =>
                         el.style.position === 'relative' && el.style.backgroundPosition === '50% 50%'
                     )?.getBoundingClientRect();
-                    // The outermost element narrower than the page is the dialog.
-                    let panel = node;
-                    while (panel.parentElement && panel.parentElement.id !== 'ra2web-root' && panel.parentElement.getBoundingClientRect().width < root.width - 2) panel = panel.parentElement;
-                    const box = panel.getBoundingClientRect();
+                    const box = node.closest('.message-box').getBoundingClientRect();
                     const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
                     return {
                         splash: splash && [splash.left, splash.top, splash.right, splash.bottom],
@@ -50,11 +47,13 @@ export async function run({ launch, config, expect }) {
                     };
                 });
             }
-            for (const [width, height] of [[1920, 1080], [3840, 2160], [640, 480]]) {
+            const fresh = {};
+            for (const [width, height] of [[1920, 1080], [3840, 2160], [640, 480], [1350, 669]]) {
                 await resizeDevice(page, width, height);
                 await page.goto(pageUrl('?edition=yr'));
                 await browse.waitFor({ timeout: 60_000 });
                 const state = await measure();
+                fresh[width] = state.dialog;
                 const ac = width < 800 ? 'AC-20' : 'AC-17';
                 expect(state.inside && state.centred && state.whole && state.fills && state.clickable, `${ac} the folder dialog is whole and clickable at ${width}`, state);
                 await page.screenshot({ path: path.join(config.outDir, `ui-default-first-start-${width}.png`) });
@@ -68,6 +67,8 @@ export async function run({ launch, config, expect }) {
                 const state = await measure();
                 expect(state.inside && state.centred && state.whole && state.clickable,
                     `import-dialog-not-relaid AC-1 the folder dialog stays centred, whole and clickable at ${width}x${height}`, state);
+                expect(state.dialog.every((edge, i) => Math.abs(edge - fresh[width][i]) <= 1),
+                    `import-dialog-not-relaid AC-1 the folder dialog stands where a fresh start puts it at ${width}x${height}`, { dialog: state.dialog, fresh: fresh[width] });
                 expect(!!state.splash && state.splash.every((edge, i) => Math.abs(edge - state.root[i]) <= 1),
                     `import-dialog-not-relaid AC-2 the splash covers the root at ${width}x${height}`, state);
                 await page.screenshot({ path: path.join(config.outDir, `ui-default-first-start-resize-${width}.png`) });
