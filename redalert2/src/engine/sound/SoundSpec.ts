@@ -1,3 +1,4 @@
+import { clamp, getRandomInt } from "../../util/math";
 import { SoundControl, SoundPriority, SoundType } from "./SoundSpecs";
 interface MinMaxPair {
     min: number;
@@ -10,6 +11,10 @@ interface SoundDefaults {
     limit: number;
     type: SoundType[];
     priority: SoundPriority;
+}
+/** One start of a sound loses 0 to VShift percent of its volume (retail 0x4055C0, 0x4054A0). */
+export function rollVolumeShift(spec: { vShift?: number }): number {
+    return 1 - getRandomInt(0, spec.vShift ?? 0) / 100;
 }
 export class SoundSpec {
     name!: string;
@@ -24,7 +29,7 @@ export class SoundSpec {
     loop?: number;
     range!: number;
     minVolume!: number;
-    vShift?: MinMaxPair;
+    vShift?: number;
     attack?: number;
     decay?: number;
     read(section: any, defaults: SoundDefaults): SoundSpec {
@@ -54,7 +59,7 @@ export class SoundSpec {
         this.loop = section.getNumber("Loop");
         this.range = range;
         this.minVolume = section.getDouble("MinVolume", defaults.minVolume);
-        this.vShift = this.createMinMaxPair(section.getNumberArray(section.has("Vshift") ? "Vshift" : "VShift", /\s+/, []));
+        this.vShift = clamp(section.getNumber(section.has("Vshift") ? "Vshift" : "VShift", 0), 0, 100);
         this.attack = section.getNumber("Attack");
         this.decay = section.getNumber("Decay");
         return this;

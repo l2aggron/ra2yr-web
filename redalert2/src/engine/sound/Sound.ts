@@ -1,6 +1,7 @@
 import { ChannelType } from "./ChannelType";
 import { SoundKey } from "./SoundKey";
 import { SoundSpecs, SoundControl } from "./SoundSpecs";
+import { rollVolumeShift } from "./SoundSpec";
 import { getRandomInt } from "../../util/math";
 import { isNotNullOrUndefined } from "../../util/typeGuard";
 interface AudioVisualRules {
@@ -26,6 +27,7 @@ interface SoundSpec {
         min: number;
         max: number;
     };
+    vShift?: number;
     attack?: number;
     decay?: number;
 }
@@ -118,7 +120,7 @@ export class Sound {
             const loops = spec.control.has(SoundControl.Loop)
                 ? spec.loop || Number.POSITIVE_INFINITY
                 : 0;
-            return this.playWithOptions(spec, channel, spec.volume / 100, 0, spec.limit, loops);
+            return this.playWithOptions(spec, channel, spec.volume / 100 * rollVolumeShift(spec), 0, spec.limit, loops);
         }
     }
     private playWithOptions(spec: SoundSpec, channel: ChannelType, volume: number, pan: number, limit: number, loops: number): PlaybackHandle | undefined {

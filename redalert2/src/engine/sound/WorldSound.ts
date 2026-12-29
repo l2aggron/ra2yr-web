@@ -1,7 +1,8 @@
 import { SoundKey } from "./SoundKey";
 import { ChannelType } from "./ChannelType";
 import { SoundSpecs, SoundType, SoundControl } from "./SoundSpecs";
-import { clamp, getRandomInt } from "../../util/math";
+import { rollVolumeShift } from "./SoundSpec";
+import { clamp } from "../../util/math";
 import { rectEquals } from "../../util/geometry";
 import { ShroudType } from "../../game/map/MapShroud";
 import { Coords } from "../../game/Coords";
@@ -26,10 +27,7 @@ interface SoundSpec {
     limit: number;
     loop?: number;
     range: number;
-    vShift?: {
-        min: number;
-        max: number;
-    };
+    vShift?: number;
 }
 interface PlaybackHandle {
     isPlaying(): boolean;
@@ -306,6 +304,7 @@ export class WorldSound {
         if (isLoop && loopGain !== undefined) {
             gain = loopGain;
         }
+        gain *= rollVolumeShift(spec);
         let { volume, pan } = this.computeVolumeAndPan(spec, worldPos, player, gain);
         let limit = spec.limit;
         if (isLoop && spec.limit) {
@@ -374,9 +373,6 @@ export class WorldSound {
                     volume = 0;
                 }
                 else {
-                    if (spec.vShift) {
-                        volume *= getRandomInt(spec.vShift.min, spec.vShift.max) / 100;
-                    }
                     volume *= 1 - Math.min(1, (tileDistance / maxRange) ** 2);
                 }
             }
