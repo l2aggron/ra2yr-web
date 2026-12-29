@@ -45,6 +45,7 @@ export async function run({ launch, config, expect }) {
                         inside: box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight,
                         centred: Math.abs((box.left + box.right) / 2 - innerWidth / 2) < 3,
                         whole: root.left >= -0.5 && root.top >= -0.5 && root.right <= innerWidth + 0.5 && root.bottom <= innerHeight + 0.5,
+                        fills: Math.abs(root.width - innerWidth) < 4 && Math.abs(root.height - innerHeight) < 4,
                         clickable: node === hit || node.contains(hit),
                     };
                 });
@@ -55,7 +56,7 @@ export async function run({ launch, config, expect }) {
                 await browse.waitFor({ timeout: 60_000 });
                 const state = await measure();
                 const ac = width < 800 ? 'AC-20' : 'AC-17';
-                expect(state.inside && state.centred && state.whole && state.clickable, `${ac} the folder dialog is whole and clickable at ${width}`, state);
+                expect(state.inside && state.centred && state.whole && state.fills && state.clickable, `${ac} the folder dialog is whole and clickable at ${width}`, state);
                 await page.screenshot({ path: path.join(config.outDir, `ui-default-first-start-${width}.png`) });
             }
             for (const [width, height] of [[1920, 1080], [640, 480], [1350, 669]]) {
