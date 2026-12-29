@@ -1,5 +1,5 @@
 {
-  "version": 42,
+  "version": 43,
   "fingerprint": {
     "AbsorbIntoBuildingTask": "11d7c68279431989549d4698",
     "AbsorbTrait": "81b0ba0b104b6f88720faa64",
@@ -171,7 +171,7 @@
     "ForceShieldEffect": "da98af2b40a95eefd39fc81e",
     "FreeUnitTrait": "d21a4f62ede73a73dc749798",
     "FullPowerCondition": "9568c5d532a4cda9374b5d7a",
-    "Game": "515c74d3f85ae81b2def6848",
+    "Game": "2c396d4cdd921abe43a57990",
     "GameApi": "d960c3f6970ed5da9bbc2dab",
     "GameEventBus": "767e0098ce38872aae5d9cf7",
     "GameMap": "6e1defbfffc8b310d277b1bc",
@@ -201,7 +201,7 @@
     "HospitalTrait": "849c9003a456f3e1f4aaa74a",
     "HouseAngerTrait": "9ea257a1070b3bf000fdd8b9",
     "HouseFactory": "b064bca3ac5f30f57b71f197",
-    "HouseProduction": "8c849da0a6bf59fa55834e7c",
+    "HouseProduction": "c0adcb8dbd848788a4228994",
     "HouseSelfHealTrait": "92ad9dfcb971a3c4b23c6eb5",
     "HoverBobTrait": "419d97520e57dc2b14826eec",
     "HoverHeading": "b79d1601c029fdbb91031d6f",
@@ -409,7 +409,7 @@
     "TaskForce": "9daaec95db0ca17f63d664f7",
     "TaskGroup": "d6897b703db5578eb15b07b3",
     "TaskRunner": "589d8a27aca7f0404b9862cf",
-    "Team": "714ccb6f556e2c2e7ecde76d",
+    "Team": "635c77f2e3fd9b74109bc567",
     "TeamData": "7d1d6602d25a691097027d2d",
     "TeamLeavesMapCondition": "2f6675b8ee409b7ab76983ea",
     "TeamType": "db6e3a915ad32eee8e4f7163",

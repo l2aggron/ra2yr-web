@@ -13,7 +13,7 @@ import { FactoryStatus } from "@/game/gameobject/trait/FactoryTrait";
 import { FactoryType, type TechnoRules } from "@/game/rules/TechnoRules";
 import type { Vehicle } from "@/game/gameobject/Vehicle";
 import { queueScatter } from "@/game/gameobject/unit/scatterContent";
-import { canScatterForPlacement, coordsOf, distance3, canBeRecruited, isInLimbo, missionOf, type TeamMember } from "@/game/team/Team";
+import { canScatterForPlacement, coordsOf, distance3, canBeRecruited, isInLimbo, isLive, missionOf, type TeamMember } from "@/game/team/Team";
 import { ProductionTrait } from "@/game/trait/ProductionTrait";
 import { computerCanBuild } from "./computerCanBuild";
 import { UnitDeployUndeployEvent } from '../event/UnitDeployUndeployEvent';
@@ -67,7 +67,7 @@ type Economy = ReturnType<HouseProduction['economy']>;
 
 export class HouseProduction {
     private readonly states = new Map<Player, {
-        mode: number; aiMode: number; repairUntil: number; navalAllowed: boolean; guards: Map<number,number>;
+        mode: number; aiMode: number; repairUntil: number; navalAllowed: boolean; guards: Map<number, { since: number; next: number; stopping: boolean }>;
     }>();
 
     state(house: Player) {
@@ -260,14 +260,39 @@ export class HouseProduction {
         const state = this.state(house);
         const now = this.game.currentTick;
         const delay = this.game.rules.general.aiAutoDeployFrameDelay[house.difficultyIndex];
-        const next = new Map<number,number>();
+        // Stock .030 is float32. The x87 chop gives 26 and the timer adds one frame.
+        const period = Math.trunc(this.game.rules.missionControl(Mission.Guard).rate * 900) + 1;
+        const next: typeof state.guards = new Map();
+        // ceiling: retail draws for every infantryman on Guard. We draw only for
+        // deployable guards in house order. The random streams already differ.
         for (const u of house.getOwnedObjectsByType(ObjectType.Infantry) as any[]) {
             const r = u.rules;
             if (!u.deployerTrait || !r.deployer || !r.deployFire || r.undeployDelay >= 0 || r.immuneToRadiation ||
-                missionOf(u) !== Mission.Guard || u.isMoving || u.deployerTrait.isDeployed()) continue;
-            const since = state.guards.get(u.id) ?? now;
-            next.set(u.id,since);
-            if (u.team || since+delay >= now || (u.guardArea?.tile && u.guardArea.tile !== u.tile)) continue;
+                u.deployerTrait.isDeployed()) continue;
+            // A cancelled move walks on to its cell. Retail's man has Guard from the cancel on (+0xC0).
+            const tasks = u.unitOrderTrait.getTasks();
+            const halting = tasks.length > 0 && !u.guardMode &&
+                tasks.every((t: any) => t.getMission() === Mission.Move && !isLive(t));
+            if (!halting && missionOf(u) !== Mission.Guard) continue;
+            const moving = halting || u.isMoving;
+            const guard = state.guards.get(u.id) ?? { since: now, next: now, stopping: false };
+            next.set(u.id, guard);
+            const pass = now >= guard.next;
+            if (pass) guard.next = now + period + this.game.generateRandomInt(0, 2);
+            if (u.team) continue;
+            if (guard.stopping) {
+                // +0x6E4: deploy on arrival even between Guard passes.
+                if (moving) continue;
+                guard.stopping = false;
+            } else {
+                if (!pass || guard.since + delay >= now || (u.guardArea?.tile && u.guardArea.tile !== u.tile)) continue;
+                if (moving) {
+                    u.unitOrderTrait.clearOrders();
+                    u.unitOrderTrait.cancelAllTasks();
+                    guard.stopping = true;
+                    continue;
+                }
+            }
             u.deployerTrait.toggleDeployed();
             if (u.deployerTrait.isDeployed())
                 this.game.events.dispatch(new UnitDeployUndeployEvent(u, 'deploy'));
@@ -692,7 +717,7 @@ export class HouseProduction {
     private economyState(house: Player): number[] {
         const s = this.states.get(house);
         return [s?.mode ?? 0,s?.aiMode ?? 0,s?.repairUntil ?? -1,Number(s?.navalAllowed ?? true),
-            s?.guards.size ?? 0,...[...s?.guards ?? []].flat()];
+            s?.guards.size ?? 0,...[...s?.guards ?? []].flatMap(([id,g]) => [id,g.since,g.next,g.stopping ? 1 : 0])];
     }
 
     debugState() {

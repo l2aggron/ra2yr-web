@@ -11,6 +11,7 @@ import { createTeam, type Team, type TeamGame, type TeamHouse, type TeamMember }
 import { ScriptType, TaskForce, TeamType, type TaskForceEntry } from '@/game/team/TeamTypes';
 import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
 import { ZoneType } from '@/game/gameobject/unit/ZoneType';
+import { AiRules } from '@/game/rules/AiRules';
 import { readMissionControls } from '@/game/rules/MissionControlRules';
 import { Mission } from '@/game/type/Mission';
 import { SpeedType } from '@/game/type/SpeedType';
@@ -385,6 +386,7 @@ export function fakeGame(players: FakeHouse[], f: { isCampaign?: boolean; teamTy
             // Stock rulesmd.ini [General]: Stray=2.0, RelaxedStray=3.0, CloseEnough=2.25 (ReadCoord leptons).
             getLandRules: () => ({ getSpeedModifier: () => 1 }),
             getBuildingNameByIndex: (id) => id === 13 ? 'NAPOWR' : undefined,
+            ai: new AiRules(),
             general: { threatPerOccupant: 10, dissolveUnfilledTeamDelay: 5000, stray: 512, relaxedStray: 768, closeEnoughLeptons: 576 },
             // Stock rulesmd.ini:3161 [IQ] GuardArea=2.
             iq: { guardArea: 2 },

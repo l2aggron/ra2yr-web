@@ -24,6 +24,8 @@ export class AiRules {
     public creditReserve = 1000;
     // [AI] PatrolScan, Rules+0x1150, in minutes.
     public patrolScan = .016;
+    // [AI] PathDelay (asm:1079096), converted from minutes to frames.
+    public pathDelay = 9;
     /**
      * [AI] BuildRefinery, Rules+0x8E4. With Short Game off, retail's defeat
      * check counts the on-map buildings of entry [2] (SPEC-END-16).
@@ -46,6 +48,8 @@ export class AiRules {
         this.buildTech = ini.getArray("BuildTech");
         this.creditReserve = ini.getNumber("CreditReserve", this.creditReserve);
         this.patrolScan = ini.getDouble("PatrolScan", this.patrolScan);
+        // ReadDouble stores .01 just below 9/900.
+        this.pathDelay = Math.round(ini.getDouble("PathDelay", .01) * 900);
         this.compEasyBonus = ini.getBool("CompEasyBonus", this.compEasyBonus);
         return this;
     }

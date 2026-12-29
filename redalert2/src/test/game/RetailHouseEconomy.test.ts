@@ -3,6 +3,7 @@ import { HouseFactory } from '@/game/house/HouseFactory';
 import { GameFactory } from '@/game/GameFactory';
 import type { Building } from '@/game/gameobject/Building';
 import { test, expect, afterEach } from 'bun:test';
+import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { createHeadlessGame, loadHeadlessEngine, loadMapFile, locateGameRes } from '@/test/support/headlessGame';
 import { Rules } from '@/game/rules/Rules';
@@ -314,17 +315,28 @@ for (const [difficulty,delay] of [15,25,100].entries()) test('Guard deployment '
     const u = game.createObject(ObjectType.Infantry,'E1');
     game.changeObjectOwner(u,ai);
     game.spawnObject(u,tile(46,94));
-    hp.deployGuards(ai);
-    Object.assign(game,{currentTick:game.currentTick+delay});
-    hp.deployGuards(ai);
-    expect(u.deployerTrait.isDeployed()).toBe(false);
-    Object.assign(game,{currentTick:game.currentTick+1});
+    const start = game.currentTick;
+    game.generateRandomInt = (lo,hi) => {
+        expect([lo,hi]).toEqual([0,2]);
+        return difficulty;
+    };
+    const period = 27 + difficulty;
+    const pass = (age:number) => {
+        Object.assign(game,{currentTick:start+age});
+        hp.deployGuards(ai);
+    };
+    const due = period * Math.ceil((delay+1)/period);
+    for (let age=0; age<due; age++) {
+        pass(age);
+        expect(u.deployerTrait.isDeployed()).toBe(false);
+    }
     u.team = {};
+    pass(due);
     hp.deployGuards(ai);
     expect(u.deployerTrait.isDeployed()).toBe(false);
     u.team = undefined;
     u.guardArea = {tile:tile(47,94)};
-    hp.deployGuards(ai);
+    pass(due+period);
     expect(u.deployerTrait.isDeployed()).toBe(false);
     u.guardArea = {tile:u.tile};
     const original = u.rules;
@@ -335,11 +347,45 @@ for (const [difficulty,delay] of [15,25,100].entries()) test('Guard deployment '
         Object.assign(original, {deployFire:true,deployer:true,undeployDelay:-1,immuneToRadiation:false});
     }
     hp.deployGuards(ai);
-    Object.assign(game,{currentTick:game.currentTick+delay+1});
-    hp.deployGuards(ai);
+    for (let age=1; age<due; age++) {
+        pass(due+period+age);
+        expect(u.deployerTrait.isDeployed()).toBe(false);
+    }
+    pass(2*due+period);
     expect(u.deployerTrait.isDeployed()).toBe(true);
     hp.deployGuards(ai);
     expect(u.deployerTrait.isDeployed()).toBe(true);
+});
+
+test('AC-18 a real cancelled walk is on Guard at once and deploys where it ends', async () => {
+    const {game,ai,hp,tile} = await scene();
+    Object.assign(ai,{difficultyIndex:0});
+    const u = game.createObject(ObjectType.Infantry,'E1');
+    game.changeObjectOwner(u,ai);
+    game.spawnObject(u,tile(46,94));
+    const orders = u.unitOrderTrait;
+    orders.addTask(new MoveTask(game,tile(46,100),false));
+    const step = () => {
+        Object.assign(game,{currentTick:game.currentTick+1});
+        u.update(game);
+        hp.deployGuards(ai);
+    };
+    for (let i=0; i<10; i++) step();
+    expect(u.isMoving).toBe(true);
+    expect(hp.state(ai).guards.has(u.id)).toBe(false);
+    orders.cancelAllTasks();
+    hp.deployGuards(ai);
+    const guard = hp.state(ai).guards.get(u.id)!;
+    expect(guard.since).toBe(game.currentTick);
+    guard.since -= 100;
+    guard.next = game.currentTick+1;
+    step();
+    expect([u.isMoving,guard.stopping,u.deployerTrait.isDeployed()]).toEqual([true,true,false]);
+    let ticks = 0;
+    while (!u.deployerTrait.isDeployed() && ticks++ < 60) step();
+    expect(u.deployerTrait.isDeployed()).toBe(true);
+    expect(u.isMoving).toBe(false);
+    expect(ticks).toBeLessThan(27);
 });
 
 for (const teams of [false, true]) test('computer teams at tick zero survive deployment and defeat, team D ' + teams, async () => {

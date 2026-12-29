@@ -1,3 +1,5 @@
+import { ObjectType } from '@/engine/type/ObjectType';
+import { createTeam } from '@/game/team/Team';
 import '@/game/GameFactory';
 import { listSlots, loadSlot } from '@/gui/save/SaveActions';
 import { SaveStorage } from '@/gui/save/SaveStorage';
@@ -390,6 +392,38 @@ test.skipIf(!res.dir)('house edge AC-6 every passenger lands within ParadropRadi
             }
         }
         expect(landed.size).toBe(6);
+    } finally {
+        match.dispose();
+    }
+});
+
+test.skipIf(!res.dir)('AC-21 Guard pass and gather timers survive restore', async () => {
+    const match = await start(await loadHeadlessEngine(res.dir!));
+    try {
+        const { game } = match;
+        const ai = game.getCombatants().find(p => p.isAi)!;
+        const hp = game.houseProduction!;
+        const tiles = game.map.tiles.getAll().filter(t => game.map.isWithinBounds(t) &&
+            game.map.terrain.getPassableSpeed(t,SpeedType.Foot,false,false) && !game.map.getGroundObjectsOnTile(t).length);
+        const guard = game.createUnitForPlayer(game.rules.getObject('E1',ObjectType.Infantry),ai);
+        game.spawnObject(guard,tiles[0]);
+        hp.deployGuards(ai);
+        const type = game.teamData!.teamTypes.find(t => t.taskForce?.entries.some(e => e.typeName === 'E1'))!;
+        const team = createTeam(game,type,ai,true)!;
+        const walker = game.createUnitForPlayer(game.rules.getObject('E1',ObjectType.Infantry),ai);
+        game.spawnObject(walker,tiles[1]);
+        expect(team.addMember(walker)).toBe(true);
+        team.sendTo(walker,tiles[10],false);
+        const wait = hp.state(ai).guards.get(guard.id)!;
+        const hash = game.getHash();
+        const snapshot = encode(game);
+        wait.next++;
+        expect(game.getHash()).not.toBe(hash);
+        wait.next--;
+        team.sentAt.delete(walker.id);
+        expect(game.getHash()).not.toBe(hash);
+        restore(game,snapshot);
+        expect(game.getHash()).toBe(hash);
     } finally {
         match.dispose();
     }

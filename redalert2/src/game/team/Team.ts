@@ -306,7 +306,7 @@ export interface TeamGame {
         getCountryNames(): string[];
         /** `[IQ] GuardArea`, Rules+0x1440 (SPEC-TEAM-79). */
         iq: { guardArea: number };
-        ai: { patrolScan: number };
+        ai: { patrolScan: number; pathDelay: number };
         /** GetMissionControl 0x5B3A00: the [MissionControl] record of a mission (SPEC-TEAM-67, -79). */
         missionControl(mission: Mission): { noThreat: boolean; recruitable: boolean; zombie: boolean; paralyzed: boolean };
     };
@@ -828,6 +828,7 @@ export class Team {
     cursor = -1;
     /** +0x54 and the FootClass+0x5D8 links: the member list, head first. */
     readonly members: TeamMember[] = [];
+    readonly sentAt = new Map<number, number>();
     /** The team object was deleted (the port keeps the JS object; retail frees it). */
     isDestroyed = false;
 
@@ -1088,6 +1089,7 @@ export class Team {
         }
         const index = this.members.indexOf(obj);
         if (index !== -1) {
+            this.sentAt.delete(obj.id);
             this.members.splice(index, 1);
             this.total--;
             this.threat = (this.threat - obj.rules.threatPosed) | 0;
@@ -1377,22 +1379,30 @@ export class Team {
      * Stop, then a MoveTask to the tile. `dropTarget` is the SetTarget(0) that the gather of an
      * uninitiated member adds (c:619563).
      */
-    sendTo(obj: TeamMember, tile: TeamTile, dropTarget: boolean): void {
+    sendTo(obj: TeamMember, tile: TeamTile, dropTarget: boolean, regroupPartB = false): void {
         const attack = obj.attackTrait;
         if (dropTarget && attack?.currentTarget) {
             attack.dropTarget(obj, attack.currentTarget.obj);
         }
         obj.unitOrderTrait?.clearOrders();
         obj.unitOrderTrait?.cancelAllTasks();
-        // A blocked walker stops inside CloseEnough (2.25 cells, c:707019), and a member counts as
-        // arrived inside Stray (2.0 cells). Between the two he would stop and be sent again for ever,
-        // so the smaller one is his limit. MoveTask measures whole cells and the arrival test measures
-        // leptons between two sub-cells, so the stray loses SUB_CELL_MARGIN: a walker outside the stray
-        // keeps his NavCom, and `regroup` does not wait for a member that has one.
-        // ceiling: retail keeps CloseEnough here; its path search avoids a standing friend, ours may not.
+        // Only regroup can go on past a blocked member. updateMembers waits for each member
+        // inside Stray, so a wider stop could hold a script line forever. MoveTask measures
+        // whole cells, while the arrival test measures leptons between two sub-cells.
+        // ceiling: retail uses CloseEnough in both cases (c:707019).
         const { closeEnoughLeptons } = this.game.rules.general;
-        const closeEnoughTiles = Math.max(0, Math.min(closeEnoughLeptons, this.stray() - SUB_CELL_MARGIN)) / Coords.LEPTONS_PER_TILE;
+        const limit = regroupPartB ? closeEnoughLeptons
+            : Math.max(0, Math.min(closeEnoughLeptons, this.stray() - SUB_CELL_MARGIN));
+        const closeEnoughTiles = limit / Coords.LEPTONS_PER_TILE;
+        if (obj.team === this) this.sentAt.set(obj.id, this.game.currentTick);
         obj.unitOrderTrait?.addTask(new MoveTask(this.game as unknown as Game, tile as Tile, false, { closeEnoughTiles }));
+    }
+
+    // Retail keeps NavCom until PathDelay expires. MoveTask may end immediately,
+    // so only regroup part B retains the destination for that time.
+    private awaitingPath(member: TeamMember): boolean {
+        const sent = this.sentAt.get(member.id);
+        return sent !== undefined && this.game.currentTick - sent < this.game.rules.ai.pathDelay;
     }
 
     /**
@@ -1513,11 +1523,11 @@ export class Team {
                     this.queueGuard(member);
                 }
             }
-            else if (!navCom(member)) {
+            else if (!navCom(member) && !this.awaitingPath(member)) {
                 result = false;
                 const zoneTile = this.zoneTile();
                 if (zoneTile) {
-                    this.sendTo(member, zoneTile, false);
+                    this.sendTo(member, zoneTile, false, true);
                 }
             }
         }
@@ -2104,7 +2114,7 @@ export function forgetTeamObject(game: TeamGame, obj: unknown): void {
  * none: -1), the threat sum, the closest member's id (-1 for none), the focus, the mission target
  * +0x3C (1.6d; both as the zone: a cell rx and ry, an object -2 and its id, none -1), the guard
  * timer's start and time left, the suspend timer's start and time left (1.6c), then per member,
- * head first: its id, group, mark B and initiated mark.
+ * head first: its id, group, mark B, initiated mark and last send tick.
  */
 export function pushTeamsHash(out: number[], game: TeamGame): void {
     if (game.teams.length === 0) {
@@ -2130,7 +2140,7 @@ export function pushTeamsHash(out: number[], game: TeamGame): void {
         pushTarget(out, team.missionTarget);
         out.push(team.guardTimer.start, team.guardTimer.left, team.suspendTimer.start, team.suspendTimer.left);
         for (const member of team.members) {
-            out.push(member.id, member.teamGroup, member.recruitableB ? 1 : 0, member.teamInitiated ? 1 : 0);
+            out.push(member.id, member.teamGroup, member.recruitableB ? 1 : 0, member.teamInitiated ? 1 : 0, team.sentAt.get(member.id) ?? -1);
         }
     }
 }

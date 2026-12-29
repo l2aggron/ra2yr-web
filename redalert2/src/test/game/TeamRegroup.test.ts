@@ -10,11 +10,12 @@ import { ObjectType } from '@/engine/type/ObjectType';
 import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
 import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
 import { ZoneType } from '@/game/gameobject/unit/ZoneType';
+import { AiRules } from '@/game/rules/AiRules';
 import { GeneralRules } from '@/game/rules/GeneralRules';
 import { createTeam, debugTeams, pushTeamsHash, type Team, type TeamTarget, type TeamTile } from '@/game/team/Team';
 import type { TeamType } from '@/game/team/TeamTypes';
 import {
-    building, centre, E1, fakeTask, house, inf, setup, tank, teamType,
+    building, centre, E1, fakeGame, fakeTask, house, inf, setup, tank, teamType,
     type FakeGame, type FakeHouse, type FakeObject,
 } from '@/test/game/teamFakes';
 import { createHeadlessGame, loadHeadlessEngine, loadMapFile, locateGameRes } from '@/test/support/headlessGame';
@@ -278,6 +279,75 @@ describe('UpdateMembers 0x6EBAD0 (SPEC-TEAM-84..87)', () => {
         }
     });
 
+    test('gatherAtZone stays inside Stray and retries immediately after a failed move', () => {
+        const { team, owner } = regroupTeam();
+        const walker = member(team, owner, 16, 10, false);
+        team.zone = { rx: 10, ry: 10 };
+        team.regroup();
+        expect((walker.unitOrderTrait.tasks[0] as any).options.closeEnoughTiles).toBe(1.25);
+        walker.unitOrderTrait.tasks.length = 0;
+        team.regroup();
+        expect(moves(walker)).toEqual([[10, 10]]);
+    });
+
+    test('AC-19 regroup part B lets a blocked walker stop inside CloseEnough', () => {
+        const { team, owner } = regroupTeam();
+        const walker = member(team, owner, 16, 10);
+        team.zone = { rx: 10, ry: 10 };
+        team.regroup();
+        expect((walker.unitOrderTrait.tasks[0] as any).options.closeEnoughTiles).toBe(2.25);
+    });
+
+    test('a send after liberation leaves no team timer', () => {
+        const { team, owner } = regroupTeam();
+        const walker = member(team, owner, 16, 10);
+        team.liberateMember(walker);
+        team.sendTo(walker, { rx: 10, ry: 10 }, false);
+        expect(team.sentAt.has(walker.id)).toBe(false);
+    });
+
+    test('AC-20 action 3 completes at every permitted stopping tile', () => {
+        const owner = house('ai');
+        const type = teamType([E1(1)]);
+        type.script!.lines = [{ action: 3, argument: 7 }, { action: 2, argument: 0 }];
+        const game = fakeGame([owner], { teamTypes: [type], waypoints: { 7: { rx: 20, ry: 10 } } });
+        const team = createTeam(game, type, owner)!;
+        const walker = member(team, owner, 10, 10);
+        team.update();
+        game.currentTick++;
+        team.update();
+        expect(moves(walker)).toEqual([[20, 10]]);
+        expect(team.stepCompleted).toBe(false);
+        const limit = (walker.unitOrderTrait.tasks[0] as any).options.closeEnoughTiles;
+        expect(limit).toBeGreaterThanOrEqual(1);
+        walker.unitOrderTrait.tasks.length = 0;
+        const radius = Math.floor(limit);
+        for (let dx = -radius; dx <= radius; dx++) for (let dy = -radius; dy <= radius; dy++) {
+            if (Math.hypot(dx, dy) > limit) continue;
+            expect(Math.hypot(dx, dy) * 256).toBeLessThanOrEqual(team.stray());
+            walker.x = centre(20 + dx);
+            walker.y = centre(10 + dy);
+            team.stepCompleted = false;
+            team.updateMembers();
+            expect(team.stepCompleted).toBe(true);
+        }
+    });
+
+    test('5.9e AC-20 blocked walker, initiated true', () => {
+        const { game, team, owner } = regroupTeam();
+        const walker = member(team, owner, 12, 10);
+        walker.x += 26;
+        team.zone = {rx:10,ry:10};
+        let holds = 0, sends = 0;
+        for (game.currentTick=0; game.currentTick<200; game.currentTick++) {
+            holds = team.regroup() ? 0 : holds+1;
+            expect(holds).toBeLessThanOrEqual(2);
+            sends += moves(walker).length;
+            walker.unitOrderTrait.tasks.length = 0;
+        }
+        expect(sends).toBe(23);
+    });
+
     test('1.6b-2c AC-18 under Aggressive=yes, a member outside the stray that has a target gets no new task', () => {
         function run(target: boolean) {
             const { team, owner } = regroupTeam({ aggressive: true });
@@ -436,8 +506,9 @@ describe('the focus in the hash and the debug view', () => {
         // The focus follows the closest member's id: -1 for none, else rx, ry. Since 1.6d the mission
         // target +0x3C (-1 for none) follows the focus (SPEC-TEAM-50, -94); since 1.6c the guard and
         // suspend timers (start, time left: 0,0,0,0 from the constructor) follow that.
+        // The member has never been sent, so its last send tick is -1.
         const closest = team.closestMember!.id;
-        expect([none.endsWith(`,${closest},-1,-1,0,0,0,0,${team.members.map((m) => [m.id, m.teamGroup, 1, 1].join(',')).join(',')}`), first.includes(`,${closest},12,13,`)])
+        expect([none.endsWith(`,${closest},-1,-1,0,0,0,0,${team.members.map((m) => [m.id, m.teamGroup, 1, 1, -1].join(',')).join(',')}`), first.includes(`,${closest},12,13,`)])
             .toEqual([true, true]);
     });
 
@@ -479,6 +550,15 @@ describe('GeneralRules: Stray, RelaxedStray, CloseEnough as ReadCoord leptons', 
         }).toEqual({ stock: [512, 768, 576], absent: [512, 512, 640], odd: [332, 255] });
         // The cell value of CloseEnough stays for its other readers (GatherOreTask).
         expect(stock.closeEnough).toBe(2.25);
+    });
+});
+
+describe('AiRules', () => {
+    test('[AI] PathDelay converts minutes to frames', () => {
+        for (const [minutes, frames] of [[.01, 9], [.02, 18]]) {
+            const ini = new IniFile(`[AI]\nPathDelay=${minutes}\n`);
+            expect(new AiRules().readIni(ini.getSection('AI')).pathDelay).toBe(frames);
+        }
     });
 });
 

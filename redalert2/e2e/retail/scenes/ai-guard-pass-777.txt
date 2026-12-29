@@ -1,0 +1,33 @@
+# The Guard pass of a computer's MCV and of its infantry (SPEC-SKAI-12, -133, -136). House 1 is Brutal.
+# The start yard: on which frame does the MCV of the start leave Guard? A second MCV stands on free ground from F200.
+# g1 stands still from its creation. g2 and g3 walk; at F260 their destination is cleared under them and they get
+# Guard, as a team does with a member (0x6EB870), so the Guard pass finds them on the move.
+seed 777
+ini Skirmish Slot01 4,0,-2
+ini Skirmish GameSpeed 0
+ini Skirmish SuperWeaponsAllowed yes
+ini Skirmish CratesAppear no
+limit 900
+field navcom 0x5A4 4
+field since 0xC0 4
+field queued 0xB4 4
+field action 0x6C4 4 15
+field defer 0x6E4 1 15
+at 200 create mcv2 AMCV 1 62 24
+at 200 create g1 E1 1 70 32 64 -64
+at 200 create g2 E1 1 72 32 64 -64
+at 200 create g3 E1 1 74 32 64 -64
+at 230 move g2 72 20
+at 230 move g3 74 20
+at 260 byte g2 0x5A4 0
+at 260 byte g2 0x5A5 0
+at 260 byte g2 0x5A6 0
+at 260 byte g2 0x5A7 0
+at 260 mission g2 5
+at 267 byte g3 0x5A4 0
+at 267 byte g3 0x5A5 0
+at 267 byte g3 0x5A6 0
+at 267 byte g3 0x5A7 0
+at 267 mission g3 5
+dump 0 420 1
+end 420

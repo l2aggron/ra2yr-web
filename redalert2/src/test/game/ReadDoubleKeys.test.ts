@@ -243,7 +243,7 @@ const ROWS: Row[] = [
     ["AttackInterval", "AI", "f64", 1079058, null],
     ["AttackDelay", "AI", "f64", 1079068, null],
     ["PatrolScan", "AI", "f64", 1079078, "game/rules/AiRules.ts"],
-    ["PathDelay", "AI", "f64", 1079096, null],
+    ["PathDelay", "AI", "f64", 1079096, "game/rules/AiRules.ts"],
     ["AutocreateTime", "AI", "f64", 1079114, null],
     ["RefineryRatio", "AI", "f64", 1079156, null],
     ["BarracksRatio", "AI", "f64", 1079174, null],
@@ -383,8 +383,8 @@ describe('retail ReadDouble key fixture', () => {
             ROWS.filter((row) => row[2] === store && (row[4] !== null) === isRead).length;
         expect(ROWS.length).toBe(319);
         expect(new Set(ROWS.map(([key, section]) => `${section}:${key}`)).size).toBe(319);
-        expect([count('f32', true), count('f64', true), count('coord', true), count('derived', true)]).toEqual([58, 102, 18, 28]);
-        expect([count('f32', false), count('f64', false), count('coord', false), count('derived', false)]).toEqual([28, 67, 4, 14]);
+        expect([count('f32', true), count('f64', true), count('coord', true), count('derived', true)]).toEqual([58, 103, 18, 28]);
+        expect([count('f32', false), count('f64', false), count('coord', false), count('derived', false)]).toEqual([28, 66, 4, 14]);
     });
 
     test('AC-5: no listed key is read by getNumber or getFixed', () => {
