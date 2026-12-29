@@ -32,7 +32,7 @@ export const matchTick = (page) => page.evaluate(() =>
  * insensitive) or a countryId number; `difficulty` is an `AiDifficulty` value.
  */
 export async function toMatch(page, log, {
-    map = null, player = 0, bot = 1, difficulty, playerStart = 0, botStart = 1, seed = null, customBotId,
+    map = null, player = 0, bot = 1, difficulty, playerStart = 0, botStart = 1, seed = null, customBotId, edition, speed,
 } = {}) {
     await openSkirmish(page);
     await page.waitForFunction(() => !!window.__ra2debug?.skirmishLobby, null, { timeout: 120_000 });
@@ -54,13 +54,13 @@ export async function toMatch(page, log, {
         localStorage.setItem('_r_lastStartPos', String(ps));
         localStorage.setItem('_r_lastBots', bots);
     }, [playerId, playerStart, JSON.stringify([null, { d: difficulty, b: customBotId, c: botId, s: botStart, t: NO_TEAM_ID }])]);
-    await toMenu(page);
+    await toMenu(page, { edition });
     if (seed) await page.evaluate((values) => {
         const url = new URL(location.href);
         for (const [key, value] of Object.entries(values)) url.searchParams.set(key, value);
         history.replaceState(history.state, '', url);
     }, seed);
-    const state = await toSkirmish(page, { map, frame: false });
+    const state = await toSkirmish(page, { map, frame: false, speed });
     const seat = await page.evaluate(() => {
         const debug = window.__ra2debug;
         const game = debug.game;
@@ -82,7 +82,7 @@ export async function toMatch(page, log, {
         };
     });
     log(`  seat ${JSON.stringify(seat)}`);
-    return { speed: state, seat };
+    return { speed: state, seat, countries };
 }
 
 /**

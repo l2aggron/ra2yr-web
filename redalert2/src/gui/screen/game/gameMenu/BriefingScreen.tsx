@@ -20,7 +20,7 @@ export class BriefingScreen extends GameMenuScreen {
 
     onEnter({ scenario, onCancel }: { scenario: string; onCancel(): void }) {
         const strings = this.strings;
-        const key = readMissionInfo(Engine.getIni('missionmd.ini'), scenario)?.briefing;
+        const key = readMissionInfo(Engine.getIni(Engine.getFileNameVariant('mission.ini')), scenario)?.briefing;
         const text = strings.get(key && strings.has(key) ? key : 'Brief:Error');
         this.controller.setSidebarButtons([{
             label: strings.get('GUI:Return'), tooltip: strings.get('STT:BriefingButtonReturn'),

@@ -899,7 +899,7 @@ export class GameScreen extends RootScreen {
         // YR's evamd.ini adds the Yuri voice column; the side picks whose EVA
         // speaks (observers hear the Allied one).
         const evaSide = localPlayer?.country?.side ?? SideType.GDI;
-        const evaSpecs = new EvaSpecs(evaSide).readIni(Engine.getIni(Engine.getFileNameVariant('eva.ini')));
+        const evaSpecs = new EvaSpecs(evaSide).readIni(Engine.getEvaIni());
         const eva = new Eva(evaSpecs, this.sound, this.renderer);
         eva.init();
         this.disposables.add(eva);
@@ -1733,7 +1733,7 @@ export class GameScreen extends RootScreen {
 
     private missionName(game: any) {
         const scenario = game.gameOpts.campaign.scenario;
-        const info = readMissionInfo(Engine.getIni('missionmd.ini'), scenario);
+        const info = readMissionInfo(Engine.getIni(Engine.getFileNameVariant('mission.ini')), scenario);
         const key = [info?.uiName, info?.message].find(k => k && this.strings.has(k));
         return (key ? this.strings.get(key) : scenario).slice(0, 80);
     }
@@ -1952,7 +1952,7 @@ export class GameScreen extends RootScreen {
                 const player = this.moviePlayer;
                 const movies = this.movies;
                 if (await finishCampaign(game.gameOpts, isVictory, this.missionBasic,
-                    () => nextScenario(Engine.getIni('mapselmd.ini'), SideType[localPlayer.country.side],
+                    () => nextScenario(Engine.getIni(Engine.getFileNameVariant('mapsel.ini')), SideType[localPlayer.country.side],
                         game.gameOpts.campaign.scenario),
                     id => game.triggers.getGlobalVariable(id), {
                         play: async name => {

@@ -28,6 +28,12 @@ export class Strings {
             this.setValue(key, this.sanitizeValue(jsonData[key]));
         }
     }
+    /** Adds only the labels that no loaded table has, so a retail text is never replaced. */
+    public fillMissing(labels: Record<string, string>): void {
+        for (const [key, value] of Object.entries(labels)) {
+            if (!this.hasLabel(key)) this.setValue(key, value);
+        }
+    }
     private sanitizeValue(value: string): string {
         return value.replace(/%hs/g, "%s");
     }

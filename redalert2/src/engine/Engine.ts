@@ -443,7 +443,16 @@ export class Engine {
         return this.getActiveEngine() === EngineType.YurisRevenge ? "mouse.sha" : "mouse.shp";
     }
     static getMpModes(): GameModes {
-        return new GameModes(this.getIni(this.customMpModesFileName), (fileName: string) => this.getIni(fileName));
+        const classic = this.getActiveEngine() === EngineType.RedAlert2;
+        return new GameModes(this.getIni(this.customMpModesFileName), name => this.getIni(name),
+            // The port's own list names Yuri's Revenge files; two of its modes have no classic file.
+            classic ? name => {
+                const file = name.replace(/md\.ini$/, ".ini");
+                return this.vfs!.fileExists(file) ? file : undefined;
+            } : undefined);
+    }
+    static getEvaIni(): IniFile {
+        return this.getIni(this.getFileNameVariant("eva.ini"));
     }
     static getUiIni(): IniFile {
         const uiIniFileName = this.getFileNameVariant("ui.ini");

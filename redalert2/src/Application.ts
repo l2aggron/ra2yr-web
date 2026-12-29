@@ -9,6 +9,7 @@ import SplashScreenComponent from './gui/component/SplashScreen';
 import type { ComponentProps } from 'react';
 import { CsfFile, CsfLanguage, csfLocaleMap } from './data/CsfFile';
 import { Strings } from './data/Strings';
+import { yurisRevengeOnlyStrings } from './data/yurisRevengeOnlyStrings';
 import { VirtualFile } from './data/vfs/VirtualFile';
 import { DataStream } from './data/DataStream';
 import { version as appVersion } from './version';
@@ -21,7 +22,7 @@ import { exactZoomFor, computeDesktopLayout, DEFAULT_UI_SCALE, deviceGridShift, 
 import { Gui } from './Gui';
 import { BasicErrorBoxApi } from './gui/component/BasicErrorBoxApi';
 import { Engine } from './engine/Engine';
-import { EngineType } from './engine/EngineType';
+import { resolveEdition } from './engine/EngineType';
 import { ResourceLoader } from './engine/ResourceLoader';
 import { ImageContext } from './gui/component/ImageContext';
 import { ConsoleVars } from './ConsoleVars';
@@ -225,8 +226,10 @@ export class Application {
             this.currentLocale = 'en-US';
             return;
         }
-        let csfFileValue = currentConfig.getGeneralData().get('csfFile') || 'ra2/general.csf';
-        const csfFileName = Array.isArray(csfFileValue) ? csfFileValue[0] : csfFileValue;
+        // config.ini names the table of its own edition; the other edition takes the standard name.
+        const csfFileValue = Engine.getActiveEngine() === resolveEdition('', currentConfig.engine)
+            ? currentConfig.getGeneralData().get('csfFile') : undefined;
+        const csfFileName = (Array.isArray(csfFileValue) ? csfFileValue[0] : csfFileValue) || Engine.getFileNameVariant('general.csf');
         console.log(`[Application] Attempting to load CSF file: ${csfFileName}`);
         try {
             const csfResponse = await fetch(`/${csfFileName}`);
@@ -268,6 +271,7 @@ export class Application {
             console.error(`[Application] Failed to load or parse JSON locale file "${jsonLocaleFile}":`, error);
             console.warn(`[Application] Continuing without strings from ${jsonLocaleFile}.`);
         }
+        this.strings.fillMissing(yurisRevengeOnlyStrings);
         console.log('[Application] Translations loading finished. Final locale: ', this.currentLocale);
         console.log('[Application] Sample string GUI:OKAY ->', this.strings.get('GUI:OKAY'));
         console.log('[Application] Sample string GUI:Cancel ->', this.strings.get('GUI:Cancel'));
@@ -537,7 +541,12 @@ export class Application {
         }
         try {
             await this.loadConfig();
-            Engine.setActiveEngine(this.config.engine === "yr" ? EngineType.YurisRevenge : EngineType.RedAlert2);
+            const query = window.location.search;
+            const edition = new URLSearchParams(query).get("edition");
+            if (edition !== null && edition !== "yr" && edition !== "ra2") {
+                console.warn(`Unknown edition "${edition}", using config.ini`);
+            }
+            Engine.setActiveEngine(resolveEdition(query, this.config.engine));
             this.initializePreferredViewportSize();
             this.updateViewportSize();
         }

@@ -120,6 +120,11 @@ describe('computeObjectTint - the colour', () => {
         expect(computeObjectTint(aircraft, makeRules({ ironCurtainColor: 4 }))).toEqual({ ratio: 1, color: [0, 0, 0], capped: false });
     });
 
+    test('edition AC-5 an empty table contributes no colour', () => {
+        const obj = makeObject('vehicle', { berserk: true });
+        expect(computeObjectTint(obj, { ...makeRules({ berserkColor: 4 }), colorAdd: [] }).color).toEqual([0, 0, 0]);
+    });
+
     test('AC-13 a colour index with no [ColorAdd] entry throws', () => {
         const berserk = makeObject('vehicle', { berserk: true });
         expect(() => computeObjectTint(berserk, makeRules({ berserkColor: 14 }))).toThrow(/BerserkColor=14/);

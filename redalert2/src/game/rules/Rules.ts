@@ -541,10 +541,7 @@ export class Rules {
     }
     private readColorAdd(): void {
         const section = this.ini.getSection("ColorAdd");
-        if (!section) {
-            throw new Error("Missing [ColorAdd] section");
-        }
-        this.colorAdd = parseColorAdd(section);
+        this.colorAdd = section ? parseColorAdd(section) : [];
     }
     private readObjects(objectType: ObjectType, typeMap: Map<number, string>, rulesMap: Map<string, ObjectRules>): void {
         typeMap.forEach((typeName, id) => {

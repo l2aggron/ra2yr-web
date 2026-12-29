@@ -1,4 +1,5 @@
 import '@/game/gameobject/trait/HarvesterTrait';
+import { EngineType } from '@/engine/EngineType';
 import { walkMission } from './missionWalk';
 import { ActionFactory } from '@/game/action/ActionFactory';
 import { ActionFactoryReg } from '@/game/action/ActionFactoryReg';
@@ -10,11 +11,11 @@ import { createCampaignGameOpts } from '@/game/gameopts/CampaignGameOpts';
 import { createHeadlessGame, loadHeadlessEngine, loadMapFile, locateGameRes } from './headlessGame';
 export * from './missionWalk';
 
-export async function openMission(map: string, gameId = 'seed1') {
+export async function openMission(map: string, gameId = 'seed1', edition = EngineType.YurisRevenge) {
     const { dir, searched } = locateGameRes();
     if (!dir) throw Error('Missing gameres-export in ' + searched.join(', '));
     const name = map + '.map';
-    const mapFile = loadMapFile(await loadHeadlessEngine(dir), name);
+    const mapFile = loadMapFile(await loadHeadlessEngine(dir, edition), name);
     const game = await createHeadlessGame({ mapFile, gameOpts: createCampaignGameOpts(name, 6, 1),
         gameId, timestamp: 1765670400000, localPlayerName: mapFile.basic.player });
     game.start();

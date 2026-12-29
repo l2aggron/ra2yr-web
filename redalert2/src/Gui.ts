@@ -421,7 +421,7 @@ export class Gui {
     private startMissionFromUrl(): boolean {
         let entry: MissionEntry | undefined;
         try {
-            entry = parseMissionEntry(window.location.search, () => Engine.getIni('battlemd.ini'));
+            entry = parseMissionEntry(window.location.search, () => Engine.getIni(Engine.getFileNameVariant('battle.ini')));
         }
         catch (error) {
             console.error('[Gui] Mission entry refused', error);

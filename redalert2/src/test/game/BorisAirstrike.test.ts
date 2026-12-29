@@ -582,6 +582,14 @@ describe('Boris airstrike - retarget in flight (AC-4, AC-5)', () => {
 });
 
 describe('Boris airstrike - the target marker (AC-6, AC-7)', () => {
+    test('edition AC-5 an absent ColorAdd table gives a black marker', () => {
+        const game = makeFakeGame();
+        game.rules.colorAdd = [];
+        const building = makeBuilding(game.tileAt(TARGET_TILE.x, TARGET_TILE.y));
+        new AirstrikeTrait().startMission(makeBoris(false), building, game);
+        expect(building.airstrikeMark.color).toEqual([0, 0, 0]);
+    });
+
     test('AC-6 the target carries the LaserTargetColor tint, not an animation', () => {
         const { game, trait, building } = launch(false);
         expect(building.airstrikeMark).toBeDefined();

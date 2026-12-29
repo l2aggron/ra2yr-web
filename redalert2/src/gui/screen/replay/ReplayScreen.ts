@@ -372,7 +372,7 @@ export class ReplayScreen extends RootScreen {
     private onGameStart(game: Game, minimap: Minimap, messageList: MessageList, worldScene: any, worldSound: any, renderableManager: any, ovlPalette: Palette): void {
         this.loadingScreenApi?.dispose();
         this.music?.play(MusicType.Normal);
-        const evaSpecs = new EvaSpecs(SideType.GDI).readIni(Engine.getIni("eva.ini"));
+        const evaSpecs = new EvaSpecs(SideType.GDI).readIni(Engine.getEvaIni());
         const eva = new Eva(evaSpecs, this.sound as any, this.renderer as any);
         eva.init();
         this.disposables.add(eva);

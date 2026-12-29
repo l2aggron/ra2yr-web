@@ -240,7 +240,7 @@ export class MainMenuRootScreen extends RootScreen {
         else if (screenType === MainMenuScreenType.CampaignSelect) {
             const { Engine } = await import('../../../engine/Engine.js');
             screen = new screenClass(this.strings, this.jsxRenderer, this.rootController, this.localPrefs,
-                this.messageBoxApi, this.sound, () => Engine.getIni('battlemd.ini'));
+                this.messageBoxApi, this.sound, () => Engine.getIni(Engine.getFileNameVariant('battle.ini')));
         }
         else if (screenType === MainMenuScreenType.Home) {
             screen = new screenClass(this.strings, this.messageBoxApi, this.appVersion, false, false, this.fullScreen);

@@ -16,7 +16,8 @@ export interface GameModeEntry {
 export class GameModes {
     private modeIniLoader: (fileName: string) => IniFile;
     private entries: Map<number, GameModeEntry> = new Map();
-    constructor(mainMpModesIni: IniFile, modeIniLoader: (fileName: string) => IniFile) {
+    constructor(mainMpModesIni: IniFile, modeIniLoader: (fileName: string) => IniFile,
+        private resolveOverride: (name: string) => string | undefined = name => name) {
         this.modeIniLoader = modeIniLoader;
         this.loadIni(mainMpModesIni);
     }
@@ -30,7 +31,8 @@ export class GameModes {
                     throw new Error(`Invalid format for mp mode entry "${key}". Expected at least 5 values.`);
                 }
                 const id = Number(key);
-                const rulesOverrideFileName = values[2].toLowerCase();
+                const rulesOverrideFileName = this.resolveOverride(values[2].toLowerCase());
+                if (rulesOverrideFileName === undefined) return;
                 const entry: GameModeEntry = {
                     id: id,
                     type: type,

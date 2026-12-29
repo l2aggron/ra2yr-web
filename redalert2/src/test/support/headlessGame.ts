@@ -111,42 +111,45 @@ export interface HeadlessEngine {
 }
 
 let loadedEngine: Promise<HeadlessEngine> | undefined;
+let loadedEdition: EngineType | undefined;
 let loadedFrom: string | undefined;
 
 /**
- * Fills the process-global Engine statics (VFS, Yuri's Revenge, rules, art,
+ * Fills the process-global Engine statics (VFS, selected edition, rules, art,
  * ai) from `gameResDir`, once per process: the statics are global, so every
  * game the process creates shares them read-only. The archive order mirrors
  * GameRes.loadResources: standalone files, expansion mixes and map archives,
  * the port's own ra2cd.mix, then the implicit retail mixes (without audio.bag:
  * it holds only sound, and decoding it copies every sample).
  *
- * ceiling: the statics stay set after the test file ends (active engine Yuri's
- * Revenge, Engine.vfs, rules/art/ai, the IsoCoords origin set by
- * createHeadlessGame), so a later test file in the same bun process sees them;
- * no test reads them today. If one ever does, reset Engine in an afterAll of
- * the files that call this helper.
+ * ceiling: the active edition, Engine.vfs, rules/art/ai and IsoCoords origin
+ * survive the test file. Run classic tests in a child process so a chunk
+ * can load the default Yuri's Revenge engine before or after those tests.
  */
-export function loadHeadlessEngine(gameResDir: string): Promise<HeadlessEngine> {
+export function loadHeadlessEngine(gameResDir: string, edition = EngineType.YurisRevenge): Promise<HeadlessEngine> {
     if (loadedEngine) {
+        if (loadedEdition !== edition) {
+            throw new Error(`[headlessGame] Already loaded edition ${EngineType[loadedEdition!]}`);
+        }
         if (loadedFrom !== gameResDir) {
             throw new Error(`[headlessGame] Engine already loaded from ${loadedFrom}, not ${gameResDir}`);
         }
         return loadedEngine;
     }
+    loadedEdition = edition;
     loadedFrom = gameResDir;
     loadedEngine = withQuietLog(async () => {
-        Engine.setActiveEngine(EngineType.YurisRevenge);
+        Engine.setActiveEngine(edition);
         Engine.initGameResSource(GameResSource.Local);
         const rfs = new DiskFileSystem(gameResDir);
         const vfs = await Engine.initVfs(rfs as any, vfsLogger);
         await vfs.loadStandaloneFiles({
             exclude: ['keyboard.ini', 'theme.ini'].map((fileName) => Engine.getFileNameVariant(fileName)),
         });
-        await vfs.loadExtraMixFiles(EngineType.YurisRevenge);
+        await vfs.loadExtraMixFiles(edition);
         vfs.addArchive(new MixFile(VirtualFile.fromBytes(readFileSync(CUSTOM_MIX_PATH), 'ra2cd.mix').stream), 'ra2cd.mix');
-        await vfs.loadImplicitMixFiles(EngineType.YurisRevenge, { audioBag: false });
-        await vfs.loadScenarioMixFiles(EngineType.YurisRevenge);
+        await vfs.loadImplicitMixFiles(edition, { audioBag: false });
+        await vfs.loadScenarioMixFiles(edition);
         Engine.loadRules();
         return { gameResDir, vfs };
     });

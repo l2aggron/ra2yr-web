@@ -627,7 +627,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
             return;
         }
         const colorIndex = game.rules.audioVisual.laserTargetColor;
-        const color = game.rules.colorAdd[colorIndex];
+        const color = game.rules.colorAdd.length ? game.rules.colorAdd[colorIndex] : [0, 0, 0];
         if (!color) {
             throw new Error(`[AirstrikeTrait] [AudioVisual] LaserTargetColor=${colorIndex} has no [ColorAdd] entry`);
         }

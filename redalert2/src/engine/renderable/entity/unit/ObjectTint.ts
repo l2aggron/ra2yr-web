@@ -55,6 +55,7 @@ export function flashTint(ticks = 0, building = false): ObjectTint {
 }
 
 function orColorAdd(color: number[], rules: TintRules, key: "IronCurtainColor" | "BerserkColor" | "ForceShieldColor", index: number): void {
+    if (!rules.colorAdd.length) return; // Classic rules have no additive colours.
     const entry = rules.colorAdd[index];
     if (!entry) {
         throw new Error(`[ObjectTint] [AudioVisual] ${key}=${index} has no [ColorAdd] entry`);
@@ -94,7 +95,7 @@ function orTriple(color: number[], entry: number[]): void {
  *    curve and reads no `[ColorAdd]` index, so only the flash applies.
  *
  * A colour index is resolved only when the object's state asks for it, as
- * retail does; an index outside `[ColorAdd]` throws there.
+ * retail does; a missing entry in a populated table still throws.
  */
 export function computeObjectTint(obj: TintedObject, rules: TintRules): ObjectTint {
     const curtain = obj.invulnerableTrait;

@@ -682,14 +682,15 @@ export async function waitForShell(page, timeout) {
  * window (`export const shell = false`) therefore gets a second load of the
  * plain URL on the already-seeded profile.
  */
-export async function toMenu(page, { shell = true } = {}) {
-    await page.goto(pageUrl(), { waitUntil: 'domcontentloaded' });
+export async function toMenu(page, { shell = true, edition } = {}) {
+    const query = edition ? `?shell=1&edition=${encodeURIComponent(edition)}` : '?shell=1';
+    await page.goto(pageUrl(query), { waitUntil: 'domcontentloaded' });
     await waitForShell(page, config.bootTimeoutMs);
     await page.waitForTimeout(4000);
     await dismissAudioPrompt(page);
     await atMenu(page, 120_000);
     if (!shell) {
-        await page.goto(pageUrl(''), { waitUntil: 'domcontentloaded' });
+        await page.goto(pageUrl(edition ? `?edition=${encodeURIComponent(edition)}` : ''), { waitUntil: 'domcontentloaded' });
         await waitForShell(page, config.bootTimeoutMs);
         await page.waitForTimeout(3000);
         await dismissAudioPrompt(page);
