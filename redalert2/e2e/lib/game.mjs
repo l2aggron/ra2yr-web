@@ -511,8 +511,21 @@ export async function frameOn(page, tile) {
  */
 export const caption = (page, text) => page.evaluate((line) => {
     const debug = window.__ra2debug;
-    debug.runtimeVars.debugText.value = true;
-    debug.game.debugText.value = line;
+    // The menu has no game text layer, so there the line is a plain page overlay.
+    let overlay = document.getElementById('e2e-menu-caption');
+    if (debug.game) {
+        overlay?.remove();
+        debug.runtimeVars.debugText.value = true;
+        debug.game.debugText.value = line;
+        return line;
+    }
+    if (!overlay) {
+        overlay = document.createElement('div');
+        overlay.id = 'e2e-menu-caption';
+        overlay.style.cssText = 'position:fixed;left:4px;top:4px;z-index:99999;pointer-events:none;color:#fff;background:#000c;font:14px sans-serif;padding:2px 6px';
+        document.body.append(overlay);
+    }
+    overlay.textContent = line;
     return line;
 }, text);
 

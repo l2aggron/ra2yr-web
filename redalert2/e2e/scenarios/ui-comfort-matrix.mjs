@@ -56,7 +56,7 @@ export async function run({ page, config, expect, table }) {
                 const canvas = document.querySelector('#ra2web-root canvas');
                 return canvas.getBoundingClientRect().width / canvas.clientWidth;
             })) * dpr;
-            rows.push([size.slice(0, 2).join('x'), fillMenu ? 'menu fill' : 'menu 1:1', drawn.toFixed(3), state.ratio]);
+            rows.push({ window: size.slice(0, 2).join('x'), what: fillMenu ? 'menu fill' : 'menu 1:1', scale: drawn.toFixed(3), 'canvas / texel': state.ratio });
             expectClose(drawn, fillMenu ? fit : 1, 0.01, `AC-7 menu scale at ${size[0]}`);
             expectEqual(state.ratio, fillMenu ? Math.ceil(fit) : 1, `AC-7 menu canvas ratio at ${size[0]}`);
             expect(state.rootTop >= -0.5 && state.rootBottom <= state.inner[1] + 0.5, `AC-7 menu not cropped at ${size[0]}`);
@@ -102,7 +102,7 @@ export async function run({ page, config, expect, table }) {
             const state = await layoutState(page);
             const texel = state.zoom * state.ratio;
             const sidebar = await page.evaluate(() => window.__ra2debug.gameScreen.hud.sidebarWidth) * state.ratio;
-            rows.push([size.slice(0, 2).join('x'), uiScale === 1 ? 'HUD 100%' : 'HUD Auto', state.ratio, texel.toFixed(4), sidebar]);
+            rows.push({ window: size.slice(0, 2).join('x'), what: uiScale === 1 ? 'HUD 100%' : 'HUD Auto', scale: state.ratio, 'canvas / texel': texel.toFixed(4), 'sidebar, px': sidebar });
             expectClose(texel, 1, 1e-4, `AC-2 one device pixel per map texel at ${size[0]}`);
             expectEqual(state.ratio, uiScale === 1 ? 1 : Math.min(size[2], size[0] / 800, size[1] / 600), `AC-5 HUD scale at ${size[0]}`);
             if (uiScale === 1) classic = sidebar;
@@ -110,5 +110,5 @@ export async function run({ page, config, expect, table }) {
             await shot(`game-${size[1]}-${uiScale === 1 ? 'classic' : 'auto'}`);
         }
     }
-    table('  sizes', rows, ['window', 'what', 'scale', 'canvas / texel', 'sidebar, px']);
+    table('  sizes', rows);
 }
