@@ -445,7 +445,7 @@ for (const id of [38,39,40]) test('3.4 AC-'+id, () => {
 });
 test('3.4 AC-41', () => {
     const {g,state,line} = fixture();
-    Object.assign(g,{countdownTimer:{getHash:()=>0},afterTickCallbacks:[],getHashFields:Game.prototype.getHashFields});
+    Object.assign(g,{countdownTimer:{getHash:()=>0},afterTickCallbacks:[],pendingDepartures:[],getHashFields:Game.prototype.getHashFields});
     const hash = () => Game.prototype.getFieldsHash.call(g);
     const hashes = [hash()];
     state.left++; hashes.push(hash());

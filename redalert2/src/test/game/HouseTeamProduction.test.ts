@@ -52,7 +52,7 @@ function fixture(kind = O.Infantry) {
         },
         traits: { get: () => ({ getBuildTimeFrames: () => 108 }) },
         sellTrait: { computePurchaseValue: (t: any) => t.cost },
-        countdownTimer: { getHash: () => 0 }, afterTickCallbacks: [], getHashFields: Game.prototype.getHashFields,
+        countdownTimer: { getHash: () => 0 }, afterTickCallbacks: [], pendingDepartures: [], getHashFields: Game.prototype.getHashFields,
     };
     const hp = game.houseProduction = new HouseProduction(game);
     function team(...counts: number[]) {

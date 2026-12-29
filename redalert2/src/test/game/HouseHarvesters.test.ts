@@ -56,7 +56,7 @@ function fixture(yuri = false) {
         generateRandomInt: (_: number, max: number) => { draws.push(max); return 0; },
         teams: [{ owner: house, creationTick: 0, type: {}, missingTypes: () => [{ type: O.Vehicle, typeName: 'TANK' }] }],
         sellTrait: { computePurchaseValue: () => 100 },
-        countdownTimer: { getHash: () => 0 }, afterTickCallbacks: [], getHashFields: Game.prototype.getHashFields,
+        countdownTimer: { getHash: () => 0 }, afterTickCallbacks: [], pendingDepartures: [], getHashFields: Game.prototype.getHashFields,
     };
     const hp = game.houseProduction = new HouseProduction(game);
     function add(resourceGatherer: boolean, resourceDestination = false, limbo = false) {
