@@ -26,24 +26,20 @@ licensor who states the rights are someone else's cannot make it operative. This
 is documented rather than resolved. If Alexandru Ciucă objects, this repository
 comes down.
 
-## Skirmish AI up to 0.7.1 — removed
+## The Supalosa opponent — `redalert2/src/game/ai/thirdpartbot/builtIn/**`
 
-Up to 0.7.1 the skirmish AI was derived from
-[Supalosa's Chrono Divide bot](https://github.com/Supalosa/supalosa-chronodivide-bot).
-It stood in `redalert2/src/game/ai/thirdpartbot/builtIn/**`.
+Derived from [Supalosa's Chrono Divide bot](https://github.com/Supalosa/supalosa-chronodivide-bot).
+Up to 0.7.1 it was the only skirmish AI. Since 0.8.0 it is a separate opponent in the lobby.
 
-**No licence is declared** for that bot. The repository contains no LICENSE file and
-both package manifests declare `"license": "UNLICENSED"`. The README invites forks,
-which signals intent but is not a grant.
+**No licence is declared.** The repository contains no LICENSE file and both package
+manifests declare `"license": "UNLICENSED"`. The README invites forks, which signals
+intent but is not a grant. Used here pending an explicit licence.
 
-The directory was removed in 0.8.0. The computer houses that replace it
-(`redalert2/src/game/house/**`, `redalert2/src/game/team/**`) were written for this
-repository. **The git history and the older releases still contain the bot's code.**
-
-What stays in `redalert2/src/game/ai/thirdpartbot/` is the loader, the sandbox and the
-interface for a bot that a player uploads, with an example bot. No bot of a third party
-is bundled. The credits text inside `redalert2/public/res/ra2cd.mix`, inherited from
-Chrono Divide, still names Supalosa.
+The Easy, Normal and Brutal opponents (`redalert2/src/game/house/**`,
+`redalert2/src/game/team/**`) were written for this repository and do not use that code.
+The rest of `redalert2/src/game/ai/thirdpartbot/` is the loader, the sandbox and the
+interface for a bot that a player uploads, with an example bot. The credits text inside
+`redalert2/public/res/ra2cd.mix`, inherited from Chrono Divide, names Supalosa too.
 
 ## 7-Zip WebAssembly build — `redalert2/public/7zz.wasm`
 

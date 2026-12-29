@@ -145,9 +145,9 @@ try/catch that degrades gracefully.
 
 ## 7. The skirmish AI
 
-> This section and the bot stories in section 8 describe the skirmish bot up to 0.7.1.
+> This section and the bot stories in section 8 describe the Supalosa bot.
 > Since 0.8.0 the computer seats follow the house AI of the retail game
-> (`redalert2/src/game/house/`, `redalert2/src/game/team/`), and that bot is removed.
+> (`redalert2/src/game/house/`, `redalert2/src/game/team/`), and that bot is a separate opponent in the lobby.
 
 The built-in bot is a port of the [Supalosa Chronodivide
 bot](https://github.com/Supalosa/supalosa-chronodivide-bot) — base building,

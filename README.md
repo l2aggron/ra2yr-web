@@ -176,8 +176,9 @@ The AI follows retail in its weak points too. It can order a building again and 
 when its base has no room for it, and then nothing later in the plan is built. The
 known limits are in the [changelog](CHANGELOG.md).
 
-**Before 0.8.0** these seats were played by an extended version of Supalosa's Chrono
-Divide bot, with its own personalities and strategies. That code was removed. One
+**The bot of 0.7.1 is still here.** Before 0.8.0 these seats were played by an extended
+version of Supalosa's Chrono Divide bot, with its own personalities and strategies. It is
+now a separate opponent: pick Supalosa (Easy), (Normal) or (Brutal) in the lobby. One
 lesson from it stays: **a bot that does nothing throws nothing.** Error-free test
 matches passed while large parts of the bot never ran. For that reason
 `scripts/ai-liveness-probe.js` checks a running match. It fails if a computer house
@@ -291,7 +292,7 @@ seeding and all — start the launcher in shell mode: `./scripts/play.sh shell`
 | `redalert2/src/shell/` | Shell integration: first-launch asset seeding, shell detection, debug log pipe |
 | `redalert2/src/game/house/` | The computer house: base plan, building sites, defences, production, money, superweapons |
 | `redalert2/src/game/team/` | Attack teams: the retail `aimd.ini` triggers, team types and scripts |
-| `redalert2/src/game/ai/thirdpartbot/` | Loader and sandbox for a custom bot that a player uploads, with an example |
+| `redalert2/src/game/ai/thirdpartbot/` | The Supalosa bot (`builtIn/`, **no licence declared**, see Licence), and the loader and sandbox for a custom bot that a player uploads |
 | `redalert2/src/gui/screen/mainMenu/loadGame/` | Mid-match save/load |
 | `ios/` | XcodeGen project: Swift shell, WKWebView, bundle scheme handler |
 | `scripts/setup.sh` | One-shot setup: deps + retail import + next steps |
@@ -344,10 +345,10 @@ Alexandru Ciucă's sufferance and comes down the day he asks.
 
 Two related gaps, stated rather than buried:
 
-- Up to 0.7.1 the skirmish AI derived from **Supalosa's Chrono Divide bot**, which
+- The opponent named Supalosa derives from **Supalosa's Chrono Divide bot**, which
   declares no licence at all (`"license": "UNLICENSED"` in both package manifests, no
-  LICENSE file). His README invites forks, but that is not a grant. That code was
-  removed in 0.8.0. The git history and the older releases still contain it.
+  LICENSE file). His README invites forks, but that is not a grant. Used
+  here pending an explicit licence from its author.
 - Vendored third-party components and their notices are listed in
   [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
@@ -380,8 +381,8 @@ name all of it:
 - **The retail `aimd.ini`** — Westwood's own AI designers wrote the 132 task forces
   and 165 triggers that the computer houses use. The file is read from your install.
 - **[Supalosa's Chrono Divide bot](https://github.com/Supalosa/supalosa-chronodivide-bot)**
-  (**no licence declared** — see Licence) — the skirmish opponent up to 0.7.1. Its code
-  is no longer in the tree.
+  (**no licence declared** — see Licence) — the only skirmish opponent up to 0.7.1, and a
+  separate one in the lobby since then.
 - **[OpenRA](https://github.com/OpenRA/OpenRA)** (GPL-3.0) and EA's releases of
   [CnC_Red_Alert](https://github.com/electronicarts/CnC_Red_Alert) and
   [CnC_Generals_Zero_Hour](https://github.com/electronicarts/CnC_Generals_Zero_Hour) —
