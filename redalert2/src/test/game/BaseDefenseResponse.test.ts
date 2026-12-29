@@ -101,7 +101,7 @@ test('small AC-5,6,7 suspend before scanning, skip vehicles for a slave', () => 
     const vehicle = add(1, 1, T.Vehicle);
     const member = add(2);
     const team = Object.assign(Object.create(Team.prototype), { game, owner, type: { priority: 0 },
-        members: [member], enterIdleMode() {} });
+        members: [member], sentAt: new Map(), enterIdleMode() {} });
     member.team = team;
     game.teams.push(team, { owner, type: { priority: 1 } });
     add(3).recruitableA = false;

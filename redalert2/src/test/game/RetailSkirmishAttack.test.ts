@@ -121,18 +121,19 @@ for (const side of ['Americans','Russians','YuriCountry']) {
         const lastMove = new Map<number, { tick: number; target: string; count: number }>();
         let longest = 0;
         const send = Team.prototype.sendTo;
-        Team.prototype.sendTo = function (member, tile, drop) {
+        Team.prototype.sendTo = function (member, tile, drop, regroup) {
             const previous = lastMove.get(member.id);
             const tick = game.currentTick;
             const target = tile.rx + ',' + tile.ry;
             const count = previous?.tick === tick - 1 && previous.target === target ? previous.count + 1 : 1;
             lastMove.set(member.id, { tick, target, count });
             longest = Math.max(longest, count);
-            send.call(this, member, tile, drop);
+            send.call(this, member, tile, drop, regroup);
         };
         let loss = 0, defeat = 0, contact = '';
         try {
-            for (let tick = 1; tick <= 24000; tick++) {
+            // Eight Yuri seeds reached the yard between ticks 10270 and 35473 (2026-12-29), so 24000 tested one lucky draw.
+            for (let tick = 1; tick <= 24000 || (!contact && tick <= 40000); tick++) {
                 game.update();
                 for (const team of game.teams) {
                     if (!seen.has(team)) {
