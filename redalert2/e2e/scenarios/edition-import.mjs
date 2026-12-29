@@ -11,7 +11,7 @@ import { requiredFiles, optionalFile, tauntsDir } from '../../src/engine/gameRes
 export const description = 'Import both editions through the folder picker without a seed or bundled strings';
 export const boot = 'self';
 
-async function stage(source, dest, classic, incomplete) {
+export async function stage(source, dest, classic, incomplete) {
     await fs.mkdir(dest);
     async function link(name) {
         const from = path.join(source, name);
