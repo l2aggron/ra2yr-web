@@ -15,11 +15,12 @@ and tests quote short INI fragments.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning is [semantic](https://semver.org/spec/v2.0.0.html).
 
-## [0.8.0] — 2026-12-28
+## [0.8.0] — 2026-12-30
 
-This release turns a skirmish port into a game with a campaign. Both Yuri's Revenge
-campaigns start from the main menu, two or more players can finish a match over a local
-network without drifting apart, and a saved game stores the state of the match. The
+This release turns a skirmish port into a game with a campaign. The first launch asks for
+Red Alert 2 or Yuri's Revenge, and the campaigns of both start from the main menu. Two or
+more players can finish a match over a local network without drifting apart, and a saved
+game stores the state of the match. The
 computer opponents in a skirmish now follow the AI of the retail game. Under that, the
 skirmish went through a type-by-type comparison with the retail binary.
 
@@ -28,8 +29,10 @@ The longest entries, with retail addresses and measurements, are in
 
 ### Highlights
 
-- **Fourteen campaign missions**, seven Allied and seven Soviet, with briefings, movies,
-  difficulty levels and a score screen.
+- **Fourteen Yuri's Revenge missions**, seven Allied and seven Soviet, with briefings,
+  movies, difficulty levels and a score screen.
+- **Red Alert 2 is a game of its own here**, with its rules, menu, skirmish and both
+  campaigns. The main menu switches between the two games.
 - **Saved games that hold the game's state**, so a load does not replay the match.
 - **Network matches that check themselves**, handle a lost connection for everyone alike
   and refuse mismatched builds.
@@ -46,8 +49,9 @@ The longest entries, with retail addresses and measurements, are in
   but that run destroys most enemies directly, so it proves the mission scripts
   and not the balance. Four are won with only the forces that the map gives or
   the player builds: Allied missions 1, 3 and 6, and Soviet mission 6.
-- **Only the two Yuri's Revenge campaigns are in.** The Red Alert 2 campaigns are
-  not.
+- **The Red Alert 2 missions are not compared with retail.** Only the binary of Yuri's
+  Revenge was read. Both campaigns start, save, load and go from a win to the next
+  mission; most of their missions were not played.
 - **A computer opponent can get stuck on one building.** If its base has no room for the
   next building of the plan, it builds it, takes the money back and tries again, and
   nothing later in the plan is built. On the map River Ram this happened with the Iron
@@ -58,8 +62,9 @@ The longest entries, with retail addresses and measurements, are in
   public pairing server, but it gives out no relay addresses yet. Two players behind
   strict routers may not connect. The server accepts the game only from `localhost:4000`
   and the iOS app.
-- **A LAN room does not check that there are two sides.** If every player joins the team
-  of the computers, the match has no enemies.
+- **A network match can hang at its start.** This happened once in five matches with three
+  browsers. The cause is not known. Leave the match and open the room again.
+- **The iOS app of this version was not built or run on a device.**
 - **A save made during a match does not load in a build with another state
   version.** The save at the start of each mission does.
 - **The mission movies come from the import script.** The import inside the browser
@@ -87,6 +92,18 @@ The longest entries, with retail addresses and measurements, are in
 - **Base gates open for their owner and allies**, and close again.
 - **Crates that a mission map contains can be picked up**, and give the bonus that the
   map names.
+- **The campaign has a speed slider**, on its own screen and in the pause menu. It starts
+  at the classic speed.
+
+#### Red Alert 2 and Yuri's Revenge
+
+- **The first launch asks which game to play**, and the main menu switches between them.
+  An existing profile stays with Yuri's Revenge.
+- **Each game has its own rules, menu, films, saves and replays.** Red Alert 2 has its two
+  campaigns and Boot Camp.
+- **A game folder or an archive can be imported inside the game**, for either game. The
+  folder is checked before anything is written. Missing music or video does not stop the
+  import.
 
 #### Saving
 
@@ -106,7 +123,15 @@ The longest entries, with retail addresses and measurements, are in
   link does not stall every turn.
 - **A player who disconnects is handled the same way for everyone.** The others see a
   waiting dialog, and after a timeout the drop applies on one agreed tick.
-- **In fixed teams, a living ally takes over the army of a lost player.**
+- **The host chooses what happens to the army of a player who leaves**: it is destroyed as
+  in retail, or it goes to the strongest ally, to the weakest one, or first to an ally who
+  cannot build. The allies can vote on it if the host allows that. Retail's rule is the
+  default.
+- **Join Room lists the open rooms that share your internet address**, so players in one
+  home need no code.
+- **Chat and taunts work in a match.**
+- **The connection window shows the real ping of each player.**
+- **A room does not start with one side only**, and the host reads why.
 - **Different builds, rules or mods cannot start a match together.** The room refuses
   them with a reason.
 - **Two players pair by a six-character room code** through a public pairing server. The
@@ -117,8 +142,10 @@ The longest entries, with retail addresses and measurements, are in
 
 #### Interface
 
-- **HUD Scale in Native pixel scale.** Ctrl+wheel steps the size of the interface,
-  Ctrl+0 resets it, and Options shows the value.
+- **The menu, the HUD and the map have separate sizes.** A new profile starts with a menu
+  that fills the window, an automatic HUD and the map at 100%. Ctrl+wheel steps the size
+  of the interface and Ctrl+0 resets it. Saved options keep their sizes.
+- **Scaled mode draws the map at the exact zoom you ask for**, in steps of 0.1.
 - **An armed superweapon shows pulsing range rings** under the cursor, in the player's
   colour.
 - **The logo movie plays at each start and the intro once**, before the main menu, where
@@ -136,6 +163,8 @@ The longest entries, with retail addresses and measurements, are in
 - **Crushing follows retail.** Infantry ahead of a crusher scatters only when the rules
   allow it, a wall that a player built is crushed like a map wall, and a crushed
   transport takes its passengers with it.
+- **A standing vehicle turns in as many ticks as in retail.** A moving one, a turret and an aircraft
+  still take one tick more.
 - **Planes enter from the map edge of their house**, and all planes of a paradrop start
   together.
 
@@ -197,6 +226,8 @@ The longest entries, with retail addresses and measurements, are in
 - **Boris.** His MiGs enter spread out, fire real missiles in one volley, fly through
   and turn home. They break off when he stops painting. He can call them on a friendly
   building with a forced attack.
+- **Robot Tank.** When its control centre is lost, it goes offline at once, spins to a
+  stop, and sinks if it is over water.
 - **Siege Chopper.** It lands before it unfolds, plays its animation, and refuses to
   move while deployed.
 - **Terror Drone.** A repair, the Iron Curtain or a Grinder ends the infestation as in
@@ -232,6 +263,8 @@ The longest entries, with retail addresses and measurements, are in
 - **A Service Depot charges the full price of a step or repairs nothing.**
 - **A war factory holds the next vehicle until its door has closed.** An idle factory of
   the same type takes it over.
+- **Each building goes up and packs in its own time**, as its animation gives in retail,
+  not in one time for all.
 - **A destroyed or sold building leaves retail's crew**, Yuri's buildings included.
 - **A selected garrison shows its men to every player.**
 
@@ -313,6 +346,7 @@ The longest entries, with retail addresses and measurements, are in
 
 #### Combat and bridges
 
+- **A sunk ship or vehicle froze on the surface** instead of going down.
 - **Nukes, shrapnel and airburst shells did no damage.**
 - **A unit held by a Magnetron could not be shot**, and Stop did not release it.
 - **Vehicles never rocked** under a Terror Drone or a heavy hit.
@@ -333,6 +367,12 @@ The longest entries, with retail addresses and measurements, are in
 
 #### Interface and sound
 
+- **The sound of a big mission broke up**, because hundreds of silent loops starved the
+  audio.
+- **Birds, wind and waves played at a fraction of their volume.**
+- **Six key commands did nothing**, among them the scrolling of the sidebar.
+- **The hint bar under the main menu was invisible.**
+- **Boris showed the wrong cursor over a building.**
 - **Opening the in-game menu made the cursor jump**, and a browser glitch could throw it
   to the edge of the screen.
 - **The locked cursor ran slower than the mouse** in Native pixel scale.
@@ -343,6 +383,10 @@ The longest entries, with retail addresses and measurements, are in
 - **Every explosion played its sound twice**, and some sounds had the wrong place.
 - **The Guardian GI's missile was silent.**
 
+#### Game files
+
+- **Some numbers did not come from your game files.** The engine carried its own values for
+  refunds, flak damage, muzzle positions and lobby defaults. They now come from your copy.
 - **Two retail files are out of `ra2cd.mix`.** `MAJOR.PCX` and `MPFREEFORALLMD.INI`
   had stayed in every release since 0.2.0, because the script that removes such files
   computed some name hashes wrong. The game reads both from your own import. A new

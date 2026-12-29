@@ -1,11 +1,21 @@
 # How AI was used on this project
 
-Three models did different jobs in the original port. This file says which, because the commit
-history is authored by a human and won't tell you.
+This file says which AI models did which jobs, because the commit history is authored by a human and
+won't tell you.
+
+## This project, since September 2026
+
+The code was written with AI and directed by a human who plays the game, reports what looks wrong and
+decides what ships. Claude, through Claude Code, plans the work, reads the decompile, reviews and tests.
+Since 0.8.0 OpenAI's Codex has written much of the code from those plans.
+
+The sections below describe the port that this project grew out of,
+[RedAlert2-Mac-iOS-iPad](https://github.com/ammaarreshi/RedAlert2-Mac-iOS-iPad), where three models did
+different jobs. Its own words are kept, but for the notes on 0.8.0.
 
 ## Claude (Fable 5) — via Claude Code
 
-The long agentic work, and most of the code in this repository: the
+The long agentic work, and most of the code of that port: the
 Swift/WKWebView shell, first-launch asset seeding, RTS touch controls,
 mid-match save/load on the replay system, Yuri's Revenge support, the lighting
 audit and its fixes, and the thermal pass. Also the README, the porting
