@@ -67,6 +67,13 @@ interface LanGameTurnMessage {
     checkpoint?: LanTurnCheckpoint;
 }
 
+interface LanGameTauntMessage {
+    type: 'lan-game-taunt';
+    gameId: string;
+    fromPeerId: string;
+    tauntNo: number;
+}
+
 interface LanGameLoadProgressMessage {
     type: 'lan-game-load-progress';
     gameId: string;
@@ -223,6 +230,7 @@ export class LanMatchSession {
 
     public readonly onSnapshotChange = new EventDispatcher<this, LanMatchSnapshotState>();
     public readonly onActionsReceived = new EventDispatcher<this, string>();
+    public readonly onTaunt = new EventDispatcher<this, { from: string; tauntNo: number }>();
     /** Raised once, with the reason, when this peer is out of the match: a decision names it, or it suspects every other peer of a match of 3+. */
     public readonly onLocalDropped = new EventDispatcher<this, string>();
 
@@ -290,6 +298,21 @@ export class LanMatchSession {
 
     isLocalDropped(): boolean {
         return this.localDropped;
+    }
+
+    sendTaunt(tauntNo: number, skipNames: ReadonlySet<string>): void {
+        if (this.disposed || this.localDropped || !isInteger(tauntNo) || tauntNo < 1 || tauntNo > 8) return;
+        for (const { id, isSelf, status } of this.lastSnapshot.members) {
+            if (isSelf || status !== 'connected' || !this.activePeerIds.has(id) || !this.agreement.members.includes(id)) continue;
+            if (skipNames.has(this.assignmentByPeerId.get(id)!.name)) continue;
+            try {
+                this.transport.sendAppMessage?.(id, {
+                    type: 'lan-game-taunt', gameId: this.descriptor.gameId, fromPeerId: this.agreement.self, tauntNo,
+                } satisfies LanGameTauntMessage);
+            } catch (error) {
+                warnLanMatch('taunt-failed', { to: id, error: String(error) });
+            }
+        }
     }
 
     reportLoadProgress(percent: number): void {
@@ -548,7 +571,7 @@ export class LanMatchSession {
 
     private handleAppMessage(entry: LanMeshAppMessage, _source: LanMeshSession): void {
         if (this.disposed || this.localDropped || !entry.payload || typeof entry.payload !== 'object') return;
-        const message = entry.payload as LanGameTurnMessage | LanGameLoadProgressMessage | ProtocolMessage;
+        const message = entry.payload as LanGameTurnMessage | LanGameLoadProgressMessage | LanGameTauntMessage | ProtocolMessage;
         if (message.gameId !== this.descriptor.gameId) return;
         const via = message.fromPeerId;
         if (via !== entry.from.id || !this.isAssignedPeer(via)) {
@@ -556,6 +579,13 @@ export class LanMatchSession {
             return;
         }
         if (!this.agreement.members.includes(via)) return;
+        if (message.type === 'lan-game-taunt') {
+            const { tauntNo } = message;
+            if (isInteger(tauntNo) && tauntNo >= 1 && tauntNo <= 8) {
+                this.onTaunt.dispatch(this, { from: this.assignmentByPeerId.get(via)!.name, tauntNo });
+            }
+            return;
+        }
         if (message.type === 'lan-game-load-progress') {
             if (isInteger(message.loadPercent) && message.loadPercent > (this.loadPercentByPeerId.get(via) ?? 0)) {
                 this.loadPercentByPeerId.set(via, Math.min(100, message.loadPercent));

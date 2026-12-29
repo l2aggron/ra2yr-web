@@ -82,6 +82,8 @@ import { pauseForSave, resumeSnapshot, resumeCampaign, type CampaignSave } from 
 import { createCampaignGameOpts, startMission, type MissionEntry } from '@/game/gameopts/CampaignGameOpts';
 import type { MapBasic } from '@/data/map/MapBasic';
 import { disposeSnapshotGame } from './GameLoader';
+import { TauntHandler } from './TauntHandler';
+import { TauntPlayback } from './TauntPlayback';
 import { Engine } from '@/engine/Engine';
 import * as A from '@/gui/screen/game/worldInteraction/WorldInteractionFactory';
 import { ChatMessageFormat } from '@/gui/chat/ChatMessageFormat';
@@ -917,7 +919,7 @@ export class GameScreen extends RootScreen {
         const eva = new Eva(evaSpecs, this.sound, this.renderer);
         eva.init();
         this.disposables.add(eva);
-        this.initUi(localPlayer, game, undefined, actionQueue, actionFactory, this.hud, eva, uiInitResult, restored);
+        this.initUi(localPlayer, game, actionQueue, actionFactory, this.hud, eva, uiInitResult, restored);
         const worldScene = uiInitResult.worldViewInitResult?.worldScene;
         if (worldScene) {
             this.activeWorldScene = worldScene;
@@ -1394,7 +1396,7 @@ export class GameScreen extends RootScreen {
         pingMonitor.monitor();
         this.disposables.add(pingMonitor);
     }
-    private initUi(localPlayer: any, game: any, replayRecorder: any, actionQueue: any, actionFactory: any, hud: any, eva: any, uiInitResult: any, restored?: UiState): void {
+    private initUi(localPlayer: any, game: any, actionQueue: any, actionFactory: any, hud: any, eva: any, uiInitResult: any, restored?: UiState): void {
         const { messageList, chatHistory } = uiInitResult;
         const soundHandler = new SoundHandler(game, uiInitResult.worldViewInitResult.worldSound, eva, this.sound, game.events, messageList, this.strings, localPlayer);
         soundHandler.init?.();
@@ -1464,6 +1466,13 @@ export class GameScreen extends RootScreen {
             );
         }
         this.disposables.add(menu, () => this.menu = undefined);
+        let tauntHandler: TauntHandler | undefined;
+        if (this.lanMatchSession) {
+            tauntHandler = new TauntHandler(this.lanMatchSession, localPlayer, game, this.replayRecorderInstance,
+                this.tauntsEnabled, new TauntPlayback(this.sound.audioSystem, Engine.getTaunts()), this.mutedPlayers);
+            tauntHandler.init();
+            this.disposables.add(tauntHandler);
+        }
         if (localPlayer.isObserver) {
             const worldScene = uiInitResult.worldViewInitResult.worldScene;
             const renderableManager = uiInitResult.worldViewInitResult.renderableManager;
@@ -1477,7 +1486,7 @@ export class GameScreen extends RootScreen {
             const renderableManager = uiInitResult.worldViewInitResult.renderableManager;
             const textColor = hud.getTextColor?.();
             const worldInteractionFactory = new A.WorldInteractionFactory(localPlayer, game, game.unitSelection, renderableManager, this.uiScene, worldScene, this.pointer, this.renderer, this.keyBinds, this.generalOptions, this.runtimeVars.freeCamera, this.runtimeVars.debugPaths, this.config.devMode, document, this.minimap, this.strings, textColor, game.debugText, this.battleControlApi, uiInitResult.worldViewInitResult.ovlPalette);
-            this.playerUi = new CombatantUi(game, localPlayer, this.isSinglePlayer, actionQueue, actionFactory, this.sidebarModel, this.renderer, worldScene, soundHandler, messageList, this.sound, eva, worldInteractionFactory, menu, this.pointer, this.runtimeVars, this.speedCheat, this.strings, undefined, renderableManager, superWeaponFxHandler, beaconFxHandler, this.messageBoxApi, this.config.discordUrl);
+            this.playerUi = new CombatantUi(game, localPlayer, this.isSinglePlayer, actionQueue, actionFactory, this.sidebarModel, this.renderer, worldScene, soundHandler, messageList, this.sound, eva, worldInteractionFactory, menu, this.pointer, this.runtimeVars, this.speedCheat, this.strings, tauntHandler, renderableManager, superWeaponFxHandler, beaconFxHandler, this.messageBoxApi, this.config.discordUrl);
         }
         this.playerUi.init?.(hud, restored ? () => {
             apply(restored, scene, this.sidebarModel, this.inputLock, localPlayer, soundHandler);

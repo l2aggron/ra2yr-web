@@ -1,3 +1,4 @@
+import type { TauntHandler } from './TauntHandler';
 import React from 'react';
 import { cheatCommandsAllowed } from '@/gui/screen/game/cheatCommands';
 import { CompositeDisposable } from '@/util/disposable/CompositeDisposable';
@@ -100,7 +101,7 @@ export class CombatantUi {
     private planningMode?: PlanningMode;
     private specialMode?: SpecialActionMode;
     public worldInteraction?: any;
-    constructor(private game: any, private player: any, private isSinglePlayer: boolean, private actionQueue: any, private actionFactory: any, private sidebarModel: any, private renderer: any, private worldScene: any, private soundHandler: any, private messageList: any, private sound: any, private eva: any, private worldInteractionFactory: any, private gameMenu: any, private pointer: any, private runtimeVars: any, private speedCheat: any, private strings: any, private tauntHandler: any, private renderableManager: any, private superWeaponFxHandler: any, private beaconFxHandler: any, private messageBoxApi: any, private discordUrl?: string) { }
+    constructor(private game: any, private player: any, private isSinglePlayer: boolean, private actionQueue: any, private actionFactory: any, private sidebarModel: any, private renderer: any, private worldScene: any, private soundHandler: any, private messageList: any, private sound: any, private eva: any, private worldInteractionFactory: any, private gameMenu: any, private pointer: any, private runtimeVars: any, private speedCheat: any, private strings: any, private tauntHandler: TauntHandler | undefined, private renderableManager: any, private superWeaponFxHandler: any, private beaconFxHandler: any, private messageBoxApi: any, private discordUrl?: string) { }
     init(hud: any, restoreView?: () => void): void {
         const unitSelection = this.game.getUnitSelection();
         const placementMode = PlacementMode.factory(this.game, this.player, this.renderer, this.worldScene, this.eva);
