@@ -2,7 +2,7 @@
 import { AiDifficulty } from '../../src/game/gameopts/GameOpts.ts';
 import { caption, frameCast, markAction, revealCast, revealMap } from '../lib/game.mjs';
 import { deployLocalMcv, toMatch } from '../lib/match.mjs';
-import { botsOnScreen, pollBotState } from '../lib/botMatch.mjs';
+import { pollBotState } from '../lib/botMatch.mjs';
 import { MATRIX_CELLS } from '../lib/matchMatrix.mjs';
 
 export const description = 'AC-15 Supalosa Normal builds a Soviet base and attacks a passive player';
@@ -10,6 +10,7 @@ export const boot = 'menu';
 export const map = 'riverram.map';
 export const wallLimitMinutes = 25;
 
+const BASE = ['NACNST', 'NAREFN', 'NAHAND', 'NAWEAP'];
 const buildLimit = 7200;
 const attackLimit = 24000;
 const customBotId = 'supalosa-normal';
@@ -29,23 +30,25 @@ export async function run({ page, config, expect, log }) {
         const house = game.getCombatants().find(p => p.isAi);
         const adapter = game.botManager.bots.get(house);
         window.__e2eCast.opponent = house.getOwnedObjects().filter(o => o.isSpawned && o.tile);
-        const extraTiles = [];
-        for (const p of game.getCombatants()) {
-            const start = game.map.startingLocations[p.startLocation];
-            for (const dx of [-14, 14]) for (const dy of [-14, 14]) {
-                const tile = game.map.tiles.getByMapCoords(start.x + dx, start.y + dy);
-                if (tile) extraTiles.push({ rx: tile.rx, ry: tile.ry });
-            }
-        }
-        return { id: house.customBotId, adapter: adapter?.constructor.name, extraTiles };
+        const around = (x, y, r) => [-r, r].flatMap(dx => [-r, r].map(dy => ({ rx: x + dx, ry: y + dy })))
+            .filter(({ rx, ry }) => game.map.tiles.getByMapCoords(rx, ry));
+        const start = game.map.startingLocations[house.startLocation];
+        const home = window.__e2eCast.home.tile;
+        return { id: house.customBotId, adapter: adapter?.constructor.name, base: around(start.x, start.y, 13), yard: around(home.rx, home.ry, 12) };
     });
     expect(setup.id === customBotId && setup.adapter === 'BuiltInBotAdapter',
         'AC-15 Supalosa Normal uses the built-in adapter', setup);
     await revealMap(page);
-    const revealed = await revealCast(page, null, setup);
-    const framed = await frameCast(page, null, setup);
-    expect(revealed.clear, 'AC-15 Both bases are clear of shroud', revealed.shrouded);
-    expect(framed.visible, 'AC-15 Both bases and their approaches are visible', framed);
+    // Two bases do not fit one frame at the lowest zoom, so the shot follows the phase: first the bot's base,
+    // then the passive yard with every cell the attack check counts.
+    const shoot = async (keys, extraTiles, what) => {
+        const revealed = await revealCast(page, keys, { extraTiles });
+        const framed = await frameCast(page, keys, { extraTiles });
+        expect(revealed.clear, `AC-15 ${what} is clear of shroud`, revealed.shrouded);
+        expect(framed.visible, `AC-15 ${what} is visible`, framed);
+        return framed.box;
+    };
+    const box = await shoot(['opponent'], setup.base, "The bot's base");
     const title = 'AC-15 Supalosa Normal at speed 6';
     await markAction(page, { caption: title + '\nBuild a yard, refinery, barracks and war factory' });
 
@@ -54,15 +57,16 @@ export async function run({ page, config, expect, log }) {
         if (!game) return null;
         const house = game.getCombatants().find(p => p.isAi);
         const units = house.getOwnedObjects().filter(o => o.isSpawned && !o.isDestroyed && o.tile);
-        const buildings = units.filter(o => o.isBuilding()).map(o => o.name);
+        const buildings = units.filter(o => o.isBuilding()).map(o => ({ name: o.name, rx: o.tile.rx, ry: o.tile.ry }));
         const fighters = units.filter(o => {
             const r = o.rules;
             return (o.isInfantry?.() || o.isVehicle?.()) && (r.primary || r.secondary || r.weaponCount > 0)
                 && !r.harvester && !r.resourceGatherer && !r.engineer && !r.agent && !o.limboData;
         });
-        const distance = fighters.reduce((min, o) =>
-            Math.min(min, Math.hypot(o.tile.rx - home.rx, o.tile.ry - home.ry)), Infinity);
-        return { tick: game.currentTick, buildings, distance, plan: game.houseProduction.nodes.has(house) };
+        const near = fighters.filter(o => Math.hypot(o.tile.rx - home.rx, o.tile.ry - home.ry) <= 12).map(o => o.name);
+        const yard = window.__e2eCast.home;
+        const yardHp = yard.isDestroyed ? 0 : yard.healthTrait.health;
+        return { tick: game.currentTick, buildings, near, yardHp, plan: game.houseProduction.nodes.has(house) };
     }, cy);
 
     let built, attacked, state, tick = 0;
@@ -70,18 +74,23 @@ export async function run({ page, config, expect, log }) {
         state = await pollBotState(read, tick);
         tick = state.tick;
         if (state.plan) throw new Error(`AC-15 Retail base plan at tick ${tick}`);
-        if (!built && tick <= buildLimit && ['NACNST', 'NAREFN', 'NAHAND', 'NAWEAP'].every(b => state.buildings.includes(b))) {
+        if (!built && tick <= buildLimit && BASE.every(b => state.buildings.some(o => o.name === b))) {
             built = state;
-            await caption(page, title + '\nArmed units approach the passive player within 12 cells');
+            const off = state.buildings.filter(o => BASE.includes(o.name)
+                && !(o.rx >= box.minRx && o.rx <= box.maxRx && o.ry >= box.minRy && o.ry <= box.maxRy));
+            expect(!off.length, 'AC-15 The four buildings stand inside the frame', off);
+            await page.waitForTimeout(3000);
+            await shoot(['home'], setup.yard, 'The passive yard');
+            await caption(page, title + '\nThree or more fighters come and damage the passive yard');
         }
-        if (built && state.distance <= 12 && tick <= attackLimit) attacked = state;
+        // One dog or conscript near the yard can be a scout; an attack is a group that hits the yard.
+        if (built && state.near.length >= 3 && state.yardHp < 100 && tick <= attackLimit) attacked = state;
         if (attacked || tick >= attackLimit || (!built && tick >= buildLimit)) break;
         await page.waitForTimeout(200);
     }
-    const view = await botsOnScreen(page);
-    expect(view && !view.off.length && !view.shrouded.length, 'AC-15 Supalosa units remain visible', view);
     expect(Boolean(built), `AC-15 Four Soviet buildings by tick ${buildLimit} (120 s)`, built ?? state);
-    expect(Boolean(attacked), `AC-15 Fighters within 12 cells by tick ${attackLimit} (400 s)`, attacked ?? state);
+    expect(Boolean(attacked), `AC-15 A group within 12 cells damages the yard by tick ${attackLimit} (400 s)`, attacked ?? state);
+    if (attacked) await page.waitForTimeout(10000); // The recording shows the fight.
     log(`AC-15 No retail plan through tick ${tick} (${(tick / 60).toFixed(1)} s), base ${built?.tick}, attack ${attacked?.tick}`);
     return { built, attacked, tick };
 }

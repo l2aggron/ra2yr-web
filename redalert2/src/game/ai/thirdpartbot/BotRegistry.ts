@@ -126,7 +126,11 @@ export class BotRegistry {
         try {
             const bots: PersistedBot[] = JSON.parse(data);
             for (const bot of bots) {
-                if (SUPALOSA_BOTS.has(bot.id) || this.bots.has(bot.id)) {
+                if (SUPALOSA_BOTS.has(bot.id)) {
+                    console.warn(`[BotRegistry] Stored bot "${bot.id}" is skipped: the ID belongs to a built-in bot.`);
+                    continue;
+                }
+                if (this.bots.has(bot.id)) {
                     continue;
                 }
                 const meta = BotSandbox.loadBotFromSource(bot.source, bot.sourceFile);

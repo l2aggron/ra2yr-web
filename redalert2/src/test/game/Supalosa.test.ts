@@ -7,6 +7,7 @@ import { BotSandbox } from '@/game/ai/thirdpartbot/BotSandbox';
 import { BotRegistry } from '@/game/ai/thirdpartbot/BotRegistry';
 import { ThirdPartyBotAdapter } from '@/game/ai/thirdpartbot/ThirdPartyBotAdapter';
 import { BuiltInBotAdapter } from '@/game/ai/thirdpartbot/builtIn/BuiltInBotAdapter';
+import { LanRoomSession } from '@/network/lan/LanRoomSession';
 import { PregameController } from '@/gui/screen/mainMenu/lobby/PregameController';
 
 const levels = ['Easy', 'Normal', 'Brutal'];
@@ -26,6 +27,21 @@ test('AC-9 factory resolves each profile from its id', () => {
     ));
     expect(create(saved[0].customBotId)).toBeInstanceOf(BuiltInBotAdapter);
     expect(create(saved[1].customBotId)).toBeInstanceOf(DummyBot);
+});
+
+test('AC-9 a LAN room carries the id of the seat to its peers', () => {
+    const seat = { difficulty: AiDifficulty.Custom, customBotId: ids[1], countryId: 0, colorId: 0, startPos: 0, teamId: 3 };
+    const room = Object.assign(Object.create(LanRoomSession.prototype), {
+        roomState: {}, isHost: () => true, reconcileRoomStateWithMesh() {}, broadcastStateSync() {}, dispatchSnapshot() {},
+    });
+    room.applyHostPregameSnapshot({
+        gameOpts: { mapOfficial: true, humanPlayers: [], aiPlayers: [undefined, seat] } as any,
+        slotsInfo: [{ type: 4, difficulty: AiDifficulty.Custom, customBotId: ids[1] }],
+    });
+    const received = JSON.parse(JSON.stringify(room.roomState));
+    expect(received.gameOpts.aiPlayers[1]).toEqual(seat);
+    expect(received.slotsInfo[0].customBotId).toBe(ids[1]);
+    expect(create(received.gameOpts.aiPlayers[1].customBotId)).toBeInstanceOf(BuiltInBotAdapter);
 });
 
 test('AC-8 AC-13 lobby order and protected built-in ids with and without uploads', () => {

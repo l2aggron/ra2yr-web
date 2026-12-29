@@ -178,6 +178,7 @@ function cloneAiPlayer(ai: any) {
     return ai
         ? {
             difficulty: ai.difficulty,
+            customBotId: ai.customBotId,
             countryId: ai.countryId,
             colorId: ai.colorId,
             startPos: ai.startPos,
@@ -218,6 +219,7 @@ function cloneSlotsInfo(slotsInfo: SlotInfo[]): SlotInfo[] {
         type: slot.type,
         name: slot.name,
         difficulty: slot.difficulty,
+        customBotId: slot.customBotId,
     }));
 }
 
