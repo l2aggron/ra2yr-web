@@ -161,6 +161,7 @@ export class Renderer {
         if (!this.stats) {
             this.stats = new Stats();
             this.stats.showPanel(0);
+            this.stats.dom.style.pointerEvents = 'none';
             this.stats.dom.style.top = 'auto';
             this.stats.dom.style.bottom = '0px';
             this.stats.dom.classList.add('stats-layer');

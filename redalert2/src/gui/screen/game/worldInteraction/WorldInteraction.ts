@@ -324,7 +324,7 @@ export class WorldInteraction {
         }
     };
     private readonly handleMouseDown = (event: any): void => {
-        if (this.inputLocked) return;
+        if (this.inputLocked || event.button > 2) return;
         if (!rectContainsPoint(this.worldScene.viewport, event.pointer) || this.mousePressed !== undefined) {
             return;
         }
@@ -360,7 +360,7 @@ export class WorldInteraction {
         }
     };
     private readonly handleMouseUp = (event: any): void => {
-        if (this.inputLocked) return;
+        if (this.inputLocked || event.button > 2) return;
         if (this.hasFaultyCtrlLeftClick && event.ctrlKey && event.button === 2) {
             event.button = 0;
         }

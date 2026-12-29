@@ -68,7 +68,7 @@ export class SidebarCard extends UiComponent<SidebarCardProps> {
     constructor(props: SidebarCardProps) {
         super(props);
         this.handleWheel = (e: any) => {
-            this.scrollToOffset(this.pagingOffset + (0 < e.wheelDeltaY ? 2 : -2));
+            this.scrollRow(0 < e.wheelDeltaY ? 1 : -1);
         };
     }
     private handleWheel: (e: any) => void;
@@ -436,6 +436,9 @@ export class SidebarCard extends UiComponent<SidebarCardProps> {
         }
         this.updateSlots(this.props.sidebarModel.activeTab.items, this.props.slots);
         return oldOffset !== this.pagingOffset;
+    }
+    scrollRow(direction: -1 | 1): boolean {
+        return this.scrollToOffset(this.pagingOffset + direction * 2);
     }
     pageDown(): boolean {
         return this.scrollToOffset(this.pagingOffset + this.props.slots);

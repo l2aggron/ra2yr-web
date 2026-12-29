@@ -50,7 +50,9 @@ export class KeyBinds {
             }
             this.loadHotKeys(iniFile);
         }
-        this.addHotKey(KeyCommandType.Scoreboard, 9);
+        if (!this.hotKeys.has(9) && !this.getHotKey(KeyCommandType.Scoreboard)) {
+            this.addHotKey(KeyCommandType.Scoreboard, 9);
+        }
     }
     async saveIni(iniFile: any): Promise<void> {
         await this.configDir?.writeFile(new VirtualFile(new DataStream().writeString(iniFile.toString()), this.persistFileName));

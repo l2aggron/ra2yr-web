@@ -10,6 +10,7 @@ import { KeyCommandType } from '@/gui/screen/game/worldInteraction/keyboard/KeyC
 import { MapPanningHelper } from '@/engine/util/MapPanningHelper';
 import { SelectGroupCmd } from '@/gui/screen/game/worldInteraction/keyboard/command/SelectGroupCmd';
 import { CenterGroupCmd } from '@/gui/screen/game/worldInteraction/keyboard/command/CenterGroupCmd';
+import type { Hud } from '@/gui/screen/game/component/Hud';
 import { SidebarItemTargetType, SidebarCategory } from '@/gui/screen/game/component/hud/viewmodel/SidebarModel';
 import { EventType } from '@/game/event/EventType';
 import { SellMode } from '@/gui/screen/game/worldInteraction/SellMode';
@@ -88,6 +89,7 @@ export function createCoalescedAvailabilityAnnouncer(getAvailable: () => any[], 
 }
 export class CombatantUi {
     private readonly disposables = new CompositeDisposable();
+    private hud?: Hud;
     private hudDisposables = new CompositeDisposable();
     private lastSelectionHash?: string;
     private placementMode?: PlacementMode;
@@ -256,6 +258,7 @@ export class CombatantUi {
         this.disposables.add(() => this.gameMenu.onToggleAlliance.unsubscribe(handleToggleAlliance));
     }
     private initHudEventListeners(hud: any, sellMode: SellMode, repairMode: RepairMode, beaconMode: BeaconMode, worldInteraction: any): void {
+        this.hud = hud;
         this.hudDisposables.dispose();
         this.hudDisposables = new CompositeDisposable();
         const onSidebarSlotClick = (event: any) => this.handleSidebarSlotClick(event);
@@ -533,6 +536,10 @@ export class CombatantUi {
         worldInteraction
             .registerKeyCommand(KeyCommandType.Options, () => this.gameMenu.open())
             .registerKeyCommand(KeyCommandType.Scoreboard, () => this.gameMenu.openDiplo())
+            .registerKeyCommand(KeyCommandType.SidebarUp, () => this.hud?.scrollSidebar(-1))
+            .registerKeyCommand(KeyCommandType.SidebarDown, () => this.hud?.scrollSidebar(1))
+            .registerKeyCommand(KeyCommandType.SidebarPageUp, () => this.hud?.scrollSidebar(-1, true))
+            .registerKeyCommand(KeyCommandType.SidebarPageDown, () => this.hud?.scrollSidebar(1, true))
             .registerKeyCommand(KeyCommandType.DeployObject, () => this.handleDeploy())
             .registerKeyCommand(KeyCommandType.StopObject, () => this.handleStop())
             .registerKeyCommand(KeyCommandType.GuardObject, () => this.handleGuard())

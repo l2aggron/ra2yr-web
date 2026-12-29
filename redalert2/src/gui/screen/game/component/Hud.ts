@@ -160,6 +160,12 @@ export class Hud extends UiObject {
     get onMessageCancel() {
         return this._onMessageCancel.asEvent();
     }
+    scrollSidebar(direction: -1 | 1, page = false): void {
+        const card = this.sidebarCard;
+        if (!card) return;
+        const moved = page ? (direction > 0 ? card.pageDown() : card.pageUp()) : card.scrollRow(direction);
+        this._onScrollButtonClick.dispatch(this, moved);
+    }
     get onScrollButtonClick() {
         return this._onScrollButtonClick.asEvent();
     }
@@ -416,7 +422,7 @@ export class Hud extends UiObject {
             x: scrollButtonX,
             y: side3Top + scrollButtonY,
             ref: (ref: any) => (this.pgDnButton = ref),
-            onClick: () => this._onScrollButtonClick.dispatch(this, this.sidebarCard.pageDown()),
+            onClick: () => this.scrollSidebar(1, true),
         }), jsx.jsx(SidebarIconButton, {
             image: aggregatedImageData.file,
             palette: sidebarPalette,
@@ -425,7 +431,7 @@ export class Hud extends UiObject {
             x: scrollButtonX + rDnImg.width,
             y: side3Top + scrollButtonY,
             ref: (ref: any) => (this.pgUpButton = ref),
-            onClick: () => this._onScrollButtonClick.dispatch(this, this.sidebarCard.pageUp()),
+            onClick: () => this.scrollSidebar(-1, true),
         })), jsx.jsx("container", { x: this.viewport.x, y: actionBarY }, jsx.jsx("container", { x: lendcapImg.width, zIndex: 1 }, this.renderCommandBarButtons(aggregatedImageData, this.commandBarButtonTypes, bttnbkgdImg.width, buttonBackgroundCount)), jsx.jsx("sprite-batch", null, jsx.jsx("sprite", { static: true, image: lendcapImg, palette: sidebarPalette }), new Array(buttonBackgroundCount).fill(0).map((_, index) => jsx.jsx("sprite", {
             static: true,
             image: bttnbkgdImg,

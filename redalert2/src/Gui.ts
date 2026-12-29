@@ -54,6 +54,7 @@ export class Gui {
     private viewport: BoxedVar<ViewportRect>;
     private rootEl: HTMLElement;
     private renderer?: Renderer;
+    private syncStats?: () => void;
     private uiScene?: UiScene;
     private jsxRenderer?: JsxRenderer;
     private uiAnimationLoop?: UiAnimationLoop;
@@ -97,6 +98,13 @@ export class Gui {
         await this.loadGameResources();
         await this.initAudioSystem();
         await this.initOptionsSystem();
+        const fps: BoxedVar<boolean> = this.runtimeVars.fps;
+        this.syncStats = () => {
+            if (fps.value) this.renderer?.initStats(this.rootEl);
+            else this.renderer?.destroyStats();
+        };
+        fps.onChange.subscribe(this.syncStats);
+        this.syncStats();
         this.initPointer();
         this.initJsxRenderer();
         this.initRootController();
@@ -452,6 +460,7 @@ export class Gui {
         return this.messageBoxApi;
     }
     async destroy(): Promise<void> {
+        if (this.syncStats) this.runtimeVars.fps.onChange.unsubscribe(this.syncStats);
         console.log('[Gui] Destroying GUI system');
         try {
             const { ShpBuilder } = await import('./engine/renderable/builder/ShpBuilder.js');
