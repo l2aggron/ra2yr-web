@@ -13,6 +13,7 @@ import { config, pageUrl } from './config.mjs';
 import { profileDir } from './profileStore.mjs';
 // The engine's own key, not a mirrored string, so a rename cannot desync the harness.
 import { StorageKey } from '../../src/LocalPrefs.ts';
+import { GeneralOptions } from '../../src/gui/screen/options/GeneralOptions.ts';
 import { PreferredHostOpts } from '../../src/gui/screen/mainMenu/lobby/PreferredHostOpts.ts';
 import { GameSpeed, panTo } from './game.mjs';
 import {
@@ -144,7 +145,7 @@ const pagesWithoutWebgl = new WeakSet();
  */
 export async function launch({
     profile = 'default', country = config.country, log = null, window = config.window, dsf = config.dsf,
-    record = true, attempts = 3, resetState = true, edition = 'yr',
+    record = true, attempts = 3, resetState = true, freshOptions = false, edition = 'yr',
     windowPos = config.windowPos, windowOffset = [0, 0], extraArgs = [],
 } = {}) {
     // `<name>-<port>`: one profile holds the OPFS copy of one origin (AC-9).
@@ -229,7 +230,7 @@ export async function launch({
             // navigation, which reads as a defect in the scenario.
             await page.goto('about:blank', { waitUntil: 'domcontentloaded', timeout: 15_000 });
             await page.evaluate(() => 1);
-            if (resetState) await resetProfileState(page, country);
+            if (resetState) await resetProfileState(page, country, freshOptions);
             if (edition !== null) {
                 await context.addInitScript(([key, value]) => {
                     if (location.origin !== 'null' && localStorage.getItem(key) === null) localStorage.setItem(key, value);
@@ -280,19 +281,30 @@ export async function launch({
  * is served by the dev middleware and boots nothing, so the clear lands before
  * anything has read a preference.
  */
-async function resetProfileState(page, country) {
+async function resetProfileState(page, country, freshOptions) {
     await page.goto(pageUrl('gameres/manifest.json'), { waitUntil: 'domcontentloaded', timeout: 15_000 });
     // The retail lobby defaults are 10 start units and crates. A stage needs neither: the units take cells
     // the spawn helpers want and shoot at the props.
     const hostOpts = Object.assign(new PreferredHostOpts(), { gameSpeed: 5, unitCount: 0, cratesAppear: false }).serialize();
-    await page.evaluate(([countryKey, country, optsKey, hostOpts]) => {
+    // Most scenarios measure a 1:1 picture. Only first-launch scenarios need the new defaults.
+    let options;
+    if (!freshOptions) {
+        const general = new GeneralOptions();
+        general.graphics.useClassicSizes();
+        general.graphics.resolution.value = { width: 1024, height: 768 };
+        options = general.serialize();
+    }
+    await page.evaluate(([countryKey, country, optsKey, hostOpts, optionsKey, options, introKeys]) => {
         localStorage.clear();
         sessionStorage.clear();
-        // Everything else is better off at its default; the country is not,
-        // because the default IS a die roll (config.country says why).
+        if (options !== undefined) localStorage.setItem(optionsKey, options);
+        // Else every run waits out the whole intro film, 4 minutes (measured 2026-12-29). game-intro drops the mark itself.
+        for (const key of introKeys) localStorage.setItem(key, 'true');
+        // The default country IS a die roll (config.country says why).
         localStorage.setItem(countryKey, country);
         localStorage.setItem(optsKey, hostOpts);
-    }, [StorageKey.LastPlayerCountry, String(country), StorageKey.PreferredGameOpts, hostOpts]);
+    }, [StorageKey.LastPlayerCountry, String(country), StorageKey.PreferredGameOpts, hostOpts, StorageKey.Options, options,
+        [StorageKey.IntroPlayed, StorageKey.IntroPlayedRa2]]);
 }
 
 /**

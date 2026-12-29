@@ -129,6 +129,7 @@ async function runScenario(entry) {
         // OPFS bundle on disk and a full reseed for every scenario that had never
         // run before.
         const { context, page, video, windowSize, audio } = await launch({
+            freshOptions: module.freshOptions,
             profile: module.profile ?? config.profile, country: module.country, log: module.consoleFilter ?? null,
         });
         let booted = false;

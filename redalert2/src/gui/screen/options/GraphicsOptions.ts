@@ -17,10 +17,12 @@ export class GraphicsOptions {
     // pixel per texel the way retail does, Scaled fits the window in CSS pixels
     // and magnifies every sprite by the display scale. See PixelScaleMode.
     pixelScale: BoxedVar<PixelScaleMode>;
+    // Sizes of a new profile. A saved record without them stays classic (unserialize).
+    private static readonly defaultSizes = { hud: AUTO_UI_SCALE, map: DEFAULT_UI_SCALE, fillMenu: true };
     // Native HUD preference. Auto is negative so older readers fall back to 1.
-    uiScale: BoxedVar<number>;
-    readonly mapScale = new BoxedVar(DEFAULT_UI_SCALE);
-    readonly fillMenu = new BoxedVar(false);
+    uiScale = new BoxedVar(GraphicsOptions.defaultSizes.hud);
+    readonly mapScale = new BoxedVar(GraphicsOptions.defaultSizes.map);
+    readonly fillMenu = new BoxedVar(GraphicsOptions.defaultSizes.fillMenu);
 
     sizes(mobile: boolean, map: boolean) {
         return {
@@ -30,6 +32,12 @@ export class GraphicsOptions {
         };
     }
     resetSizes(): void {
+        const defaults = GraphicsOptions.defaultSizes;
+        this.fillMenu.value = defaults.fillMenu;
+        this.uiScale.value = defaults.hud;
+        this.mapScale.value = defaults.map;
+    }
+    useClassicSizes(): void {
         this.fillMenu.value = false;
         this.uiScale.value = this.mapScale.value = DEFAULT_UI_SCALE;
     }
@@ -54,7 +62,6 @@ export class GraphicsOptions {
         // pixelated". Only the desktop layout reads it; the touch layout is
         // designed against a fixed base and is unaffected either way.
         this.pixelScale = new BoxedVar(PixelScaleMode.Native);
-        this.uiScale = new BoxedVar(DEFAULT_UI_SCALE);
     }
     /** Bumped only when a stored value needs migrating; see unserialize. */
     private static readonly SCHEMA_VERSION = 1;
@@ -91,6 +98,8 @@ export class GraphicsOptions {
         // value would otherwise size the whole layout.
         if (u !== undefined && u.length) {
             this.uiScale.value = Number(u) === AUTO_UI_SCALE ? AUTO_UI_SCALE : normalizeUiScale(Number(u));
+        } else {
+            this.uiScale.value = DEFAULT_UI_SCALE;
         }
         // Before these fields one scale sized the map, the HUD and the menu together, in Native only.
         const shared = map === undefined && this.pixelScale.value === PixelScaleMode.Native ? this.uiScale.value : DEFAULT_UI_SCALE;

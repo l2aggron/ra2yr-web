@@ -215,13 +215,13 @@ export const GeneralOpts: React.FC<GeneralOptsProps> = ({ strings, gameSpeed, op
             {UI_SCALE_STEPS.map(step => <Option key={step} value={String(step)} label={Math.round(step * 100) + "%"}/>)}
           </Select>
         </div>}
-        <div className="item" data-r-tooltip="Resize the map independently of the sidebar. Ctrl+0 resets the map and HUD.">
+        <div className="item" data-r-tooltip="Resize the map independently of the sidebar. Ctrl+0 sets the map and HUD to 100%.">
           <span className="label">Map Scale</span>
           <Select initialValue={String(mapScale)} onSelect={(value) => (options.graphics.mapScale.value = Number(value))}>
             {UI_SCALE_STEPS.map(step => <Option key={step} value={String(step)} label={Math.round(step * 100) + "%"}/>)}
           </Select>
         </div>
-        <div className="item" data-r-tooltip="Restore the original menu, HUD and map sizes.">
+        <div className="item" data-r-tooltip="Restore the default menu, HUD and map sizes.">
           <button type="button" className="dialog-button" onClick={() => options.graphics.resetSizes()}>Reset Sizes</button>
         </div>
       </>}

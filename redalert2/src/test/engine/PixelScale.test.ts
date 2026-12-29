@@ -511,8 +511,9 @@ describe('ui-comfort-scale', () => {
         z.setMinZoom(0.2, mapZoomFactor({ ...g.sizes(false, true), hudScale: view.hudScale }));
         return z;
     };
-    test('AC-1 classic defaults', () => {
+    test('AC-1 classic sizes', () => {
         const g = new GraphicsOptions();
+        g.useClassicSizes();
         for (const map of [true, false]) {
             expect(layout(g, map)).toMatchObject({ ...screen, scale: 1, pixelRatio: 1 });
         }
@@ -630,6 +631,7 @@ describe('ui-comfort-scale', () => {
     });
     test('AC-13 save carries player zoom across HUD changes', () => {
         const g = new GraphicsOptions();
+        g.useClassicSizes();
         const original = camera(g);
         original.setZoom(1.2);
         const sidebar = { activeTabId: 0 } as any;
@@ -646,6 +648,35 @@ describe('ui-comfort-scale', () => {
         z.setMinZoom(1.0005, 1);
         expect(z.getZoom()).toBe(1);
     });
+    const sizes = (g: GraphicsOptions) => [g.uiScale.value, g.mapScale.value, g.fillMenu.value];
+    test('AC-17 new profiles retain default sizes on reload', () => {
+        const g = new GraphicsOptions();
+        expect(sizes(g)).toEqual([-1, 1, true]);
+        expect(sizes(new GraphicsOptions().unserialize(g.serialize()))).toEqual([-1, 1, true]);
+    });
+    test('AC-18 missing or empty HUD fields restore classic sizes', () => {
+        for (const data of ['1,1', '1,1,,60', '1,1,,60,1,0', '1,1,,60,1,0,']) {
+            const g = new GraphicsOptions();
+            g.uiScale.value = 2;
+            expect(sizes(g.unserialize(data))).toEqual([1, 1, false]);
+        }
+    });
+    test('AC-19 explicit sizes survive loading', () => {
+        expect(sizes(new GraphicsOptions().unserialize('1,1,,60,1,0,1,1,0'))).toEqual([1, 1, false]);
+        expect(sizes(new GraphicsOptions().unserialize('1,1,,60,1,0,2,1.5,1'))).toEqual([2, 1.5, true]);
+    });
+    test('AC-20 small windows fit the entire menu and keep the HUD at 100%', () => {
+        const g = new GraphicsOptions();
+        for (const [width, height] of [[640, 480], [800, 600], [1024, 600]]) {
+            const menu = layout(g, false, { width, height });
+            expect(menu.width).toBeGreaterThanOrEqual(800);
+            expect(menu.height).toBeGreaterThanOrEqual(600);
+            expect(menu.scale).toBeCloseTo(Math.min(width / 800, height / 600));
+            expect(menu.width * menu.scale).toBeLessThanOrEqual(width);
+            expect(menu.height * menu.scale).toBeLessThanOrEqual(height);
+            expect(layout(g, true, { width, height }).hudScale).toBe(1);
+        }
+    });
     const custom = () => new GraphicsOptions().unserialize('1,1,,60,1,0,-1,1.5,1');
     test('AC-14 sizes survive reload and old readers default Auto to one', () => {
         const stored = custom().serialize();
@@ -655,8 +686,10 @@ describe('ui-comfort-scale', () => {
     });
     test('AC-15 reset restores all sizes', () => {
         const g = custom();
+        g.uiScale.value = 2;
+        g.fillMenu.value = false;
         g.resetSizes();
-        expect([g.uiScale.value, g.mapScale.value, g.fillMenu.value]).toEqual([1, 1, false]);
+        expect([g.uiScale.value, g.mapScale.value, g.fillMenu.value]).toEqual([-1, 1, true]);
     });
     test('AC-16 touch ignores all sizes', () => {
         for (const map of [true, false]) {

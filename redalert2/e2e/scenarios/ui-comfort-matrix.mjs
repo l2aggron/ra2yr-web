@@ -91,9 +91,9 @@ export async function run({ page, config, expect, table }) {
     expectEqual(await page.evaluate(() => {
         const { fillMenu, uiScale, mapScale } = window.__ra2debug.generalOptions.graphics;
         return [fillMenu.value, uiScale.value, mapScale.value];
-    }), [false, 1, 1], 'AC-15 the reset button');
+    }), [true, -1, 1], 'AC-15 the reset button');
     await menuAtRest(page);
-    await shot('options-original');
+    await shot('options-reset');
     await mouseClick(page, 'Back');
     await page.getByText(/^Single Player$/i).last().waitFor({ state: 'visible' });
 

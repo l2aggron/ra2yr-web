@@ -1,6 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import { GeneralOptions } from '@/gui/screen/options/GeneralOptions';
 
+test('AC-18 saved options without graphics restore classic sizes', () => {
+    const options = new GeneralOptions();
+    options.graphics.uiScale.value = 2;
+    const g = options.unserialize('12').graphics;
+    expect([g.uiScale.value, g.mapScale.value, g.fillMenu.value]).toEqual([1, 1, false]);
+});
+
 describe('GeneralOptions performance settings', () => {
     test('loads legacy serialized options without performance suffix', () => {
         const current = new GeneralOptions();

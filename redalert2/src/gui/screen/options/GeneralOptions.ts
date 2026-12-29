@@ -44,6 +44,8 @@ export class GeneralOptions {
         }
         if (r !== undefined) {
             this.graphics.unserialize(Base64.decode(r));
+        } else {
+            this.graphics.useClassicSizes();
         }
         if (s !== undefined) {
             this.hiddenObjects.value = Boolean(Number(s));
