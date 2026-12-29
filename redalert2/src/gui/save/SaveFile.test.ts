@@ -107,7 +107,7 @@ describe('R2SV', () => {
     });
 });
 
-test('AC-71 skirmish replay stays in the body and matches the header', async () => {
+test('AC-18 AC-71 skirmish replay stays in the body and matches the header', async () => {
     const { Replay } = await import('@/network/gamestate/Replay');
     const { entry: _, ...common } = header;
     const player = { countryId: -2, colorId: -2, startPos: -2, teamId: -2 };
@@ -118,6 +118,11 @@ test('AC-71 skirmish replay stays in the body and matches the header', async () 
         mapDigest: '', mapSizeBytes: 55, maxSlots: 2, mapOfficial: false,
         humanPlayers: [{ ...player, name: 'human' }], aiPlayers: [undefined, { ...player, difficulty: 1 }],
     };
+    for (const [leaveRule, leaveVote, expected] of [['classic', false, 'ok'], ['weakest', true, 'ok'],
+        ['other', true, 'bad'], ['classic', 1, 'bad']]) {
+        const opts = { ...gameOpts, leaveRule, leaveVote };
+        expect((await file.readHeader(raw({ ...common, kind: 'skirmish', entry: undefined, gameOpts: opts }))).status).toBe(expected);
+    }
     const skirmish = { ...common, kind: 'skirmish' as const, gameOpts };
     const replay = Object.assign(new Replay(), { gameId: header.gameId, gameTimestamp: 1, finishedTick: 5, gameOpts });
     const data = { ...body, snapshot: { ...body.snapshot, gameOpts }, replay: replay.serialize() };

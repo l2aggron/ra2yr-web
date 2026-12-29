@@ -1,3 +1,4 @@
+import { processPlayerAction } from '@/game/action/Action';
 import { GameStatus } from '@/game/Game';
 import { GameSpeed } from '@/game/GameSpeed';
 import { ActionType } from '@/game/action/ActionType';
@@ -424,7 +425,7 @@ export class LanLockstepTurnManager {
                 const action = this.actionFactory.create(record.id);
                 action.unserialize?.(record.params);
                 action.player = player;
-                action.process();
+                processPlayerAction(this.game, action);
                 processedActions.push(action);
 
                 const printable = action.print?.();
@@ -444,7 +445,7 @@ export class LanLockstepTurnManager {
             const action = this.actionFactory.create(ActionType.DropPlayer);
             action.unserialize?.(new Uint8Array());
             action.player = player;
-            action.process();
+            processPlayerAction(this.game, action);
             processedActions.push(action);
             this.actionLogger?.debug(`(${player.name})@${tick}: [drop] peer disconnected`);
         });

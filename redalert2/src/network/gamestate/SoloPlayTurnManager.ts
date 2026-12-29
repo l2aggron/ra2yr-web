@@ -1,3 +1,4 @@
+import { processPlayerAction } from '@/game/action/Action';
 import { NoAction } from '@/game/action/NoAction';
 import { GameStatus } from '@/game/Game';
 import { GameSpeed } from '@/game/GameSpeed';
@@ -93,7 +94,7 @@ export class SoloPlayTurnManager {
                         const action = this.resumeActionFactory.create(record.actionType);
                         action.unserialize(record.data);
                         action.player = this.game.getPlayer(record.playerId);
-                        action.process();
+                        processPlayerAction(this.game, action);
                     }
                     catch (error) {
                         console.warn(`[TurnManager] Failed to resume action at tick ${this.game.currentTick}:`, error);
@@ -154,7 +155,7 @@ export class SoloPlayTurnManager {
             // world keeps rendering — the game appears alive but ignores all
             // commands. Drop the bad action and keep the turn going.
             try {
-                action.process();
+                processPlayerAction(this.game, action);
             }
             catch (error) {
                 console.error(`[TurnManager] Dropped action that failed to process: ${action?.constructor?.name}`, error);

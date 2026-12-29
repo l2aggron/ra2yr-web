@@ -1,3 +1,4 @@
+import { depart } from '../departures';
 import { Action } from './Action';
 import { ActionType } from './ActionType';
 import { PlayerDroppedEvent } from '../event/PlayerDroppedEvent';
@@ -18,8 +19,7 @@ export class DropPlayerAction extends Action {
         if (this.localPlayerName !== this.player.name) {
             const player = this.player;
             if (!player.defeated) {
-                const redistributedAssets = this.game.redistributeAllPlayerAssets(player);
-                this.game.removeAllPlayerAssets(player);
+                const redistributedAssets = depart(this.game, player);
                 player.dropped = true;
                 this.game.events.dispatch(new PlayerDroppedEvent(player, redistributedAssets));
             }

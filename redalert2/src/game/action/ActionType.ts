@@ -12,5 +12,6 @@ export enum ActionType {
     UpdateQueue = 10,
     ToggleAlliance = 11,
     ActivateSuperWeapon = 12,
-    PingLocation = 13
+    PingLocation = 13,
+    LeaveVote = 14
 }

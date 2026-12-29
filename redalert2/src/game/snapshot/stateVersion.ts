@@ -26,4 +26,5 @@
 // 42: the pack task remembers that it is a sale.
 // 43: Guard pass and deferred deployment state, team member send ticks.
 // 44: hull turns remember their initial facing, step and remaining ticks.
-export const STATE_VERSION = 44;
+// 45: pending departures, their deadlines and ally votes.
+export const STATE_VERSION = 45;

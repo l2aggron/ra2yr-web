@@ -13,6 +13,7 @@ import { ActivateSuperWeaponActionFactory } from './factories/ActivateSuperWeapo
 import { PingLocationActionFactory } from './factories/PingLocationActionFactory';
 import { ObserveGameActionFactory } from './factories/ObserveGameActionFactory';
 import { ResignGameActionFactory } from './factories/ResignGameActionFactory';
+import { LeaveVoteActionFactory } from './factories/LeaveVoteActionFactory';
 import { DebugActionFactory } from './factories/DebugActionFactory';
 export class ActionFactoryReg {
     register(actionRegistry: any, gameContext: any, playerContext: any): void {
@@ -30,6 +31,7 @@ export class ActionFactoryReg {
         actionRegistry.registerFactory(ActionType.DropPlayer, new DropPlayerActionFactory(gameContext, playerContext));
         actionRegistry.registerFactory(ActionType.ObserveGame, new ObserveGameActionFactory(gameContext));
         actionRegistry.registerFactory(ActionType.ResignGame, new ResignGameActionFactory(gameContext, playerContext));
+        actionRegistry.registerFactory(ActionType.LeaveVote, new LeaveVoteActionFactory(gameContext));
         actionRegistry.registerFactory(ActionType.DebugCommand, new DebugActionFactory(gameContext));
     }
 }

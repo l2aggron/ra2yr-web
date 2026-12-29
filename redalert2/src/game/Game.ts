@@ -1,3 +1,4 @@
+import { eligibleAllies, hostRecipient, settleDepartures, type PendingDeparture } from './departures';
 import { deployGuardMcvs } from './house/mcv';
 import { isRetailAiHouse } from './house/isRetailAiHouse';
 import { BunkerWallsEvent } from '@/game/event/BunkerWallsEvent';
@@ -134,6 +135,7 @@ export class Game {
     declare techLevels?: Map<any, number>;
     // The live teams in creation order, retail's TeamClass vector (game/team/Team.ts, SPEC-TEAM-44).
     public teams: Team[] = [];
+    public pendingDepartures: PendingDeparture[] = [];
     public localPlayer: any;
     public mapShroudTrait: any;
     public crateGeneratorTrait: any;
@@ -1095,6 +1097,7 @@ export class Game {
         if (this.status === GameStatus.NotStarted) {
             return;
         }
+        if (this.pendingDepartures?.length) settleDepartures(this);
         this.botManager.update(this);
         for (const obj of [...this.updatableObjects]) {
             if (obj.isSpawned) {
@@ -1481,16 +1484,9 @@ export class Game {
         }
         console.error(`[Game] removeAllPlayerAssets: objects of "${player.name}" still appear after ${DESTROY_ALL_MAX_PASSES} passes, the walk stops`);
     }
-    redistributeAllPlayerAssets(player: any): boolean {
-        if (player.isObserver) {
-            return false;
-        }
-        if (!(this.rules.mpDialogSettings.mustAlly && !this.rules.mpDialogSettings.allyChangeAllowed)) {
-            return false;
-        }
-        const allies = this.alliances.getAllies(player).filter((p: any) => !p.isAi && !p.defeated && !p.dropped && !p.resigned);
-        if (allies.length > 0) {
-            const topAlly = [...allies].sort((a: any, b: any) => b.score - a.score)[0];
+    redistributeAllPlayerAssets(player: Player, chosen?: Player, allies = eligibleAllies(this, player)): boolean {
+        const topAlly = chosen ?? hostRecipient(this, allies);
+        if (topAlly) {
             for (const obj of player.getOwnedObjects(true)) {
                 this.changeObjectOwner(obj, topAlly, topAlly);
             }
@@ -1529,6 +1525,13 @@ export class Game {
         }
         // The teams (SPEC-TEAM-50); nothing while there is none, so a game with no team keeps its hash.
         pushTeamsHash(out, this);
+        if (this.pendingDepartures.length) {
+            out.push(this.pendingDepartures.length);
+            for (const entry of this.pendingDepartures) {
+                out.push(entry.player, entry.deadline, entry.votes.length);
+                for (const vote of entry.votes) out.push(vote.voter, vote.recipient);
+            }
+        }
         this.aiTriggers?.pushHash(out);
         this.houseProduction?.pushHash(out);
     }
@@ -1538,6 +1541,7 @@ export class Game {
             countdownTimer: this.countdownTimer.debugGetState(),
             afterTick: this.afterTickCallbacks.map((entry) => ({ kind: entry.kind, subject: entry.subjectId })),
             ...(this.teams.length ? { teams: debugTeams(this) } : {}),
+            ...(this.pendingDepartures.length ? { pendingDepartures: this.pendingDepartures } : {}),
             ...(this.aiTriggers ? { aiTriggers: this.aiTriggers.debugState() } : {}),
             ...(this.houseProduction ? { houseProduction: this.houseProduction.debugState() } : {}),
         };

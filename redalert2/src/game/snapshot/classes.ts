@@ -8,6 +8,7 @@ import { OrderUnitsAction } from '@/game/action/OrderUnitsAction';
 import { PingLocationAction } from '@/game/action/PingLocationAction';
 import { PlaceBuildingAction } from '@/game/action/PlaceBuildingAction';
 import { ResignGameAction } from '@/game/action/ResignGameAction';
+import { LeaveVoteAction } from '@/game/action/LeaveVoteAction';
 import { SelectUnitsAction } from '@/game/action/SelectUnitsAction';
 import { SellObjectAction } from '@/game/action/SellObjectAction';
 import { ToggleAllianceAction } from '@/game/action/ToggleAllianceAction';
@@ -316,6 +317,7 @@ import { RangeHelper } from '@/game/gameobject/unit/RangeHelper';
 import { RepairBuildingTask } from '@/game/gameobject/task/RepairBuildingTask';
 import { RepairOrder } from '@/game/order/RepairOrder';
 import { ResignGameActionFactory } from '@/game/action/factories/ResignGameActionFactory';
+import { LeaveVoteActionFactory } from '@/game/action/factories/LeaveVoteActionFactory';
 import { ReturnToMinerTask } from '@/game/gameobject/task/harvester/ReturnToMinerTask';
 import { ReturnOreTask } from '@/game/gameobject/task/harvester/ReturnOreTask';
 import { RobotControlTrait } from '@/game/gameobject/trait/RobotControlTrait';
@@ -501,6 +503,7 @@ export const classes = new Map<string, Function>([
     ['PlaceBuildingAction', PlaceBuildingAction],
     ['ProductionApi', ProductionApi],
     ['ResignGameAction', ResignGameAction],
+    ['LeaveVoteAction', LeaveVoteAction],
     ['SelectUnitsAction', SelectUnitsAction],
     ['SellObjectAction', SellObjectAction],
     ['ToggleAllianceAction', ToggleAllianceAction],
@@ -858,6 +861,7 @@ export const classes = new Map<string, Function>([
     ['RepairBuildingTask', RepairBuildingTask],
     ['RepairOrder', RepairOrder],
     ['ResignGameActionFactory', ResignGameActionFactory],
+    ['LeaveVoteActionFactory', LeaveVoteActionFactory],
     ['ReturnOreTask', ReturnOreTask],
     ['ReturnToMinerTask', ReturnToMinerTask],
     ['RobotControlTrait', RobotControlTrait],

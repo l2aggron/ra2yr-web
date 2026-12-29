@@ -1,5 +1,5 @@
 {
-  "version": 44,
+  "version": 45,
   "fingerprint": {
     "AbsorbIntoBuildingTask": "11d7c68279431989549d4698",
     "AbsorbTrait": "81b0ba0b104b6f88720faa64",
@@ -171,7 +171,7 @@
     "ForceShieldEffect": "da98af2b40a95eefd39fc81e",
     "FreeUnitTrait": "d21a4f62ede73a73dc749798",
     "FullPowerCondition": "9568c5d532a4cda9374b5d7a",
-    "Game": "2c396d4cdd921abe43a57990",
+    "Game": "47a61ddeca1020f7e1c2c1ee",
     "GameApi": "d960c3f6970ed5da9bbc2dab",
     "GameEventBus": "767e0098ce38872aae5d9cf7",
     "GameMap": "6e1defbfffc8b310d277b1bc",
@@ -223,6 +223,8 @@
     "IronCurtainEffect": "5e6ce2ffe76aaeeb7ce1fde7",
     "JumpjetLocomotor": "073c0182ebb1902b450a2583",
     "LeaveTransportEvent": "ecaba6964869feee63fda27a",
+    "LeaveVoteAction": "6adacd4a765ec26c6e5f39c1",
+    "LeaveVoteActionFactory": "72b414a4105ac351cfc89a03",
     "LightningStormCloudEvent": "ceaaa5cd1d8a380f50f265ab",
     "LightningStormEffect": "5c7f52492dd3d3078082c188",
     "LightningStormManifestEvent": "a8779c71f67fa527b68d758a",

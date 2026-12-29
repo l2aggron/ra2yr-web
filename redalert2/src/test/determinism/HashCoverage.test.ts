@@ -2170,6 +2170,7 @@ function makeGame(): any {
         { gameSpeed: 6, humanPlayers: [], aiPlayers: [] }, 1, { getAll: () => players }, {},
         { getHash: () => 7, debugGetState: () => [] }, { value: 9 }, {}, {},
     );
+    game.pendingDepartures = [{ player: 1, deadline: 1200, votes: [{ voter: 2, recipient: 3 }] }];
     addTriggers(game.triggers, player);
     game.afterTick({ run() {} }, 'hash-test-kind', ref(40));
     return game;
@@ -2224,6 +2225,12 @@ const HOUSE_READ_CASES: GameFieldCase[] = [
 
 const GAME_CASES: Record<'AC-1' | 'AC-2', GameFieldCase[]> = {
     'AC-1': [
+        { field: 'AC-16 pendingDepartures', stateKey: 'game.pendingDepartures', mutate: (g) => g.pendingDepartures.push({ player: 4, deadline: 1201, votes: [] }) },
+        { field: 'AC-16 pendingDepartures.0.player', stateKey: 'game.pendingDepartures.0.player', mutate: (g) => g.pendingDepartures[0].player++ },
+        { field: 'AC-16 pendingDepartures.0.deadline', stateKey: 'game.pendingDepartures.0.deadline', mutate: (g) => g.pendingDepartures[0].deadline++ },
+        { field: 'AC-16 pendingDepartures.0.votes', stateKey: 'game.pendingDepartures.0.votes', mutate: (g) => g.pendingDepartures[0].votes.push({ voter: 3, recipient: 2 }) },
+        { field: 'AC-16 pendingDepartures.0.votes.0.voter', stateKey: 'game.pendingDepartures.0.votes.0.voter', mutate: (g) => g.pendingDepartures[0].votes[0].voter++ },
+        { field: 'AC-16 pendingDepartures.0.votes.0.recipient', stateKey: 'game.pendingDepartures.0.votes.0.recipient', mutate: (g) => g.pendingDepartures[0].votes[0].recipient++ },
         { field: 'countdown ticks', stateKey: 'game.countdownTimer.ticks', mutate: (g) => g.countdownTimer.setSeconds(5) },
         { field: 'countdown running', stateKey: 'game.countdownTimer.running', mutate: (g) => g.countdownTimer.start() },
         { field: 'afterTick queue length', stateKey: 'game.afterTick', mutate: (g) => g.afterTick({ run() {} }, 'hash-test-kind', ref(40)) },

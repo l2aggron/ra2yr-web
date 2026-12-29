@@ -1,3 +1,4 @@
+import { processPlayerAction } from '@/game/action/Action';
 import { ActionRecord, ReplayEventRecord, ReplayEventType, HashCheckpoint } from './Replay';
 import { ChatMessageReplayEvent } from './replay/ChatMessageReplayEvent';
 import { TauntReplayEvent } from './replay/TauntReplayEvent';
@@ -76,7 +77,7 @@ export class ReplayTurnManager {
                     const action = this.actionFactory.create(record.actionType);
                     action.unserialize(record.data);
                     action.player = this.game.getPlayer(record.playerId);
-                    action.process();
+                    processPlayerAction(this.game, action);
 
                     const printable = action.print?.();
                     if (printable) {

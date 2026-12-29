@@ -1,3 +1,4 @@
+import { depart } from '../departures';
 import { Action } from './Action';
 import { PlayerResignedEvent } from '../event/PlayerResignedEvent';
 import { ActionType } from './ActionType';
@@ -17,8 +18,7 @@ export class ResignGameAction extends Action {
     process(): void {
         if (this.localPlayerName !== this.player.name) {
             const player = this.player;
-            const redistributedAssets = this.game.redistributeAllPlayerAssets(player);
-            this.game.removeAllPlayerAssets(player);
+            const redistributedAssets = depart(this.game, player);
             if (player.isCombatant()) {
                 player.resigned = true;
                 this.game.events.dispatch(new PlayerResignedEvent(player, redistributedAssets));

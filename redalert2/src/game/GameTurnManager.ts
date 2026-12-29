@@ -1,9 +1,11 @@
+import { processPlayerAction } from '@/game/action/Action';
+import type { Game } from './Game';
 import { EventDispatcher } from '@/util/event';
 export class GameTurnManager {
     private gameTurnMillis: number = 33;
     private errorState = false;
     public readonly onActionsSent = new EventDispatcher<this, void>();
-    constructor(private game?: {
+    constructor(private game?: Partial<Pick<Game, 'pendingDepartures' | 'getPlayer'>> & {
         update(): void;
     }, private actionQueue?: {
         dequeueAll(): any[];
@@ -22,7 +24,7 @@ export class GameTurnManager {
             const actions = this.actionQueue.dequeueAll();
             if (actions.length) {
                 for (const action of actions) {
-                    action.process?.();
+                    if (action.process) processPlayerAction(this.game, action);
                 }
                 this.onActionsSent.dispatch(this);
             }

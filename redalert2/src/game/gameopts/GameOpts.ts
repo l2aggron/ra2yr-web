@@ -38,7 +38,12 @@ export interface CampaignOpts {
     difficulty: CampaignDifficulty;
 }
 export type CampaignDifficulty = 0 | 1 | 2;
+export const leaveRules = ['classic', 'strongest', 'weakest', 'noBuild'] as const;
+export type LeaveRule = typeof leaveRules[number];
+
 export interface GameOpts {
+    leaveRule?: LeaveRule;
+    leaveVote?: boolean;
     gameMode: number;
     gameSpeed: number;
     credits: number;

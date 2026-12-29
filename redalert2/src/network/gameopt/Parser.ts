@@ -1,7 +1,7 @@
 import { DataStream } from '@/data/DataStream';
 import { MapNameLegacyEncoder } from './MapNameLegacyEncoder';
 import { SlotType, SlotInfo, PingInfo } from './SlotInfo';
-import { GameOpts, AiDifficulty, HumanPlayerInfo, AiPlayerInfo } from '@/game/gameopts/GameOpts';
+import { leaveRules, GameOpts, AiDifficulty, HumanPlayerInfo, AiPlayerInfo } from '@/game/gameopts/GameOpts';
 import { FileNameEncoder } from './FileNameEncoder';
 import { Base64 } from '@/util/Base64';
 import { binaryStringToUtf16, uint8ArrayToBinaryString } from '@/util/string';
@@ -34,6 +34,14 @@ export class Parser {
         gameOpts.destroyableBridges = Boolean(Number(parts.shift() ?? '1'));
         gameOpts.multiEngineer = Boolean(Number(parts.shift() ?? '0'));
         gameOpts.noDogEngiKills = Boolean(Number(parts.shift() ?? '0'));
+        const index = parts.findIndex(part => part.startsWith('leave='));
+        if (index !== -1) {
+            const [part] = parts.splice(index, 1);
+            const rule = leaveRules.find(rule => part === 'leave=' + rule || part === 'leave=' + rule + '+vote');
+            if (!rule || parts.some(value => value.startsWith('leave='))) throw new Error('Invalid leave option: ' + part);
+            gameOpts.leaveRule = rule;
+            gameOpts.leaveVote = part.endsWith('+vote');
+        }
         gameOpts.unknown = parts.length ? parts.join(',') : undefined;
         gameOpts.humanPlayers = this.parsePlayerOpts(playersPart);
         gameOpts.aiPlayers = this.parseAiOpts(aiPart?.slice(0, -1));

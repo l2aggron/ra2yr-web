@@ -1,3 +1,4 @@
+import { leaveRules } from '@/game/gameopts/GameOpts';
 import { Replay, skirmishTimestamp } from '@/network/gamestate/Replay';
 import { NO_TEAM_ID, OBS_COUNTRY_ID, OBS_TEAM_ID, RANDOM_COLOR_ID, RANDOM_COUNTRY_ID, RANDOM_START_POS } from '@/game/gameopts/constants';
 import { mpAllowedColors } from '@/game/rules/mpAllowedColors';
@@ -77,9 +78,11 @@ function checkSkirmish(opts: GameOpts) {
             (teamId === NO_TEAM_ID || (observer && teamId === OBS_TEAM_ID) || (natural(teamId) && teamId < 4));
     }
     if (!keys(opts, [...flags, 'gameMode', 'gameSpeed', 'credits', 'unitCount', 'hostTeams', 'mapName',
-        'mapDigest', 'mapTitle', 'mapSizeBytes', 'maxSlots', 'humanPlayers', 'aiPlayers', 'unknown']) ||
+        'mapDigest', 'mapTitle', 'mapSizeBytes', 'maxSlots', 'humanPlayers', 'aiPlayers', 'leaveRule', 'leaveVote', 'unknown']) ||
         !flags.every(key => typeof opts[key] === 'boolean') ||
         (opts.hostTeams !== undefined && typeof opts.hostTeams !== 'boolean') ||
+        (opts.leaveRule !== undefined && !leaveRules.includes(opts.leaveRule)) ||
+        (opts.leaveVote !== undefined && typeof opts.leaveVote !== 'boolean') ||
         (opts.unknown !== undefined && typeof opts.unknown !== 'string') ||
         !validSpeed(opts.gameSpeed) || !natural(opts.gameMode) || !opts.gameMode ||
         !natural(opts.credits) || !natural(opts.unitCount) || !natural(opts.mapSizeBytes) ||

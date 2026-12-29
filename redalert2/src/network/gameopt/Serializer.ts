@@ -37,6 +37,7 @@ export class Serializer {
             Number(gameOpts.destroyableBridges),
             Number(gameOpts.multiEngineer),
             Number(gameOpts.noDogEngiKills),
+            ...(gameOpts.leaveRule ? ['leave=' + gameOpts.leaveRule + (gameOpts.leaveVote ? '+vote' : '')] : []),
             ...(gameOpts.unknown ? [gameOpts.unknown] : [])
         ].join(',');
         const playersPart = gameOpts.humanPlayers

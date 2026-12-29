@@ -135,6 +135,8 @@ function cloneGameOpts(gameOpts: GameOpts): GameOpts {
         destroyableBridges: gameOpts.destroyableBridges,
         multiEngineer: gameOpts.multiEngineer,
         noDogEngiKills: gameOpts.noDogEngiKills,
+        leaveRule: gameOpts.leaveRule,
+        leaveVote: gameOpts.leaveVote,
         mapName: gameOpts.mapName,
         mapTitle: gameOpts.mapTitle,
         mapDigest: gameOpts.mapDigest,
