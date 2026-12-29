@@ -93,6 +93,8 @@ export async function run({launch, config, expect, log}) {
             await page.setViewportSize(desktop);
             await page.keyboard.press('Escape');
             await page.keyboard.press('Escape');
+            // The browser closes the dialog and the page opens it again a moment later.
+            await page.waitForTimeout(500);
             expect(await classic.isVisible(), 'AC-32 Esc keeps the question');
             await page.reload();
             await classic.waitFor({timeout});
