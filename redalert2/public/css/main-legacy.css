@@ -1728,6 +1728,11 @@ input[type="range"]:focus {
     justify-content: center;
 }
 
+/* Camera off: a short box, so Join Room fits a 600 px menu. The video sets its own height. */
+#ra2web-root .lan-setup-form .lan-scanner-preview {
+    min-height: 110px;
+}
+
 #ra2web-root .lan-setup-form .lan-qr-artwork img,
 #ra2web-root .lan-setup-form .lan-scanner-preview video {
     display: block;

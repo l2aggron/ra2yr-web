@@ -53,6 +53,10 @@ function probe({ hostName, baseline }) {
     if (dialog && outside(rect(dialog), viewport)) issues.push({ ac: 39, dialog: describe(dialog), viewport });
     // One dialog width for join and invite: 760 menu px, so a row stays short at any window size.
     if (dialog && dialog.offsetWidth > 762) issues.push({ ac: 39, menuWidth: dialog.offsetWidth });
+    // The closed Join Room dialog needs no scroll of its own.
+    if (dialog?.querySelector('[data-lan-list]') && !dialog.querySelector('.lan-sdp-textarea') && dialog.scrollHeight > dialog.clientHeight + 1) {
+        issues.push({ ac: 39, height: dialog.scrollHeight, client: dialog.clientHeight });
+    }
     const doc = document.scrollingElement;
     if (doc.scrollWidth > doc.clientWidth) issues.push({ ac: 39, width: doc.scrollWidth, viewport });
     for (const el of [root, ...all('*')]) {
@@ -115,7 +119,7 @@ function probe({ hostName, baseline }) {
         const top = (el) => el.getBoundingClientRect().top;
         const [online, offline] = ['Online', 'Without'].map(t => all('h3').find(h => h.textContent.trim().startsWith(t)));
         const order = [online, root.querySelector('[data-lan-list]'), root.querySelector('[data-lan-input="room-code"]'),
-            offline, root.querySelector('.lan-dialog-grid')].map(el => el ? top(el) : NaN);
+            offline, all('.lan-dialog-grid').at(-1)].map(el => el ? top(el) : NaN);
         if (order.some((y, i) => !(y >= (order[i - 1] ?? -Infinity)))) issues.push({ ac: 43, order });
     }
     return { issues, positions };

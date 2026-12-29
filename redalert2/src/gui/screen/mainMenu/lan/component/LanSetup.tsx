@@ -877,8 +877,10 @@ export const LanSetup: React.FC<LanSetupProps> = ({
                             <div className="lan-panel-header">
                                 <h3>Online (needs internet)</h3>
                             </div>
-                            <RoomListPanel list={roomList} session={roomCode} snapshot={roomCodeSnapshot} />
-                            <RoomCodeJoinPanel session={roomCode} snapshot={roomCodeSnapshot} />
+                            <div className="lan-dialog-grid">
+                                <RoomListPanel list={roomList} session={roomCode} snapshot={roomCodeSnapshot} />
+                                <RoomCodeJoinPanel session={roomCode} snapshot={roomCodeSnapshot} />
+                            </div>
                             <div className="lan-panel-header">
                                 <h3>Without internet: QR code or text</h3>
                                 <span>The page and game files must already be loaded.</span>
