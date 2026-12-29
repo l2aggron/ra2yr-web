@@ -16,6 +16,7 @@ import { importMedia } from "./importMedia";
 function formatBytes(bytes: number): string {
     return (bytes / 1024 / 1024).toFixed(2) + " MB";
 }
+const isTaunt = (path: string) => /^taunts[/\\][^/\\]+\.wav$/i.test(path);
 export type ImportProgressCallback = (text?: string, backgroundImage?: Blob | string) => void;
 export type ImportSource = URL | File | FileSystemDirectoryHandle | FileSystemFileHandle;
 export class GameResImporter {
@@ -93,29 +94,42 @@ export class GameResImporter {
             if (status) throw new InvalidArchiveError(archiveName);
             const missing = missingFiles(paths, classic);
             if (missing.length) throw new MissingFilesError(archiveName, missing);
-            // ceiling: a later corrupt entry can leave earlier verified files in storage.
-            for (const path of paths) {
-                const name = path.toLowerCase();
-                const required = requiredFiles(classic).includes(name);
-                const taunt = /^taunts[/\\][^/\\]+\.wav$/.test(name);
-                if (!required && !optionalFile(name, classic) && !taunt) continue;
-                onProgress(S.get("ts:import_extracting", path));
-                const leaf = name.split(/[/\\]/).pop()!;
-                const extracted = path.split(/[/\\]/).pop()!;
+            const extract = (files: string[]) => {
                 status = 0;
-                zip.callMain(["e", "-aoa", "-spd", "-o/tmp", input, "--", path]);
-                if (status) {
-                    if (required) throw new ArchiveExtractionError(path);
-                    continue;
-                }
+                zip.callMain(["e", "-aoa", "-spd", "-o/tmp", input, "--", ...files]);
+                return !status;
+            };
+            const take = (path: string) => {
+                const extracted = path.split(/[/\\]/).pop()!;
                 if (!fs.isFile(fs.lstat(extracted).mode)) throw new InvalidArchiveError(path);
                 // ZIP entries can have no permission bits in MEMFS.
                 fs.chmod(extracted, 0o600);
-                const file = new File([fs.readFile(extracted).slice()], leaf);
+                const file = new File([fs.readFile(extracted).slice()], extracted.toLowerCase());
                 fs.unlink(extracted);
-                if (required && !await validMix(name, file)) throw new ChecksumError("Damaged archive", name);
-                if (required) await storeFile(root, leaf, file);
-                else await storeOptional(taunt ? await root.getOrCreateDirectory(tauntsDir) : root, leaf, file);
+                return file;
+            };
+            const required = paths.filter(path => requiredFiles(classic).includes(path.toLowerCase()));
+            const optional = paths.filter(path => optionalFile(path, classic) || isTaunt(path));
+            // ceiling: a later corrupt entry can leave earlier verified files in storage.
+            for (const path of required) {
+                onProgress(S.get("ts:import_extracting", path));
+                if (!extract([path])) throw new ArchiveExtractionError(path);
+                const file = take(path);
+                if (!await validMix(file.name, file)) throw new ChecksumError("Damaged archive", file.name);
+                await storeFile(root, file.name, file);
+            }
+            // A solid 7z is unpacked from its start on every call, so the many small files share one call.
+            // The large required files do not: together they would double the memory in use.
+            if (optional.length) onProgress(S.get("ts:import_extracting", optional[0]));
+            const together = optional.length > 0 && extract(optional);
+            for (const path of optional) {
+                // One damaged entry fails the shared call. Then each file is tried alone and the damaged one is skipped.
+                if (!together) {
+                    onProgress(S.get("ts:import_extracting", path));
+                    if (!extract([path])) continue;
+                }
+                const file = take(path);
+                await storeOptional(isTaunt(path) ? await root.getOrCreateDirectory(tauntsDir) : root, file.name, file);
             }
             fs.unlink(input);
         } else {
