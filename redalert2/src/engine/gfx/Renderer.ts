@@ -119,6 +119,7 @@ export class Renderer {
     private height: number;
     private renderer!: THREE.WebGLRenderer;
     private pixelRatio: number = 1;
+    private fillMenu = false;
     private exactPass?: ExactZoomPass;
     // Desktop Scaled: the zoom is exact and ExactZoomPass keeps the tiles on whole pixels (SPEC-PX-27).
     static exactZoom = false;
@@ -239,16 +240,18 @@ export class Renderer {
      * from CSS-upscaling a small canvas. See computeCanvasSize for the rounding
      * that makes the mapping exact rather than approximately right.
      */
-    setPixelRatio(ratio: number, exactZoom = false): void {
+    setPixelRatio(ratio: number, exactZoom = false, fillMenu = false): void {
         Renderer.exactZoom = exactZoom;
-        const clamped = clampPixelRatio(ratio);
+        const menuChanged = this.fillMenu !== fillMenu;
+        this.fillMenu = fillMenu;
+        const clamped = fillMenu && Number.isSafeInteger(ratio) && ratio > 0 ? ratio : clampPixelRatio(ratio);
         // Written unconditionally, not only when the value changes: this static
         // is read by code with no renderer reference (WorldScene's pan snap), so
         // a second Renderer -- a context restore, a test tool -- leaving the old
         // instance's ratio standing here would snap the camera to the wrong
         // grid without anything reporting it.
         Renderer.activePixelRatio = clamped;
-        if (this.pixelRatio === clamped) {
+        if (!menuChanged && this.pixelRatio === clamped) {
             return;
         }
         this.pixelRatio = clamped;
@@ -266,6 +269,7 @@ export class Renderer {
         // in computeCanvasSize can land a unit in the last place below the whole
         // number and lose a row of pixels. Restate the intended size.
         const canvas = this.renderer.domElement;
+        canvas.style.imageRendering = this.fillMenu ? 'auto' : '';
         if (canvas.width !== size.deviceWidth || canvas.height !== size.deviceHeight) {
             canvas.width = size.deviceWidth;
             canvas.height = size.deviceHeight;

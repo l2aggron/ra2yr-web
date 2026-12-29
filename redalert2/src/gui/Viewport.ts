@@ -14,10 +14,32 @@ export interface ViewportRect {
      * canvas backing store one row short of the device size (SPEC-PX-1).
      */
     pixelRatio?: number;
+    hudScale?: number;
+    mapScale?: number;
+    fillMenu?: boolean;
     exactZoom?: boolean;
     isMobileLayout?: boolean;
     isPortrait?: boolean;
 }
+/** Convert the player's zoom to the logical units used by the world camera. */
+export function mapZoomFactor(viewport: Pick<ViewportRect, 'mapScale' | 'hudScale'>): number {
+    return (viewport.mapScale ?? 1) / (viewport.hudScale ?? 1);
+}
+
+interface Size {
+    width: number;
+    height: number;
+}
+
+/** The world's share of the window. A map smaller than that keeps its size in device pixels. */
+export function worldViewportSize(viewport: Size & Pick<ViewportRect, 'mapScale' | 'hudScale'>, hud: Size, map: Size): Size {
+    const factor = mapZoomFactor(viewport);
+    return {
+        width: Math.max(1, Math.min(map.width * factor, viewport.width - hud.width)),
+        height: Math.max(1, Math.min(map.height * factor, viewport.height - hud.height)),
+    };
+}
+
 export interface Viewport {
     value: ViewportRect;
     rootElement?: HTMLElement;
@@ -76,11 +98,11 @@ export function normalizeViewportDimension(value: number, minimum: number): numb
  * (proportional to 1/zoom) and only `devicePixelRatio` carries the product.
  * The game therefore owns the gesture and scales the logical viewport itself,
  * which is the knob the browser's zoom used to be: a larger scale means fewer
- * logical pixels across the window, so the HUD and the sidebar grow and less
- * battlefield fits -- and, unlike the browser's, it is exact and persisted.
+ * logical pixels across the window. The camera compensates for the HUD scale.
  */
 export const UI_SCALE_STEPS = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 export const DEFAULT_UI_SCALE = 1;
+export const AUTO_UI_SCALE = -1;
 
 /** The nearest step to `value`; anything unusable falls back to 1. */
 export function normalizeUiScale(value: number): number {
@@ -102,6 +124,8 @@ export function stepUiScale(current: number, direction: number): number {
 }
 
 export interface DesktopLayout {
+    hudScale: number;
+    fillMenu: boolean;
     width: number;
     height: number;
     scale: number;
@@ -151,12 +175,27 @@ export function computeDesktopLayout(available: {
 } | undefined, floor: {
     width: number;
     height: number;
-}, uiScale: number = DEFAULT_UI_SCALE): DesktopLayout {
+}, uiScale: number = DEFAULT_UI_SCALE, fillMenu = false): DesktopLayout {
     const dpr = Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1;
     const native = mode === PixelScaleMode.Native;
     // Native only: Scaled leaves the browser's own page zoom as the knob, and
     // applying both would compound them.
-    const ui = native ? normalizeUiScale(uiScale) : DEFAULT_UI_SCALE;
+    const fit = Math.min(available.width * dpr / MIN_DESKTOP_VIEWPORT.width,
+        available.height * dpr / MIN_DESKTOP_VIEWPORT.height);
+    if (fillMenu) {
+        return {
+            width: normalizeViewportDimension(available.width * dpr / fit, MIN_DESKTOP_VIEWPORT.width),
+            height: normalizeViewportDimension(available.height * dpr / fit, MIN_DESKTOP_VIEWPORT.height),
+            scale: fit / dpr,
+            pixelRatio: Math.ceil(fit),
+            hudScale: 1,
+            fillMenu,
+        };
+    }
+    const preferred = uiScale === AUTO_UI_SCALE
+        ? Math.max(1, Math.min(3, Math.floor(available.height * dpr / 360) / 2))
+        : normalizeUiScale(uiScale);
+    const ui = native ? Math.min(preferred, Math.max(1, fit)) : DEFAULT_UI_SCALE;
     const source = native
         ? { width: (available.width * dpr) / ui, height: (available.height * dpr) / ui }
         : available;
@@ -188,6 +227,8 @@ export function computeDesktopLayout(available: {
         height,
         scale,
         // Stated, not multiplied out -- see ViewportRect.pixelRatio.
+        hudScale: ui,
+        fillMenu,
         pixelRatio: scale === cap ? (native ? ui : dpr) : scale * dpr,
     };
 }

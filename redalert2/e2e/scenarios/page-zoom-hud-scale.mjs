@@ -6,7 +6,7 @@
 // browser's own page zoom cannot move the layout (see browser-zoom-invariance),
 // so the app owns the gesture and steps its own UI scale `r`: the logical
 // viewport becomes the window in device pixels divided by `r`, the root is scaled
-// by `r / devicePixelRatio`, and the pixel ratio IS `r`.
+// by `r / devicePixelRatio`, and the pixel ratio follows `r` up to the 800x600 cap.
 import { setUiScale, ctrlWheel, layoutState } from '../lib/layout.mjs';
 import { expectClose, expectEqual } from '../lib/report.mjs';
 
@@ -27,7 +27,8 @@ const STEPS = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const LATTICE = 15; // Coords.ISO_TILE_SIZE / 2, the finest ground-lattice step.
 
 function assertLayout(expect, tag, state) {
-    expectEqual(state.ratio, state.ui, `${tag}: the pixel ratio is exactly the UI scale`);
+    const fit = Math.min(state.inner[0] * state.dpr / 800, state.inner[1] * state.dpr / 600);
+    expectClose(state.ratio, Math.min(state.ui, fit), 1e-5, `${tag}: the HUD fits the window`);
     expect(state.rootTop >= -1, `${tag}: the root does not overflow the top of the window`,
         { rootTop: +state.rootTop.toFixed(2) });
     expect(state.rootBottom - state.inner[1] <= 1,
@@ -79,12 +80,14 @@ export async function run({ page, expect, table, section, log }) {
     for (const entry of walked) {
         expectEqual(entry.state.ui, entry.want, `${entry.step}: the UI scale walked one preset step`);
         expect(entry.down
-            ? entry.state.logical[0] > entry.previousLogicalWidth
-            : entry.state.logical[0] < entry.previousLogicalWidth,
+            ? entry.state.logical[0] >= entry.previousLogicalWidth
+            : entry.state.logical[0] <= entry.previousLogicalWidth,
         entry.down
             ? `${entry.step}: a smaller scale means more logical pixels across`
             : `${entry.step}: a larger scale means fewer logical pixels across (a bigger HUD)`,
         { logicalWidth: entry.state.logical[0], previous: entry.previousLogicalWidth });
+        expectClose(entry.state.zoom * entry.state.ratio, base.zoom * base.ratio, 1e-5,
+            `${entry.step}: Ctrl+wheel preserves map texels`);
         assertLayout(expect, entry.step, entry.state);
     }
 

@@ -37,7 +37,7 @@ import { MapFile } from '@/data/MapFile';
 import { ResourceLoader } from '@/engine/ResourceLoader';
 import { MapDigest } from '@/engine/MapDigest';
 import { ChatHistory } from '@/gui/chat/ChatHistory';
-import { inGameViewportActive } from '@/gui/inGameViewport';
+import { inGameViewportActive, mapViewportActive } from '@/gui/inGameViewport';
 interface Replay {
     gameId: string;
     gameTimestamp: number;
@@ -222,6 +222,14 @@ export class ReplayScreen extends RootScreen {
         super();
     }
     async onEnter(params: ReplayParams): Promise<void> {
+        try {
+            await this.loadScreen(params);
+        } catch (error) {
+            mapViewportActive.value = false;
+            throw error;
+        }
+    }
+    private async loadScreen(params: ReplayParams): Promise<void> {
         this.replayEndHandled = false;
         inGameViewportActive.value = true;
         this.params = params;
@@ -303,6 +311,7 @@ export class ReplayScreen extends RootScreen {
             CommandBarButtonType.ReplayPause,
             CommandBarButtonType.ReplaySpeed
         ];
+        mapViewportActive.value = true;
         this.hudFactory = new HudFactory(hudSide, this.viewport.value, sidebarModel, messageList, chatHistory, game.debugText, this.runtimeVars.debugText, undefined, game.getCombatants(), game.stalemateDetectTrait, game.countdownTimer, cameoFilenames, this.jsxRenderer, this.strings, replayCommandButtons, undefined);
         this.disposables.add(() => (this.hudFactory = undefined));
         const hud = this.hudFactory.create();
@@ -383,6 +392,7 @@ export class ReplayScreen extends RootScreen {
             const message = error.message?.match(/memory|allocation/i)
                 ? this.strings.get("TS:GameInitOom")
                 : this.strings.get("TS:GameInitError");
+            mapViewportActive.value = false;
             this.handleError(error, message);
             return;
         }
@@ -515,6 +525,7 @@ export class ReplayScreen extends RootScreen {
             this.hud.destroy();
             this.hud = undefined;
         }
+        mapViewportActive.value = false;
         this.gameTurnMgr?.dispose();
         this.gameTurnMgr = undefined;
         this.disposables.dispose();

@@ -6,3 +6,6 @@ import { BoxedVar } from '../util/BoxedVar';
  * than in the 800x600-designed menus.
  */
 export const inGameViewportActive = new BoxedVar<boolean>(false);
+
+// Desktop loading screens keep menu sizing until the HUD is measured.
+export const mapViewportActive = new BoxedVar<boolean>(false);

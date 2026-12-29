@@ -88,7 +88,7 @@ describe('clampPixelRatio (AC-1)', () => {
 // Native measures the logical viewport in DEVICE pixels and shrinks the root by
 // 1/dpr, so the product is exactly 1 at any display scale.
 
-const { computeDesktopLayout, PixelScaleMode, normalizeViewportDimension, UI_SCALE_STEPS, DEFAULT_UI_SCALE, stepUiScale, normalizeUiScale } = await import('@/gui/Viewport');
+const { computeDesktopLayout, mapZoomFactor, worldViewportSize, PixelScaleMode, normalizeViewportDimension, UI_SCALE_STEPS, DEFAULT_UI_SCALE, stepUiScale, normalizeUiScale } = await import('@/gui/Viewport');
 
 // 1.2000000476837158 is what Chromium reports for a 120% display scale: the
 // ratio reaching the layout is not exact, and Native must still land on 1.
@@ -490,5 +490,150 @@ describe('Native resolution label (AC-9, AC-10)', () => {
     test('at scale 1 and an even device size the label equals the device size', async () => {
         const { nativeLabelSize } = await import('@/gui/screen/options/component/Resolution');
         expect(nativeLabelSize({ width: 1920, height: 1080 }, 1, 1)).toEqual({ width: 1920, height: 1080 });
+    });
+});
+
+import { GraphicsOptions } from '@/gui/screen/options/GraphicsOptions';
+import { CameraZoom } from '@/engine/renderable/CameraZoom';
+import { Renderer } from '@/engine/gfx/Renderer';
+import { BoxedVar } from '@/util/BoxedVar';
+import { capture, apply } from '@/gui/save/uiState';
+
+describe('ui-comfort-scale', () => {
+    const screen = { width: 2560, height: 1440 };
+    const layout = (g: GraphicsOptions, map = true, size = screen, dpr = 1) => {
+        const sizes = g.sizes(false, map);
+        return computeDesktopLayout(size, dpr, g.pixelScale.value, undefined, FLOOR, sizes.hudScale, sizes.fillMenu);
+    };
+    const camera = (g: GraphicsOptions) => {
+        const view = layout(g);
+        const z = new CameraZoom(new BoxedVar(false));
+        z.setMinZoom(0.2, mapZoomFactor({ ...g.sizes(false, true), hudScale: view.hudScale }));
+        return z;
+    };
+    test('AC-1 classic defaults', () => {
+        const g = new GraphicsOptions();
+        for (const map of [true, false]) {
+            expect(layout(g, map)).toMatchObject({ ...screen, scale: 1, pixelRatio: 1 });
+        }
+        expect(camera(g).getZoom()).toBe(1);
+    });
+    test('AC-2 HUD leaves device texels alone, including Auto and capped scales', () => {
+        const g = new GraphicsOptions();
+        const old = Renderer.activePixelRatio;
+        try {
+            for (const hud of [1, 2, -1, 3]) {
+                g.uiScale.value = hud;
+                const ratio = Renderer.activePixelRatio = layout(g).pixelRatio;
+                expect(camera(g).getZoom() * ratio).toBeCloseTo(1);
+            }
+        } finally { Renderer.activePixelRatio = old; }
+    });
+    test('AC-3 map size preserves sidebar pixels in either pixel mode', () => {
+        const g = new GraphicsOptions();
+        g.uiScale.value = 2;
+        const renderer = new Renderer(1, 1);
+        const old = Renderer.activePixelRatio, exact = Renderer.exactZoom;
+        try {
+            for (const mode of [PixelScaleMode.Native, PixelScaleMode.Scaled]) {
+                g.pixelScale.value = mode;
+                g.mapScale.value = 1;
+                const before = layout(g);
+                renderer.setPixelRatio(before.pixelRatio, mode === PixelScaleMode.Scaled);
+                const zoom = camera(g).getZoom();
+                g.mapScale.value = 2;
+                expect(layout(g)).toEqual(before);
+                expect(camera(g).getZoom()).toBeCloseTo(zoom * 2);
+            }
+        } finally { renderer.setPixelRatio(old, exact); }
+    });
+    test('AC-4 old HUD scale migrates to map', () => {
+        const read = (data: string) => {
+            const g = new GraphicsOptions().unserialize(data);
+            return [g.mapScale.value, g.fillMenu.value];
+        };
+        const { Native, Scaled } = PixelScaleMode;
+        expect(read(`1,1,,60,1,${Native},1.75`)).toEqual([1.75, true]);
+        expect(read(`1,1,,60,1,${Native},1`)).toEqual([1, false]);
+        expect(read(`1,1,,60,1,${Native},0.8`)).toEqual([0.8, false]);
+        // Scaled never applied the old scale, so nothing on screen may move.
+        expect(read(`1,1,,60,1,${Scaled},1.75`)).toEqual([1, false]);
+    });
+    test('AC-2 a map smaller than the window keeps its device size', () => {
+        const world = (width: number, height: number, hudScale: number) => {
+            const v = worldViewportSize({ width, height, hudScale, mapScale: 1 }, { width: 168, height: 32 }, { width: 1200, height: 900 });
+            return [v.width * hudScale, v.height * hudScale];
+        };
+        expect(world(3840, 2160, 1)).toEqual([1200, 900]);
+        expect(world(1920, 1080, 2)).toEqual([1200, 900]);
+    });
+    test('AC-5 Auto uses device height', () => {
+        for (const ratio of [1.5, 2, 3]) {
+            expect(computeDesktopLayout({ width: 1280, height: 720 }, ratio, PixelScaleMode.Native, undefined, FLOOR, -1).pixelRatio).toBe(ratio);
+        }
+    });
+    test('AC-6 cap also applies in fullscreen', () => {
+        for (const width of [720, 1000, 1920]) {
+            const v = computeDesktopLayout({ width, height: 1080 }, 1, PixelScaleMode.Native, undefined, { width: 2, height: 2 }, 3);
+            expect(v.hudScale).toBe(Math.max(1, Math.min(width / 800, 1.8)));
+            expect(v.height).toBeGreaterThanOrEqual(600);
+        }
+    });
+    test('AC-7 menu touches opposite edges with uniform CSS scale', () => {
+        const g = new GraphicsOptions();
+        g.fillMenu.value = true;
+        g.pixelScale.value = PixelScaleMode.Scaled;
+        for (const size of [screen, { width: 900, height: 1200 }]) {
+            const view = layout(g, false, size, 1.25);
+            expect(view.scale).toBeCloseTo(Math.min(size.width / 800, size.height / 600));
+            expect(view.width * view.scale).toBeLessThanOrEqual(size.width);
+            expect(view.height * view.scale).toBeLessThanOrEqual(size.height);
+        }
+    });
+    test('AC-8 menu rounds backing ratio up even on 4K', () => {
+        const g = new GraphicsOptions();
+        g.fillMenu.value = true;
+        const v = layout(g, false, { width: 1920, height: 1080 }, 2);
+        const renderer = new Renderer(v.width, v.height);
+        const old = Renderer.activePixelRatio;
+        try {
+            renderer.setPixelRatio(v.pixelRatio, false, v.fillMenu);
+            expect(Renderer.activePixelRatio).toBe(4);
+        } finally { renderer.setPixelRatio(old); }
+    });
+    test('AC-13 save carries player zoom across HUD changes', () => {
+        const g = new GraphicsOptions();
+        const original = camera(g);
+        original.setZoom(1.2);
+        const sidebar = { activeTabId: 0 } as any;
+        const saved = capture({ elapsed: () => 0 }, () => ({ x: 0, y: 0 }), original, sidebar, { isInputLocked: () => false }, 6);
+        g.uiScale.value = 2;
+        const z = camera(g);
+        apply(saved, { cameraZoom: z, cameraPan: { setPan() {} } }, sidebar, { setInputLocked() {} }, {}, {} as any);
+        expect(z.getZoom()).toBeCloseTo(0.6);
+        z.applyStep(0.1);
+        expect(z.getRequestedZoom()).toBeCloseTo(1.3);
+        z.reset();
+        z.setMinZoom(0.2);
+        expect(z.getZoom()).toBeCloseTo(0.5, 1);
+        z.setMinZoom(1.0005, 1);
+        expect(z.getZoom()).toBe(1);
+    });
+    const custom = () => new GraphicsOptions().unserialize('1,1,,60,1,0,-1,1.5,1');
+    test('AC-14 sizes survive reload and old readers default Auto to one', () => {
+        const stored = custom().serialize();
+        expect(normalizeUiScale(Number(stored.split(',')[6]))).toBe(1);
+        const g = new GraphicsOptions().unserialize(stored);
+        expect([g.uiScale.value, g.mapScale.value, g.fillMenu.value]).toEqual([-1, 1.5, true]);
+    });
+    test('AC-15 reset restores all sizes', () => {
+        const g = custom();
+        g.resetSizes();
+        expect([g.uiScale.value, g.mapScale.value, g.fillMenu.value]).toEqual([1, 1, false]);
+    });
+    test('AC-16 touch ignores all sizes', () => {
+        for (const map of [true, false]) {
+            expect(custom().sizes(true, map)).toEqual({ hudScale: 1, mapScale: 1, fillMenu: false });
+        }
     });
 });

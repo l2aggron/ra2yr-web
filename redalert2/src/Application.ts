@@ -20,7 +20,7 @@ import { GameRes } from './engine/gameRes/GameRes';
 import { GameResConfig } from './engine/gameRes/GameResConfig';
 import { GameResSource } from './engine/gameRes/GameResSource';
 import { LocalPrefs, StorageKey } from './LocalPrefs';
-import { exactZoomFor, computeDesktopLayout, DEFAULT_UI_SCALE, deviceGridShift, MIN_DESKTOP_VIEWPORT, normalizeViewportDimension, PixelScaleMode, rootTransform, stepUiScale, type Viewport, type ViewportRect } from './gui/Viewport';
+import { AUTO_UI_SCALE, exactZoomFor, computeDesktopLayout, DEFAULT_UI_SCALE, deviceGridShift, MIN_DESKTOP_VIEWPORT, normalizeViewportDimension, PixelScaleMode, rootTransform, stepUiScale, type Viewport, type ViewportRect } from './gui/Viewport';
 import { Gui } from './Gui';
 import { BasicErrorBoxApi } from './gui/component/BasicErrorBoxApi';
 import { Engine } from './engine/Engine';
@@ -35,7 +35,7 @@ import { FullScreen } from './gui/FullScreen';
 import { browserFileSystemAccess } from './engine/gameRes/browserFileSystemAccess';
 import type { TestToolRuntimeContext } from './tools/TestToolSupport';
 import { attachPerformanceOptions, installPerformanceDebugApi } from './performance/PerformanceRuntime';
-import { inGameViewportActive } from './gui/inGameViewport';
+import { inGameViewportActive, mapViewportActive } from './gui/inGameViewport';
 
 const optionalDevModuleImporters: Record<string, () => Promise<any>> = {
     './tools/VxlTester': () => import('./tools/VxlTester'),
@@ -152,8 +152,14 @@ export class Application {
         }
         event.preventDefault();
         event.stopPropagation();
-        const uiScale = this.generalOptions.graphics.uiScale;
-        uiScale.value = stepUiScale(uiScale.value, event.deltaY < 0 ? 1 : -1);
+        const { uiScale, fillMenu } = this.generalOptions.graphics;
+        if (!mapViewportActive.value) {
+            // The menu has two sizes, so a notch picks one of them.
+            fillMenu.value = event.deltaY < 0;
+            return;
+        }
+        const current = uiScale.value === AUTO_UI_SCALE ? this.viewport.value.hudScale ?? 1 : uiScale.value;
+        uiScale.value = stepUiScale(current, event.deltaY < 0 ? 1 : -1);
     };
     /**
      * Ctrl+0 -- back to one device pixel per texel, exactly as retail draws.
@@ -166,9 +172,17 @@ export class Application {
             return;
         }
         event.preventDefault();
-        this.generalOptions.graphics.uiScale.value = DEFAULT_UI_SCALE;
+        const graphics = this.generalOptions.graphics;
+        if (!mapViewportActive.value) {
+            graphics.fillMenu.value = false;
+            return;
+        }
+        graphics.uiScale.value = graphics.mapScale.value = DEFAULT_UI_SCALE;
     };
-    private readonly handleUiScaleChange = () => this.updateViewportSize();
+    private readonly handleUiScaleChange = () => {
+        this.localPrefs.setItem(StorageKey.Options, this.generalOptions.serialize());
+        this.updateViewportSize();
+    };
     private readonly handleForceResolutionChange = (value?: string) => {
         if (!value?.match(/^\d+x\d+$/)) {
             return;
@@ -188,7 +202,12 @@ export class Application {
         this.loadGeneralOptions();
         this.bindPerformanceRuntimeVars();
         this.fullScreen = new FullScreen(document);
-        inGameViewportActive.onChange.subscribe(() => this.updateViewportSize());
+        inGameViewportActive.onChange.subscribe(() => {
+            if (this.isMobileLayout()) this.updateViewportSize();
+        });
+        mapViewportActive.onChange.subscribe(() => {
+            if (!this.isMobileLayout()) this.updateViewportSize();
+        });
         this.updateViewportSize();
         console.log('Application constructor finished.');
     }
@@ -439,6 +458,8 @@ export class Application {
         const availableSize = this.getAvailableDisplaySize();
         const mobileLayout = this.isMobileLayout();
         const devicePixelRatio = this.getDevicePixelRatio();
+        const sizes = this.generalOptions.graphics.sizes(mobileLayout, mapViewportActive.value);
+        let hudScale = sizes.hudScale;
         let logicalSize: { width: number; height: number; };
         let scale: number;
         let pixelRatio: number;
@@ -450,7 +471,8 @@ export class Application {
             pixelRatio = scale * devicePixelRatio;
         }
         else {
-            const layout = computeDesktopLayout(availableSize, devicePixelRatio, this.generalOptions.graphics.pixelScale.value, isFullScreen ? undefined : this.getDesktopRequestedResolution(), isFullScreen ? { width: 2, height: 2 } : MIN_DESKTOP_VIEWPORT, this.generalOptions.graphics.uiScale.value);
+            const layout = computeDesktopLayout(availableSize, devicePixelRatio, this.generalOptions.graphics.pixelScale.value, isFullScreen ? undefined : this.getDesktopRequestedResolution(), isFullScreen ? { width: 2, height: 2 } : MIN_DESKTOP_VIEWPORT, sizes.hudScale, sizes.fillMenu);
+            hudScale = layout.hudScale;
             logicalSize = { width: layout.width, height: layout.height };
             scale = layout.scale;
             pixelRatio = layout.pixelRatio;
@@ -464,7 +486,10 @@ export class Application {
             displayHeight: Math.max(1, Math.round(logicalSize.height * scale)),
             scale,
             pixelRatio,
-            exactZoom: exactZoomFor(mobileLayout, this.generalOptions.graphics.pixelScale.value),
+            hudScale,
+            mapScale: sizes.mapScale,
+            fillMenu: sizes.fillMenu,
+            exactZoom: !sizes.fillMenu && exactZoomFor(mobileLayout, this.generalOptions.graphics.pixelScale.value),
             isMobileLayout: mobileLayout,
             isPortrait: availableSize.height > availableSize.width,
         };
@@ -500,6 +525,10 @@ export class Application {
         // input mapping, and measuring against the old transform leaves every
         // pointer/touch position mapped through a stale scale.
         this.applyRootLayout(nextViewport);
+        const previous = this.viewport.value;
+        if ((Object.keys(nextViewport) as (keyof ViewportRect)[]).every(key => previous[key] === nextViewport[key])) {
+            return;
+        }
         this.viewport.value = nextViewport;
         console.log('[Application] updateViewportSize', {
             viewport: `${nextViewport.width}x${nextViewport.height}`,
@@ -618,6 +647,8 @@ export class Application {
             this.generalOptions.graphics.resolution.onChange.subscribe(this.handlePreferredResolutionChange);
             this.generalOptions.graphics.pixelScale.onChange.subscribe(this.handlePixelScaleChange);
             this.generalOptions.graphics.uiScale.onChange.subscribe(this.handleUiScaleChange);
+            this.generalOptions.graphics.mapScale.onChange.subscribe(this.handleUiScaleChange);
+            this.generalOptions.graphics.fillMenu.onChange.subscribe(this.handleUiScaleChange);
             window.addEventListener('wheel', this.handleZoomWheel, { passive: false, capture: true });
             window.addEventListener('keydown', this.handleZoomKey, { capture: true });
             this.updateViewportSize();
@@ -1082,6 +1113,8 @@ export class Application {
         this.generalOptions.graphics.resolution.onChange.unsubscribe(this.handlePreferredResolutionChange);
         this.generalOptions.graphics.pixelScale.onChange.unsubscribe(this.handlePixelScaleChange);
         this.generalOptions.graphics.uiScale.onChange.unsubscribe(this.handleUiScaleChange);
+        this.generalOptions.graphics.mapScale.onChange.unsubscribe(this.handleUiScaleChange);
+        this.generalOptions.graphics.fillMenu.onChange.unsubscribe(this.handleUiScaleChange);
         this.runtimeVars.forceResolution.onChange.unsubscribe(this.handleForceResolutionChange);
         this.fullScreen.dispose();
         if (this.gui) {

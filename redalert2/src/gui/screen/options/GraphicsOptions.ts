@@ -1,7 +1,7 @@
 import { ModelQuality } from "@/engine/renderable/entity/unit/ModelQuality";
 import { ShadowQuality } from "@/engine/renderable/entity/unit/ShadowQuality";
 import { BoxedVar } from "@/util/BoxedVar";
-import { DEFAULT_UI_SCALE, normalizeUiScale, PixelScaleMode } from "@/gui/Viewport";
+import { AUTO_UI_SCALE, DEFAULT_UI_SCALE, normalizeUiScale, PixelScaleMode } from "@/gui/Viewport";
 interface Resolution {
     width: number;
     height: number;
@@ -17,11 +17,22 @@ export class GraphicsOptions {
     // pixel per texel the way retail does, Scaled fits the window in CSS pixels
     // and magnifies every sprite by the display scale. See PixelScaleMode.
     pixelScale: BoxedVar<PixelScaleMode>;
-    // How large the HUD is drawn in Native pixel scale: the logical viewport is
-    // the window in device pixels DIVIDED by this, so 1.5 means a HUD half again
-    // as large and less battlefield on screen. Stepped with Ctrl+wheel, reset
-    // with Ctrl+0. Ignored in Scaled, where the browser's page zoom still works.
+    // Native HUD preference. Auto is negative so older readers fall back to 1.
     uiScale: BoxedVar<number>;
+    readonly mapScale = new BoxedVar(DEFAULT_UI_SCALE);
+    readonly fillMenu = new BoxedVar(false);
+
+    sizes(mobile: boolean, map: boolean) {
+        return {
+            hudScale: !mobile && map ? this.uiScale.value : DEFAULT_UI_SCALE,
+            mapScale: !mobile && map ? this.mapScale.value : DEFAULT_UI_SCALE,
+            fillMenu: !mobile && !map && this.fillMenu.value,
+        };
+    }
+    resetSizes(): void {
+        this.fillMenu.value = false;
+        this.uiScale.value = this.mapScale.value = DEFAULT_UI_SCALE;
+    }
     constructor() {
         this.resolution = new BoxedVar<Resolution | undefined>(undefined);
         this.models = new BoxedVar(ModelQuality.High);
@@ -52,7 +63,7 @@ export class GraphicsOptions {
         return typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches;
     }
     unserialize(data: string): this {
-        const [t, i, r, f, v, p, u] = data.split(",");
+        const [t, i, r, f, v, p, u, map, fill] = data.split(",");
         this.models.value = Number(t) as ModelQuality;
         this.shadows.value = Number(i) as ShadowQuality;
         if (r !== undefined) {
@@ -79,8 +90,12 @@ export class GraphicsOptions {
         // Snapped to a step rather than trusted: a hand-edited or truncated
         // value would otherwise size the whole layout.
         if (u !== undefined && u.length) {
-            this.uiScale.value = normalizeUiScale(Number(u));
+            this.uiScale.value = Number(u) === AUTO_UI_SCALE ? AUTO_UI_SCALE : normalizeUiScale(Number(u));
         }
+        // Before these fields one scale sized the map, the HUD and the menu together, in Native only.
+        const shared = map === undefined && this.pixelScale.value === PixelScaleMode.Native ? this.uiScale.value : DEFAULT_UI_SCALE;
+        this.mapScale.value = map === undefined ? shared : normalizeUiScale(Number(map));
+        this.fillMenu.value = fill === undefined ? shared > 1 : fill === '1';
         return this;
     }
     serialize(): string {
@@ -96,6 +111,8 @@ export class GraphicsOptions {
             GraphicsOptions.SCHEMA_VERSION,
             this.pixelScale.value,
             this.uiScale.value,
+            this.mapScale.value,
+            Number(this.fillMenu.value),
         ].join(",");
     }
     applyLowPreset(): void {

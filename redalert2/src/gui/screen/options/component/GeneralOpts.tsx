@@ -10,7 +10,7 @@ import { ModelQuality } from "@/engine/renderable/entity/unit/ModelQuality";
 import { ShadowQuality } from "@/engine/renderable/entity/unit/ShadowQuality";
 import { Image } from "@/gui/component/Image";
 import { ResolutionSelect } from "@/gui/screen/options/component/Resolution";
-import { normalizeUiScale, PixelScaleMode, UI_SCALE_STEPS } from "@/gui/Viewport";
+import { AUTO_UI_SCALE, PixelScaleMode, UI_SCALE_STEPS } from "@/gui/Viewport";
 interface Strings {
     has(key: string): boolean;
     get(key: string): string;
@@ -76,6 +76,8 @@ const performanceOptionItems = [
 export const GeneralOpts: React.FC<GeneralOptsProps> = ({ strings, gameSpeed, options, fullScreen, inGame, localPrefs, }) => {
     const [mobileLayout, setMobileLayout] = useState(() => isCoarsePointer());
     const [pixelScale, setPixelScale] = useState<PixelScaleMode>(() => options.graphics.pixelScale.value);
+    const [mapScale, setMapScale] = useState(() => options.graphics.mapScale.value);
+    const [fillMenu, setFillMenu] = useState(() => options.graphics.fillMenu.value);
     const [uiScale, setUiScale] = useState<number>(() => options.graphics.uiScale.value);
     const [mobileJoystickEnabled, setMobileJoystickEnabled] = useState(() => getJoystickPreference(localPrefs));
     useEffect(() => {
@@ -97,7 +99,13 @@ export const GeneralOpts: React.FC<GeneralOptsProps> = ({ strings, gameSpeed, op
     useEffect(() => {
         const uiScaleVar = options.graphics.uiScale;
         uiScaleVar.onChange.subscribe(setUiScale);
-        return () => uiScaleVar.onChange.unsubscribe(setUiScale);
+        options.graphics.mapScale.onChange.subscribe(setMapScale);
+        options.graphics.fillMenu.onChange.subscribe(setFillMenu);
+        return () => {
+            uiScaleVar.onChange.unsubscribe(setUiScale);
+            options.graphics.mapScale.onChange.unsubscribe(setMapScale);
+            options.graphics.fillMenu.onChange.unsubscribe(setFillMenu);
+        };
     }, [options]);
     return (<div className="opts general-opts">
     <fieldset>
@@ -192,12 +200,31 @@ export const GeneralOpts: React.FC<GeneralOptsProps> = ({ strings, gameSpeed, op
           <Option value={String(PixelScaleMode.Scaled)} label="Scaled (fit to window)"/>
         </Select>
       </div>
-      {!mobileLayout && pixelScale === PixelScaleMode.Native && (<div className="item" data-r-tooltip="How large the HUD and the sidebar are drawn. 100% is retail's mapping - one device pixel per sprite texel. A larger value trades battlefield for a bigger HUD; Ctrl+wheel over the game steps it, Ctrl+0 resets it.">
-        <span className="label">HUD Scale</span>
-        <Select initialValue={String(normalizeUiScale(uiScale))} onSelect={(value) => (options.graphics.uiScale.value = normalizeUiScale(Number(value)))}>
-          {UI_SCALE_STEPS.map((step) => (<Option key={String(step)} value={String(step)} label={`${Math.round(step * 100)}%`}/>))}
-        </Select>
-      </div>)}
+      {!mobileLayout && <>
+        <div className="item" data-r-tooltip="Fit the menu to the window without stretching it.">
+          <span className="label">Menu Size</span>
+          <Select initialValue={String(fillMenu)} onSelect={(value) => (options.graphics.fillMenu.value = value === "true")}>
+            <Option value="false" label="Original (1:1)"/>
+            <Option value="true" label="Fill the screen"/>
+          </Select>
+        </div>
+        {pixelScale === PixelScaleMode.Native && <div className="item" data-r-tooltip="Resize the sidebar, radar and game dialogs with Ctrl+wheel. Auto uses the display height.">
+          <span className="label">HUD Scale</span>
+          <Select initialValue={String(uiScale)} onSelect={(value) => (options.graphics.uiScale.value = Number(value))}>
+            <Option value={String(AUTO_UI_SCALE)} label="Auto"/>
+            {UI_SCALE_STEPS.map(step => <Option key={step} value={String(step)} label={Math.round(step * 100) + "%"}/>)}
+          </Select>
+        </div>}
+        <div className="item" data-r-tooltip="Resize the map independently of the sidebar. Ctrl+0 resets the map and HUD.">
+          <span className="label">Map Scale</span>
+          <Select initialValue={String(mapScale)} onSelect={(value) => (options.graphics.mapScale.value = Number(value))}>
+            {UI_SCALE_STEPS.map(step => <Option key={step} value={String(step)} label={Math.round(step * 100) + "%"}/>)}
+          </Select>
+        </div>
+        <div className="item" data-r-tooltip="Restore the original menu, HUD and map sizes.">
+          <button type="button" className="dialog-button" onClick={() => options.graphics.resetSizes()}>Reset Sizes</button>
+        </div>
+      </>}
       <div className="item" data-r-tooltip={strings.get("STT:GfxModels")}>
         <span className="label">{strings.get("TS:GfxModels")}</span>
         <Select disabled={inGame} initialValue={String(options.graphics.models.value)} onSelect={(value) => (options.graphics.models.value = Number(value) as ModelQuality)}>

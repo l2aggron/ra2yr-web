@@ -1,3 +1,4 @@
+import { mapZoomFactor, worldViewportSize, type ViewportRect } from '@/gui/Viewport';
 import { CompositeDisposable } from '@/util/disposable/CompositeDisposable';
 import { WorldScene } from '@/engine/renderable/WorldScene';
 import { WorldViewportHelper } from '@/engine/util/WorldViewportHelper';
@@ -34,6 +35,7 @@ export class WorldView {
         width: number;
         height: number;
     }, private game: any, private sound: any, private renderer: any, private runtimeVars: any, private minimap: any, private strings: any, private generalOptions: any, private vxlGeometryPool: any, private buildingImageDataCache: any) { }
+    private currentViewport!: ViewportRect;
     init(localPlayer: any, viewport: any, theater: any): any {
         const mapScreenBounds = this.computeMapScreenBounds(this.game.map.mapBounds.getLocalSize());
         const worldViewport = this.computeWorldViewport(viewport, mapScreenBounds);
@@ -52,8 +54,9 @@ export class WorldView {
         // Zooming out must never show past the map edges: the lower bound is the
         // zoom at which the viewport exactly fits the map on its larger axis.
         const minZoom = Math.max(worldViewport.width / Math.max(1, mapScreenBounds.width - 1), worldViewport.height / Math.max(1, mapScreenBounds.height - 1));
+        this.currentViewport = viewport;
         worldScene.cameraZoom.reset();
-        worldScene.cameraZoom.setMinZoom(minZoom);
+        worldScene.cameraZoom.setMinZoom(minZoom, mapZoomFactor(viewport));
         const zoomListener = () => {
             this.updatePanLimits(this.game.map, worldScene.cameraPan, worldScene.viewport);
             worldScene.cameraPan.setPan(worldScene.cameraPan.getPan());
@@ -251,7 +254,7 @@ export class WorldView {
         this.disposables.add(() => lighting.onChange.unsubscribe(handleLightingChange));
         this.minimap.initWorld(worldScene);
         const onBoundsResize = () => {
-            this.handleMapBoundsOrViewportChange(viewport);
+            this.handleMapBoundsOrViewportChange(this.currentViewport);
             this.minimap.forceRerender();
         };
         this.game.map.mapBounds.onLocalResize.subscribe(onBoundsResize);
@@ -277,12 +280,10 @@ export class WorldView {
         if (!this.worldScene)
             return;
         const mapScreenBounds = this.computeMapScreenBounds(this.game.map.mapBounds.getLocalSize());
+        this.currentViewport = viewport;
         const newViewport = this.computeWorldViewport(viewport, mapScreenBounds);
         this.worldScene.updateViewport(newViewport);
-        this.worldScene.cameraZoom.setMinZoom(Math.max(newViewport.width / Math.max(1, mapScreenBounds.width - 1), newViewport.height / Math.max(1, mapScreenBounds.height - 1)));
-        // A viewport change is also how a pixel-ratio change reaches the world
-        // scene, and the zoom's device grid is derived from that ratio.
-        this.worldScene.cameraZoom.refresh();
+        this.worldScene.cameraZoom.setMinZoom(Math.max(newViewport.width / Math.max(1, mapScreenBounds.width - 1), newViewport.height / Math.max(1, mapScreenBounds.height - 1)), mapZoomFactor(viewport));
         this.updatePanLimits(this.game.map, this.worldScene.cameraPan, newViewport);
     }
     private computeWorldViewport(viewport: any, mapScreenBounds: {
@@ -291,16 +292,7 @@ export class WorldView {
         width: number;
         height: number;
     }) {
-        const availWidth = Math.max(1, viewport.width - this.hudDimensions.width);
-        const availHeight = Math.max(1, viewport.height - this.hudDimensions.height);
-        const width = Math.max(1, Math.min(mapScreenBounds.width, availWidth));
-        const height = Math.max(1, Math.min(mapScreenBounds.height, availHeight));
-        return {
-            x: viewport.x,
-            y: viewport.y,
-            width,
-            height,
-        };
+        return { x: viewport.x, y: viewport.y, ...worldViewportSize(viewport, this.hudDimensions, mapScreenBounds) };
     }
     private updatePanLimits(map: any, cameraPan: any, worldViewport: any): void {
         const p = new MapPanningHelper(map);

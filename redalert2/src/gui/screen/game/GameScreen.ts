@@ -89,7 +89,7 @@ import { ActionsApi } from '@/game/api/ActionsApi';
 import { OrderType } from '@/game/order/OrderType';
 import { RadialTileFinder } from '@/game/map/tileFinder/RadialTileFinder';
 import { Coords } from '@/game/Coords';
-import { inGameViewportActive } from '@/gui/inGameViewport';
+import { inGameViewportActive, mapViewportActive } from '@/gui/inGameViewport';
 import { isNativeShell } from '@/shell/iosSeed';
 
 /** Compact on-screen crash detail for the native shell (no devtools on device). */
@@ -171,6 +171,14 @@ export class GameScreen extends RootScreen {
         return !this.isSinglePlayer && !this.isLanGame;
     }
     async onEnter(params: any): Promise<void> {
+        try {
+            await this.loadScreen(params);
+        } catch (error) {
+            mapViewportActive.value = false;
+            throw error;
+        }
+    }
+    private async loadScreen(params: any): Promise<void> {
         if (!params.loaded && !params.campaignSave) return this.enterGame(params);
         // RootController has already awaited onLeave, including the previous turn manager.
         this.isSinglePlayer = true;
@@ -195,6 +203,7 @@ export class GameScreen extends RootScreen {
                 gameId: input.gameId, timestamp: input.timestamp, startFile: !!loaded?.start,
             }, save);
         } catch (error) {
+            mapViewportActive.value = false;
             if (error instanceof OperationCanceledError) return;
             // The menu transition calls onLeave, including the fresh game's disposables.
             this.handleError(error, this.strings.get('TXT_ERROR_LOADING_GAME'));
@@ -374,6 +383,7 @@ export class GameScreen extends RootScreen {
             uiInitResult = this.loadUi(game, theater, localPlayer, hudSide, cameoFilenames);
         }
         catch (error) {
+            mapViewportActive.value = false;
             if (save || params.startFile) throw error;
             const errorMessage = error.message?.match(/memory|allocation/i)
                 ? this.strings.get('TS:GameInitOom')
@@ -414,6 +424,7 @@ export class GameScreen extends RootScreen {
         }
         else if (this.isLanGame) {
             if (!this.lanMatchSession) {
+                mapViewportActive.value = false;
                 this.handleError(new Error('Missing LAN match session'), this.strings.get('TS:ConnectFailed'));
                 return;
             }
@@ -455,6 +466,7 @@ export class GameScreen extends RootScreen {
                     }
                 }
                 catch (error) {
+                    mapViewportActive.value = false;
                     if (save || params.startFile) throw error;
                     const errorMessage = error.message?.match(/memory|allocation/i)
                         ? this.strings.get('TS:GameInitOom')
@@ -527,6 +539,7 @@ export class GameScreen extends RootScreen {
             this.hud.destroy();
             this.hud = undefined;
         }
+        mapViewportActive.value = false;
         this.gameTurnMgr?.dispose();
         this.gameTurnMgr = undefined;
         this.lanMatchSession?.leaveRoom();
@@ -803,6 +816,7 @@ export class GameScreen extends RootScreen {
             commandBarButtonList.buttons.push(CommandBarButtonType.BugReport);
         }
         const useYuriArt = !localPlayer.isObserver && localPlayer.country?.side === SideType.Yuri;
+        mapViewportActive.value = true;
         this.hudFactory = new HudFactory(hudSide, this.viewport.value, sidebarModel, messageList, chatHistory, game.debugText, this.runtimeVars.debugText, localPlayer.isObserver ? undefined : localPlayer, game.getCombatants(), game.stalemateDetectTrait, game.countdownTimer, cameoFilenames, this.jsxRenderer, this.strings, commandBarButtonList.buttons, this.runtimeVars.persistentHoverTags, useYuriArt, !!game.gameOpts.campaign && !localPlayer.isObserver);
         this.disposables.add(() => this.hudFactory = undefined);
         const hud = this.hudFactory.create();

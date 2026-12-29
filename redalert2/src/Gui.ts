@@ -115,7 +115,7 @@ export class Gui {
         console.log('[Gui] Initializing renderer');
         const { width, height } = this.viewport.value;
         this.renderer = new Renderer(width, height);
-        this.renderer.setPixelRatio(pixelRatioOf(this.viewport.value), this.viewport.value.exactZoom);
+        this.renderer.setPixelRatio(pixelRatioOf(this.viewport.value), this.viewport.value.exactZoom, this.viewport.value.fillMenu);
         this.renderer.init(this.rootEl);
         this.uiAnimationLoop = new UiAnimationLoop(this.renderer);
         this.uiAnimationLoop.start();
@@ -124,8 +124,12 @@ export class Gui {
     }
     private handleViewportChange(newViewport: ViewportRect): void {
         console.log('[Gui] Viewport changed:', newViewport);
+        // Drop the menu's supersampling before growing the logical map canvas.
+        const ratio = pixelRatioOf(newViewport);
+        const shrinkFirst = ratio < Renderer.activePixelRatio;
+        if (shrinkFirst) this.renderer?.setPixelRatio(ratio, newViewport.exactZoom, newViewport.fillMenu);
         this.renderer?.setSize(newViewport.width, newViewport.height);
-        this.renderer?.setPixelRatio(pixelRatioOf(newViewport), newViewport.exactZoom);
+        if (!shrinkFirst) this.renderer?.setPixelRatio(ratio, newViewport.exactZoom, newViewport.fillMenu);
         if (this.uiScene) {
             const newCamera = UiScene.createCamera(newViewport);
             this.uiScene.setCamera(newCamera);

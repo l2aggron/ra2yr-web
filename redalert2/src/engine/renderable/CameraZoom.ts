@@ -69,6 +69,7 @@ export class CameraZoom {
     private freeCamera: BoxedVar<boolean>;
     private zoom: number;
     private requested = 1;
+    private factor = 1;
     // Lower bound so zooming out never reveals space beyond the map edges.
     // Owners of the map/viewport (WorldView) keep this up to date.
     private minZoom: number;
@@ -88,34 +89,40 @@ export class CameraZoom {
     getRequestedZoom(): number {
         return this.requested;
     }
-    setMinZoom(minZoom: number): void {
-        this.minZoom = Math.min(1, Math.max(0.1, minZoom));
-        if (this.zoom < this.minZoom) {
-            this.setZoom(this.minZoom);
-        }
+    setMinZoom(minZoom: number, factor = this.factor): void {
+        this.factor = factor;
+        // Never above the normal view: a map that fits exactly would leave the pixel grid.
+        this.minZoom = Math.min(this.factor, Math.max(0.1, minZoom));
+        this.refresh();
     }
     setZoom(zoom: number): void {
         const free = this.freeCamera.value;
         const min = free ? 0.1 : this.minZoom;
-        const max = free ? Infinity : CameraZoom.MAX_ZOOM;
-        this.requested = Math.min(max, Math.max(min, zoom));
+        const limit = free ? Infinity : CameraZoom.MAX_ZOOM;
+        this.requested = Math.min(limit, Math.max(0.1, zoom));
+        const max = Math.max(min, limit * this.factor);
+        const drawn = this.requested * this.factor;
         const next = Renderer.exactZoom
-            ? Math.min(max, Math.max(min, Math.round(this.requested * 1e9) / 1e9))
-            : zoomOnDeviceGrid(this.requested, Renderer.activePixelRatio, min, max);
+            ? Math.min(max, Math.max(min, Math.round(drawn * 1e9) / 1e9))
+            : zoomOnDeviceGrid(drawn, Renderer.activePixelRatio, min, max);
         if (next !== this.zoom) {
             this.zoom = next;
             this._onChange.dispatch(this, next);
         }
     }
     applyStep(step: number): void {
-        this.setZoom(this.zoom + step);
+        // A resize can put the request below the visible map edge. Step from
+        // that edge without accumulating invisible wheel travel.
+        const floor = (this.freeCamera.value ? 0.1 : this.minZoom) / this.factor;
+        const current = Math.max(floor, this.requested);
+        this.setZoom(Math.max(floor, current + step));
     }
     // Reapply the original request after a ratio or mode change.
     refresh(): void {
         this.setZoom(this.requested);
     }
     reset(): void {
-        this.minZoom = 1;
+        this.minZoom = this.factor;
         this.setZoom(1);
     }
 }
