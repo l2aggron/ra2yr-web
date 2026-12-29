@@ -13,6 +13,7 @@ import { config, pageUrl } from './config.mjs';
 import { profileDir } from './profileStore.mjs';
 // The engine's own key, not a mirrored string, so a rename cannot desync the harness.
 import { StorageKey } from '../../src/LocalPrefs.ts';
+import { PreferredHostOpts } from '../../src/gui/screen/mainMenu/lobby/PreferredHostOpts.ts';
 import { GameSpeed, panTo } from './game.mjs';
 import {
     AUDIO_BINDING, AUDIO_MIME, AUDIO_TIMESLICE_MS, AudioCapture, CLOCK_MS, END_FLASH_MS, END_MARK_GAP_MS, MARKER, VIDEO_END_ANCHOR,
@@ -281,13 +282,17 @@ export async function launch({
  */
 async function resetProfileState(page, country) {
     await page.goto(pageUrl('gameres/manifest.json'), { waitUntil: 'domcontentloaded', timeout: 15_000 });
-    await page.evaluate(([countryKey, country]) => {
+    // The retail lobby defaults are 10 start units and crates. A stage needs neither: the units take cells
+    // the spawn helpers want and shoot at the props.
+    const hostOpts = Object.assign(new PreferredHostOpts(), { gameSpeed: 5, unitCount: 0, cratesAppear: false }).serialize();
+    await page.evaluate(([countryKey, country, optsKey, hostOpts]) => {
         localStorage.clear();
         sessionStorage.clear();
         // Everything else is better off at its default; the country is not,
         // because the default IS a die roll (config.country says why).
         localStorage.setItem(countryKey, country);
-    }, [StorageKey.LastPlayerCountry, String(country)]);
+        localStorage.setItem(optsKey, hostOpts);
+    }, [StorageKey.LastPlayerCountry, String(country), StorageKey.PreferredGameOpts, hostOpts]);
 }
 
 /**
@@ -871,8 +876,10 @@ export async function toSkirmish(page, { speed = config.gameSpeed, frame = true,
         // formModel.availablePlayerCountries is the UI list: Random, Observer,
         // then the countries the id indexes into.
         const names = lobby.formModel?.availablePlayerCountries ?? [];
-        return { id, name: id >= 0 ? (names[id + 2] ?? null) : null };
+        const { unitCount, cratesAppear } = lobby.gameOpts;
+        return { id, name: id >= 0 ? (names[id + 2] ?? null) : null, unitCount, cratesAppear };
     });
+    console.log(`  start units: ${country.unitCount}, crates: ${country.cratesAppear}`);
     console.log(`  country: ${country.name ?? `id ${country.id}`}`
         + (country.id < 0 ? ' (RANDOM -- this run is not reproducible)' : ''));
     if (map) {

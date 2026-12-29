@@ -6,7 +6,16 @@
   },
   "redalert2/src/test/support/headlessGame.ts": {
     "blob": "d0be507c83247c421db39612f83b95f7ae373a76",
-    "reads": ["redalert2/public/res/ra2cd.mix"],
+    "reads": [
+      "redalert2/public/res/ra2cd.mix"
+    ],
     "why": "Git locates gameres-export, covered by the host environment. Only the custom mix is tracked."
+  },
+  "redalert2/src/test/engine/RulesOverlay.test.ts": {
+    "blob": "8f5a349fc895fc9f70e69f54517a4dff9e2a56c3",
+    "reads": [
+      "redalert2/public/res/ra2cd.mix"
+    ],
+    "why": "Reads the two overlay ini files out of the custom mix."
   }
 }
