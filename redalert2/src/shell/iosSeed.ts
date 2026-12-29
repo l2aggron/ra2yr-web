@@ -1,5 +1,3 @@
-import { LocalPrefs, StorageKey } from '../LocalPrefs';
-import { GameResSource } from '../engine/gameRes/GameResSource';
 
 declare global {
     interface Window {
@@ -220,8 +218,7 @@ export async function seedGameResFromShell(): Promise<void> {
         // Halt boot; the reload takes over.
         await new Promise(() => { });
     }
-    // A fresh profile must still look fresh after the seed reload.
-    LocalPrefs.browser().setItem(StorageKey.GameRes, String(GameResSource.Local));
+    // GameRes.init finds the files and marks the import; a mark here would make a new profile look like an earlier build's.
 }
 
 function createSeedOverlay(): { setText: (text: string) => void; remove: () => void } {

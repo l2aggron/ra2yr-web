@@ -21,7 +21,8 @@ export function chooserTitle(language: string) {
 
 export function switchUrl(href: string) {
     const url = new URL(href);
-    url.searchParams.delete('edition');
+    // A mission or a campaign belongs to one edition.
+    for (const name of ['edition', 'mission', 'campaign']) url.searchParams.delete(name);
     // The previous menu route belongs to the old engine.
     url.hash = '';
     return url.href;

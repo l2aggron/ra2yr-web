@@ -553,11 +553,7 @@ export class Application {
             }
             const decision = decideEdition(query, this.localPrefs.getItem(StorageKey.Edition),
                 this.hadGameBeforeSeed, this.config.engine);
-            if (!decision.edition) {
-                this.splashScreenUpdateCallback?.(null);
-                // Closing the tab here must not make this profile look like an earlier build's; GameRes.init writes the key again.
-                this.localPrefs.removeItem(StorageKey.GameRes);
-            }
+            if (!decision.edition) this.splashScreenUpdateCallback?.(null);
             const chosen = decision.edition ?? await chooseEdition();
             if (decision.save) this.localPrefs.setItem(StorageKey.Edition, chosen);
             Engine.setActiveEngine(resolveEdition('', chosen));

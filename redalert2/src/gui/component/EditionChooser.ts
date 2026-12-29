@@ -7,7 +7,8 @@ export function chooseEdition(): Promise<Edition> {
         const dialog = document.createElement('dialog');
         dialog.className = 'edition-chooser';
         dialog.setAttribute('aria-labelledby', 'edition-title');
-        dialog.oncancel = event => event.preventDefault();
+        // Esc closes a modal dialog even when `cancel` is prevented, if the page had no click yet.
+        dialog.onclose = () => dialog.showModal();
         const title = document.createElement('h1');
         title.id = 'edition-title';
         title.textContent = chooserTitle(navigator.language);
@@ -18,6 +19,7 @@ export function chooseEdition(): Promise<Edition> {
             button.autofocus = edition === 'ra2';
             button.textContent = games[edition];
             button.onclick = () => {
+                dialog.onclose = null;
                 dialog.close();
                 dialog.remove();
                 resolve(edition);

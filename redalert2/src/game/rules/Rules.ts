@@ -39,6 +39,7 @@ interface IniSection {
     entries: Map<string, any>;
 }
 interface Logger {
+    warn(message: string): void;
     debug(message: string): void;
 }
 interface ObjectRules {

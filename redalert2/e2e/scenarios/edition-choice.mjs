@@ -91,6 +91,9 @@ export async function run({launch, config, expect, log}) {
                 await shot('chooser-' + size.width, 'AC-32 Choose a game at ' + size.width + ' x ' + size.height);
             }
             await page.setViewportSize(desktop);
+            await page.keyboard.press('Escape');
+            await page.keyboard.press('Escape');
+            expect(await classic.isVisible(), 'AC-32 Esc keeps the question');
             await page.reload();
             await classic.waitFor({timeout});
             log('AC-32 a reload without a choice asks again');

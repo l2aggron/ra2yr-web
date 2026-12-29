@@ -29,5 +29,5 @@ test('AC-32 chooser language and blocked storage', () => {
 test('AC-35 button names the other game and leaves shell parameters intact', () => {
     expect(editionButton(true)).toEqual({ edition: 'yr', label: "Yuri's Revenge", tooltip: "Switch to Yuri's Revenge" });
     expect(editionButton(false)).toEqual({ edition: 'ra2', label: 'Red Alert 2', tooltip: 'Switch to Red Alert 2' });
-    expect(switchUrl('https://test/?edition=yr&shell=1#/menu')).toBe('https://test/?shell=1');
+    expect(switchUrl('https://test/?edition=yr&shell=1&mission=sov06lmd.map&campaign=SOV1#/menu')).toBe('https://test/?shell=1');
 });
