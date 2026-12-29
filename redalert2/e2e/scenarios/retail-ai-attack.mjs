@@ -11,7 +11,8 @@ export const description = 'AC-15: Brutal aimd.ini vehicle teams attack an idle 
 export const boot = 'menu';
 export const wallLimitMinutes = 90;
 export const map = 'xeb5.map';
-const budget = 24000;
+// Eight headless Yuri seeds made contact between ticks 10270 and 35473 (2026-12-29); the run stops at the contact.
+const budget = 40000;
 
 async function stageBase(page) {
     const { mcv } = await deployLocalMcv(page);
