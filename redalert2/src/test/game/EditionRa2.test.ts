@@ -5,6 +5,11 @@ import { EngineType } from '@/engine/EngineType';
 import { openMission } from '../support/missionRun';
 import { SoloPlayTurnManager } from '@/network/gamestate/SoloPlayTurnManager';
 import { ActionQueue } from '@/game/action/ActionQueue';
+import { readCampaigns } from '@/game/campaign/CampaignList';
+import { campaignMaps } from '@/game/campaign/MissionProgression';
+import { neededMovies, readMovieList } from '@/game/campaign/Movies';
+import { missionLoadColor, readMissionInfo } from '@/game/campaign/MissionInfo';
+import { IniFile } from '@/data/IniFile';
 
 const { dir } = locateGameRes();
 const classic = EngineType.RedAlert2;
@@ -44,6 +49,46 @@ if (!dir || !process.env.RA2_BOOT_TEST_CHILD) {
             expect(mode.rulesOverride).not.toMatch(/md[.]ini$/i);
             expect(vfs.fileExists(mode.rulesOverride)).toBe(true);
         }
+    });
+
+    test('AC-14 classic loading palettes and text colours', async () => {
+        const { vfs } = await loadHeadlessEngine(dir!, classic);
+        const colors = new IniFile(vfs.openFile('rules.ini')).getSection('Colors')!;
+        const entries = readCampaigns(Engine.getIni('battle.ini')).filter(c => ['ALL1', 'SOV1', 'TUT1'].includes(c.id));
+        expect(entries).toHaveLength(3);
+        for (const entry of entries) {
+            const info = readMissionInfo(Engine.getIni('mission.ini'), entry.scenario, entry)!;
+            expect(info.palette).toBe(entry.cd === 1 ? 'ldscrns.pal' : 'ldscrna.pal');
+            expect(vfs.fileExists(info.palette)).toBe(true);
+            expect(colors.entries.has(missionLoadColor(entry))).toBe(true);
+        }
+        const explicit = new IniFile('[A]\nLS800BkgdPal=custom.pal');
+        expect(readMissionInfo(explicit, 'A', { cd: 1 })?.palette).toBe('custom.pal');
+        expect(readMissionInfo(new IniFile('[A]\nx=1'), 'A', { cd: 2 })?.palette).toBe('ldscrna.pal');
+    }, 30000);
+
+    test('AC-15 AC-16 both complete classic chains supply the movie list', async () => {
+        const { vfs } = await loadHeadlessEngine(dir!, classic);
+        const local = vfs.getArchive('local.mix')!;
+        const ini = (name: string) => new IniFile(local.openFile(name));
+        const campaigns = readCampaigns(ini('battle.ini'));
+        const archives = ['maps01.mix', 'maps02.mix'].map(file => vfs.getArchive(file)!);
+        const maps = new Map<string, IniFile>();
+        for (const [id, side, last] of [['ALL1', 'GDI', 'all12s.map'], ['SOV1', 'Nod', 'sov12s.map']]) {
+            const first = campaigns.find(c => c.id === id)!.scenario;
+            const chain = campaignMaps(ini('mapsel.ini'), side, first, name => {
+                expect(vfs.fileExists(name)).toBe(true);
+                const source = archives.find(archive => archive.containsFile(name))!;
+                const map = new IniFile(source.openFile(name));
+                maps.set(name, map);
+                return map;
+            });
+            expect(chain).toHaveLength(12);
+            expect(chain.at(-1)).toBe(maps.get(last)!);
+            expect(chain.at(-1)?.getSection('Basic')?.getBool('EndOfGame')).toBe(true);
+        }
+        expect(maps.size).toBe(24);
+        expect(neededMovies(readMovieList(ini('art.ini')), maps.values())).toHaveLength(76);
     });
 
     for (const map of ['all01t', 'sov01t']) {

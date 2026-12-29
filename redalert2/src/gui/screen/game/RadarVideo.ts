@@ -1,3 +1,4 @@
+import { movieUrl } from './movieUrl';
 import * as THREE from 'three';
 import { UiObject } from '@/gui/UiObject';
 import type { RadarClip } from './RadarTransmission';
@@ -14,7 +15,7 @@ export class RadarVideo implements RadarClip {
         video.playsInline = true;
         video.preload = 'auto';
         video.onerror = () => { this.failed = true; };
-        video.src = '/gameres/movies/md/' + encodeURIComponent(name.toLowerCase()) + '.webm';
+        video.src = movieUrl(name);
     }
 
     get position() { return this.video.currentTime; }

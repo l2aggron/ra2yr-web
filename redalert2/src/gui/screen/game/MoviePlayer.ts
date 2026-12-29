@@ -1,3 +1,4 @@
+import { movieUrl } from './movieUrl';
 import { ChannelType } from '@/engine/sound/ChannelType';
 import type { Mixer } from '@/engine/sound/Mixer';
 
@@ -131,7 +132,7 @@ export class MoviePlayer {
                 cover.oncancel = event => event.preventDefault();
                 video.onended = () => resolve();
                 video.onerror = () => reject(video.error);
-                video.src = '/gameres/movies/md/' + encodeURIComponent(name.toLowerCase()) + '.webm';
+                video.src = movieUrl(name);
                 video.play().catch(reject);
             });
         } finally {

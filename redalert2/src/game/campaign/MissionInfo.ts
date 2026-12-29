@@ -1,7 +1,7 @@
 import type { IniFile } from '@/data/IniFile';
 import type { Campaign } from './CampaignList';
 
-export function readMissionInfo(ini: IniFile, scenario: string) {
+export function readMissionInfo(ini: IniFile, scenario: string, campaign?: Pick<Campaign, 'cd'>) {
     const section = ini.getSection(scenario.toUpperCase());
     if (!section) return;
     return {
@@ -12,7 +12,7 @@ export function readMissionInfo(ini: IniFile, scenario: string) {
         x: section.getNumber('LS800BriefLocX'),
         y: section.getNumber('LS800BriefLocY'),
         background: section.getString('LS800BkgdName'),
-        palette: section.getString('LS800BkgdPal'),
+        palette: section.getString('LS800BkgdPal') || (campaign?.cd === 1 ? 'ldscrns.pal' : 'ldscrna.pal'),
     };
 }
 

@@ -1,4 +1,5 @@
-import { expect, test, mock } from 'bun:test';
+import { expect, test, mock, spyOn } from 'bun:test';
+import { EngineType } from '@/engine/EngineType';
 import { IniFile } from '@/data/IniFile';
 import { Strings } from '@/data/Strings';
 import { MainMenuScreenType as Menu } from '@/gui/screen/ScreenType';
@@ -72,24 +73,26 @@ test('fixture AC-15 lobby and load Back', async () => {
     }
 });
 
-async function campaign(prefs = new Map<string, string>()) {
+async function campaign(prefs = new Map<string, string>(), edition = EngineType.YurisRevenge) {
     const { CampaignSelectScreen } = await import('@/gui/screen/mainMenu/main/CampaignSelectScreen');
     const menu = sidebar();
     const createGame = mock((..._args: any[]) => {});
     const alert = mock(() => {});
-    const play = mock(() => {});
-    const frames = [mock(() => {}), mock(() => {})];
+    const play = mock((_sound: string) => {});
+    const frames = [mock(() => {}), mock(() => {}), mock(() => {})];
     let view: any;
+    let sprites: any[] = [];
     let controls: any;
     const renderer = { render(tree: any) {
-        const [, ally, soviet, html] = tree.props.children;
-        ally.ref({ setFrame: frames[0] });
-        soviet.ref({ setFrame: frames[1] });
+        const children = tree.props.children;
+        const html = children.at(-1);
+        sprites = children.slice(0, -1).map((node: any) => node.props);
+        children.slice(1, -1).forEach((node: any, i: number) => node.ref({ setFrame: frames[i] }));
         view = html.props.props;
         controls = html.props.component(view).props.children;
         return [{}];
     }};
-    const battles = new IniFile('[Battles]\n1=ALL1\n2=SOV1\n[ALL1]\nScenario=a.map\n[SOV1]\nScenario=b.map');
+    const battles = new IniFile('[Battles]\n1=ALL1\n2=SOV1\n3=TUT1\n[TUT1]\nScenario=trn01t.map\n[ALL1]\nScenario=a.map\n[SOV1]\nScenario=b.map');
     let tick: (() => void) | undefined;
     let elapsed = 0;
     let period = 0;
@@ -109,11 +112,41 @@ async function campaign(prefs = new Map<string, string>()) {
             return () => { tick = undefined; };
         });
     screen.setController(menu);
-    screen.onEnter();
+    const { Engine } = await import('@/engine/Engine');
+    const engine = spyOn(Engine, 'getActiveEngine').mockReturnValue(edition);
+    try { screen.onEnter(); } finally { engine.mockRestore(); }
     const emblem = (index: number) => controls[0][index].props.children[0].props;
     const slider = () => controls[2].props.children[0].props;
-    return { emblem, slider, speed: () => controls[3].props.children[0].props, advance, screen, menu, createGame, alert, play, frames, battles, view: () => view };
+    return { sprites, controls, emblem, slider, speed: () => controls[3].props.children[0].props, advance, screen, menu, createGame, alert, play, frames, battles, view: () => view };
 }
+
+test('AC-12 classic sprites, hit boxes, tutorial and sliders', async () => {
+    const c = await campaign(undefined, EngineType.RedAlert2);
+    expect(c.sprites.map(s => s.image)).toEqual(['fsbkgdlg.shp', 'fsalg.shp', 'fsbclg.shp', 'fsslg.shp']);
+    expect(c.sprites.every(s => s.palette === 'fsscrn.pal')).toBe(true);
+    for (const [i, id, left, top, width, height] of [
+        [0, 'ALL1', 30, 26, 570, 135], [1, 'TUT1', 82, 187, 468, 108], [2, 'SOV1', 98, 298, 444, 149],
+    ] as const) {
+        expect(c.emblem(i)['data-campaign']).toBe(id);
+        expect(c.emblem(i).style).toMatchObject({ left, top, width, height });
+        expect(c.sprites[i + 1]).toMatchObject({ x: left, y: top });
+        expect(c.controls[0][i].props.children[1]).toBeFalsy();
+    }
+    expect(c.controls[2].props.style).toMatchObject({ left: 60, top: 490, width: 210 });
+    expect(c.controls[3].props.style).toMatchObject({ left: 360, top: 490, width: 210 });
+    c.emblem(1).onPointerEnter();
+    c.advance(500);
+    expect(c.play.mock.calls[0][0]).toBe('BootCampSelect');
+    c.emblem(1).onClick();
+    expect(c.createGame.mock.calls[0][4].campaign.scenario).toBe('TRN01T.MAP');
+});
+
+test('AC-13 expansion layout retains separate palettes, captions and sliders', async () => {
+    const c = await campaign();
+    expect(c.sprites.map(s => s.palette)).toEqual(['fsbkgdlg.pal', 'fsalg.pal', 'fsslg.pal']);
+    expect(c.controls[0].map((f: any) => f.props.children[1].props.style.top)).toEqual([200, 494]);
+    expect(c.controls.slice(2).map((f: any) => [f.props.style.left, f.props.style.top])).toEqual([[206, 228], [206, 289]]);
+});
 
 test('fixture AC-5 AC-6 AC-7 AC-8 both emblems use the selected difficulty at the default speed', async () => {
     for (const [id, scenario, difficulty] of [['ALL1', 'A.MAP', 2], ['SOV1', 'B.MAP', 0]] as const) {

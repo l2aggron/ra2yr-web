@@ -1,3 +1,4 @@
+import { Engine } from '@/engine/Engine';
 import type { IniFile } from '@/data/IniFile';
 import type { Strings } from '@/data/Strings';
 import { ChannelType } from '@/engine/sound/ChannelType';
@@ -14,7 +15,7 @@ import type { RootController } from '../../RootController';
 import { MainMenuScreenType as Menu } from '../../ScreenType';
 import { MainMenuScreen } from '../MainMenuScreen';
 import { menuText } from './SinglePlayerScreen';
-import { CampaignView, emblems, type CampaignId, type CampaignProps } from './CampaignView';
+import { CampaignView, campaignLayout, type CampaignId, type CampaignProps } from './CampaignView';
 
 function repeat(callback: () => void, ms: number): () => void {
     const timer = setInterval(callback, ms);
@@ -40,7 +41,9 @@ export class CampaignSelectScreen extends MainMenuScreen {
         const saved = this.prefs.getItem(StorageKey.CampDifficulty);
         if (saved === '0' || saved === '1' || saved === '2') this.difficulty = Number(saved) as CampaignDifficulty;
         const labels = ['Easy', 'Normal', 'Hard'].map(name => menuText(this.strings, 'TXT_' + name.toUpperCase(), name));
+        const layout = campaignLayout(Engine.isRedAlert2());
         const props: CampaignProps = {
+            layout,
             strings: this.strings,
             speed: this.speed,
             onSpeed: value => {
@@ -58,9 +61,9 @@ export class CampaignSelectScreen extends MainMenuScreen {
         };
         this.controller.toggleMainVideo(false);
         this.controller.setMainComponent(this.renderer.render(jsx('container', { width: 632, height: 568 },
-            jsx('sprite', { image: 'fsbkgdlg.shp', palette: 'fsbkgdlg.pal' }),
-            ...emblems.map(({ id, image, x, y }) => jsx('sprite', {
-                image: image + '.shp', palette: image + '.pal', x, y,
+            jsx('sprite', { image: 'fsbkgdlg.shp', palette: layout.palette ?? 'fsbkgdlg.pal' }),
+            ...layout.emblems.map(({ id, image, x, y }) => jsx('sprite', {
+                image: image + '.shp', palette: layout.palette ?? image + '.pal', x, y,
                 ref: (sprite: UiObjectSprite) => this.sprites.set(id, sprite),
             })),
             jsx(HtmlView, { width: 632, height: 568, component: CampaignView, props }),
@@ -94,7 +97,8 @@ export class CampaignSelectScreen extends MainMenuScreen {
         const cancel = this.schedule(() => {
             sprite.setFrame(++ticks % 5);
             if (ticks === 5) {
-                this.sound?.play(id === 'ALL1' ? 'AlliedCampaignSelect' : 'SovietCampaignSelect', ChannelType.Ui);
+                this.sound?.play(id === 'TUT1' ? 'BootCampSelect' :
+                    id === 'ALL1' ? 'AlliedCampaignSelect' : 'SovietCampaignSelect', ChannelType.Ui);
             }
         }, 100);
         this.stopHover = () => {

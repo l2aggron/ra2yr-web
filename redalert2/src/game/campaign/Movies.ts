@@ -24,12 +24,20 @@ export async function playStartupMovies(search: string, prefs: LocalPrefs, playe
 }
 
 export function importMovieArchives(ffmpeg: boolean, missions: () => string[],
-    convert: (archive: string, names: string[]) => void, warn?: (message: string) => void) {
+    convert: (archive: string, names: string[], folder: 'md' | 'ra2') => void,
+    warn?: (message: string) => void, classicMissions?: () => string[]) {
     importMovies(ffmpeg, () => {
-        importMovies(true, () => convert('langmd.mix', [logo]), warn);
+        importMovies(true, () => convert('langmd.mix', [logo], 'md'), warn);
         const names = new Set([intro]);
         importMovies(true, () => missions().forEach(name => names.add(name)), warn);
-        convert('movmd03.mix', [...names]);
+        importMovies(true, () => convert('movmd03.mix', [...names], 'md'), warn);
+        if (!classicMissions) return;
+        const classic = new Set([intro, logo]);
+        importMovies(true, () => classicMissions().forEach(name => classic.add(name)), warn);
+        for (const archive of ['movies01.mix', 'movies02.mix']) {
+            importMovies(true, () => convert(archive, [...classic], 'ra2'), warn);
+        }
+        importMovies(true, () => convert('language.mix', [intro, logo], 'ra2'), warn);
     }, warn);
 }
 

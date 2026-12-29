@@ -443,7 +443,7 @@ export class Engine {
         return this.getActiveEngine() === EngineType.YurisRevenge ? "mouse.sha" : "mouse.shp";
     }
     static getMpModes(): GameModes {
-        const classic = this.getActiveEngine() === EngineType.RedAlert2;
+        const classic = this.isRedAlert2();
         return new GameModes(this.getIni(this.customMpModesFileName), name => this.getIni(name),
             // The port's own list names Yuri's Revenge files; two of its modes have no classic file.
             classic ? name => {
@@ -552,6 +552,9 @@ export class Engine {
         }
         this.activeEngine = engineType;
         console.log(`[Engine] Active engine: ${EngineType[engineType]}`);
+    }
+    static isRedAlert2(): boolean {
+        return Engine.getActiveEngine() === EngineType.RedAlert2;
     }
     static getActiveEngine(): EngineType {
         return this.activeEngine;

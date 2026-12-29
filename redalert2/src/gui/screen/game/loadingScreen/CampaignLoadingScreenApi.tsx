@@ -90,7 +90,9 @@ export class CampaignLoadingScreenApi implements LoadingScreenApi {
     ) {}
 
     async start() {
-        const info = readMissionInfo(Engine.getIni(Engine.getFileNameVariant('mission.ini')), this.campaign.scenario);
+        const id = this.campaign.campaignId?.toUpperCase();
+        const entry = id ? readCampaigns(Engine.getIni(Engine.getFileNameVariant('battle.ini'))).find(c => c.id.toUpperCase() === id) : undefined;
+        const info = readMissionInfo(Engine.getIni(Engine.getFileNameVariant('mission.ini')), this.campaign.scenario, entry);
         if (!info?.background) return;
         for (const file of [info.background, info.palette, 'ttlbr800.shp', 'ldscrn.pal',
             'spldbrl.shp', 'spldbr.shp', 'spldbr.pal']) {
@@ -99,8 +101,6 @@ export class CampaignLoadingScreenApi implements LoadingScreenApi {
                 return;
             }
         }
-        const id = this.campaign.campaignId?.toUpperCase();
-        const entry = id ? readCampaigns(Engine.getIni(Engine.getFileNameVariant('battle.ini'))).find(c => c.id.toUpperCase() === id) : undefined;
         const bar = ImageUtils.convertShpToCanvas(Engine.getImages().get('spldbr.shp')!,
             Engine.getPalettes().get('spldbr.pal')!);
         const [object] = this.renderer.render(jsx(CampaignLoadingScreen, {

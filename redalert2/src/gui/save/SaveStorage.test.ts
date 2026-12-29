@@ -1,4 +1,5 @@
 import { expect, spyOn, test } from 'bun:test';
+import { EngineType } from '@/engine/EngineType';
 import { STATE_VERSION } from '@/game/snapshot/stateVersion';
 import { StorageQuotaError } from '@/data/vfs/StorageQuotaError';
 import { writeSave } from './SaveFile';
@@ -68,7 +69,8 @@ test('storage filenames', () => {
     expect(() => storage.SaveStorage.newName('../a.map')).toThrow('filename');
 });
 
-test('storage opens the active mod saves directory', async () => {
+for (const [edition, folder] of [[EngineType.RedAlert2, 'saves-ra2'], [EngineType.YurisRevenge, 'saves']] as const)
+test('AC-18 root and mod storage use ' + folder, async () => {
     const { Engine } = await import('@/engine/Engine');
     const calls: string[] = [];
     const dir = {
@@ -78,16 +80,17 @@ test('storage opens the active mod saves directory', async () => {
         },
         async removeEntry(name: string) { calls.push(name); },
     } as unknown as FileSystemDirectoryHandle;
+    const engine = spyOn(Engine, 'getActiveEngine').mockReturnValue(edition);
     const active = spyOn(Engine, 'getActiveMod').mockReturnValue('test-mod');
     const mods = spyOn(Engine, 'getModDir').mockResolvedValue(dir);
     const root = spyOn(Engine, 'getOrCreateDir').mockResolvedValue(dir);
     try {
         await (await storage.SaveStorage.open()).delete(a);
-        expect(calls).toEqual(['test-mod', 'saves', a]);
+        expect(calls).toEqual(['test-mod', folder, a]);
         active.mockReturnValue(undefined);
         await storage.SaveStorage.open();
-        expect(root.mock.calls).toEqual([['saves']]);
+        expect(root.mock.calls).toEqual([[folder]]);
     } finally {
-        for (const spy of [active, mods, root]) spy.mockRestore();
+        for (const spy of [engine, active, mods, root]) spy.mockRestore();
     }
 });

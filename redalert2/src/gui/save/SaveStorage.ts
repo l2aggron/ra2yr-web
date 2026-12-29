@@ -13,8 +13,9 @@ export class SaveStorage {
         const mod = Engine.getActiveMod();
         const root = mod ? await Engine.getModDir() : undefined;
         const dir = mod ? await root?.getDirectoryHandle(mod, { create: true }) : undefined;
-        const saves = mod ? await dir?.getDirectoryHandle('saves', { create: true })
-            : await Engine.getOrCreateDir('saves');
+        const folder = Engine.isRedAlert2() ? 'saves-ra2' : 'saves';
+        const saves = mod ? await dir?.getDirectoryHandle(folder, { create: true })
+            : await Engine.getOrCreateDir(folder);
         if (!saves) throw Error('Missing save directory');
         return new SaveStorage(saves);
     }

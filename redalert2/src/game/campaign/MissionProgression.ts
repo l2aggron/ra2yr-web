@@ -17,3 +17,15 @@ export function nextScenario(ini: IniFile, side: string, current: string): strin
     }
     return current;
 }
+
+export function campaignMaps(selection: IniFile, side: string, first: string, read: (name: string) => IniFile) {
+    const maps = new Map<string, IniFile>();
+    let name = first.toLowerCase();
+    while (!maps.has(name)) {
+        const map = read(name);
+        maps.set(name, map);
+        if (map.getSection('Basic')?.getBool('EndOfGame')) return [...maps.values()];
+        name = nextScenario(selection, side, name).toLowerCase();
+    }
+    throw Error('Campaign has no exit at ' + name);
+}

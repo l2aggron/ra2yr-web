@@ -6,7 +6,7 @@
  *
  * Produces:
  *   gameres-export/            ra2.mix, language.mix, multi.mix, maps*.mix, music/*.mp3,
- *                              ra2ts_l.webm (menu video), movies/md/*.webm, glsl.png (splash)
+ *                              ra2ts_l.webm (menu video), movies/{md,ra2}/*.webm, glsl.png (splash)
  *   redalert2/public/general.csf   English in-game strings (from language.mix)
  *
  * ffmpeg on PATH converts music and videos. Without it the import warns
@@ -26,6 +26,7 @@ import { IniFile } from "../redalert2/src/data/IniFile";
 import { VirtualFile } from "../redalert2/src/data/vfs/VirtualFile";
 import { ImageUtils } from "../redalert2/src/engine/gfx/ImageUtils";
 import { mixDatabase } from "../redalert2/src/engine/mixDatabase";
+import { campaignMaps } from "../redalert2/src/game/campaign/MissionProgression";
 import { readCampaigns } from "../redalert2/src/game/campaign/CampaignList";
 import { importMovieArchives, neededMovies, readMovieList, seedEntry } from "../redalert2/src/game/campaign/Movies";
 import { detectRetailDir } from "./detect-retail";
@@ -125,14 +126,34 @@ function missionMovies(): string[] {
         campaigns.map(entry => ini(entry.scenario.toLowerCase(), maps)));
 }
 
-function convertMovies(archive: string, names: string[]): void {
-    const dir = join(OUT, "movies", "md");
+function classicMissionMovies(): string[] {
+    const local = new MixFile(openMix(retailFile("ra2.mix")).openFile("local.mix").stream);
+    const ini = (name: string) => new IniFile(local.openFile(name));
+    const campaigns = readCampaigns(ini("battle.ini"));
+    const selection = ini("mapsel.ini");
+    const archives = ["maps01.mix", "maps02.mix"].map(name => openMix(retailFile(name)));
+    const read = (name: string) => {
+        const source = archives.find(mix => mix.containsFile(name));
+        if (!source) throw Error("Missing mission " + name);
+        return new IniFile(source.openFile(name));
+    };
+    const maps = [["ALL1", "GDI"], ["SOV1", "Nod"]].flatMap(([id, side]) => {
+        const entry = campaigns.find(c => c.id.toUpperCase() === id);
+        if (!entry) throw Error("Missing campaign " + id);
+        return campaignMaps(selection, side, entry.scenario, read);
+    });
+    return neededMovies(readMovieList(ini("art.ini")), maps);
+}
+
+function convertMovies(archive: string, names: string[], folder: "ra2" | "md"): void {
+    const dir = join(OUT, "movies", folder);
     const pending = names.filter(name => !existsSync(join(dir, name + ".webm")));
     console.log("== Movies to convert from " + archive + ": " + pending.length);
     if (!pending.length) return;
     mkdirSync(dir, { recursive: true });
     const mix = openMix(retailFile(archive));
     for (const name of pending) {
+        if (folder === "ra2" && !mix.containsFile(name + ".bik")) continue;
         const input = join(dir, name + ".bik");
         const temp = join(dir, name + ".tmp.webm");
         try {
@@ -151,7 +172,7 @@ function convertMovies(archive: string, names: string[]): void {
     }
 }
 
-importMovieArchives(HAS_FFMPEG, missionMovies, convertMovies);
+importMovieArchives(HAS_FFMPEG, missionMovies, convertMovies, undefined, classicMissionMovies);
 if (process.argv.includes("--movies-only")) process.exit(0);
 
 mkdirSync(OUT, { recursive: true });

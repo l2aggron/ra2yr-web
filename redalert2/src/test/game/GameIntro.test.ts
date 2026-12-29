@@ -4,6 +4,30 @@ import { Mixer } from '@/engine/sound/Mixer';
 import { MoviePlayer } from '@/gui/screen/game/MoviePlayer';
 import * as movies from '@/game/campaign/Movies';
 
+test('AC-16 movie URL separates matching filenames', async () => {
+    const { Engine } = await import('@/engine/Engine');
+    const { EngineType } = await import('@/engine/EngineType');
+    const { movieUrl } = await import('@/gui/screen/game/movieUrl');
+    const engine = spyOn(Engine, 'getActiveEngine').mockReturnValue(EngineType.RedAlert2);
+    try {
+        expect(movieUrl('A00_F00E')).toBe('/gameres/movies/ra2/a00_f00e.webm');
+        engine.mockReturnValue(EngineType.YurisRevenge);
+        expect(movieUrl('A00_F00E')).toBe('/gameres/movies/md/a00_f00e.webm');
+    } finally { engine.mockRestore(); }
+});
+
+test('AC-17 missing classic archive warns once and continues', () => {
+    const calls: string[] = [];
+    const warnings: string[] = [];
+    movies.importMovieArchives(true, () => ['first'], (archive, names, folder) => {
+        if (archive === 'movies01.mix') throw Error('missing movies01.mix');
+        calls.push([folder, archive, ...names].join(' '));
+    }, message => warnings.push(message), () => ['last']);
+    expect(warnings).toEqual([expect.stringContaining('movies01.mix')]);
+    expect(calls).toContain('ra2 movies02.mix a00_f00e ea_wwlogo last');
+    expect(calls).toContain('md movmd03.mix a00_f00e first');
+});
+
 function fixture(error?: Error) {
     const values = new Map<string, string>();
     const prefs = new LocalPrefs({
