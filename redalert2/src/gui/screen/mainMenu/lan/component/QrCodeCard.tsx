@@ -4,10 +4,11 @@ import QRCode from 'qrcode';
 interface QrCodeCardProps {
     title: string;
     description?: string;
+    help?: string;
     payloadText: string;
 }
 
-export const QrCodeCard: React.FC<QrCodeCardProps> = ({ title, description, payloadText }) => {
+export const QrCodeCard: React.FC<QrCodeCardProps> = ({ title, description, help, payloadText }) => {
     const [dataUrl, setDataUrl] = useState<string>();
     const [errorText, setErrorText] = useState<string>();
 
@@ -50,7 +51,7 @@ export const QrCodeCard: React.FC<QrCodeCardProps> = ({ title, description, payl
     return (
         <div className="lan-qr-card" data-lan-card="qr">
             <div className="lan-panel-header">
-                <h3>{title}</h3>
+                <h3 title={help}>{title}</h3>
                 {description ? <span>{description}</span> : null}
             </div>
             {dataUrl ? (

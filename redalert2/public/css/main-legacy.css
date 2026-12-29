@@ -782,6 +782,7 @@ input[type="range"]:focus {
     margin-left: 3px;
     vertical-align: middle;
     width: 150px;
+    text-overflow: ellipsis;
 }
 
 #ra2web-root .lobby-form.lobby-form-sp .player-slot .player-name {
@@ -1268,6 +1269,31 @@ input[type="range"]:focus {
     box-sizing: border-box;
 }
 
+#ra2web-root .lan-setup-form .dialog-button {
+    margin-top: 0;
+    flex: none;
+    min-width: 126px;
+    width: max-content;
+    max-width: 100%;
+    padding: 0 12px;
+    white-space: nowrap;
+    /* mnbttn.shp has three 126 x 25 frames in one row. */
+    background-size: 300% 100%;
+    background-repeat: no-repeat;
+}
+
+#ra2web-root .lan-setup-form .dialog-button:disabled {
+    color: #a0a0a0;
+}
+
+#ra2web-root .lan-setup-form .dialog-button:hover:not(:disabled) {
+    background-position: 50% 0;
+}
+
+#ra2web-root .lan-setup-form .dialog-button:active:not(:disabled) {
+    background-position: 100% 0;
+}
+
 #ra2web-root .lan-setup-form[data-lan-view="entry"] {
     height: 100%;
     min-height: 100%;
@@ -1355,6 +1381,7 @@ input[type="range"]:focus {
 }
 
 #ra2web-root .lan-setup-form .lan-entry-stat strong {
+    overflow-wrap: anywhere;
     color: white;
     font-weight: inherit;
 }
@@ -1581,18 +1608,20 @@ input[type="range"]:focus {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
-    gap: 12px;
+    flex-wrap: wrap;
+    gap: 4px 12px;
     margin-bottom: 8px;
 }
 
 #ra2web-root .lan-setup-form .lan-panel-header h3 {
+    flex: none;
+    white-space: nowrap;
     margin: 0;
     font-size: 20px;
 }
 
 #ra2web-root .lan-setup-form .lan-panel-header span {
     color: silver;
-    text-align: right;
 }
 
 #ra2web-root .lan-setup-form .lan-input-label {
@@ -1615,29 +1644,22 @@ input[type="range"]:focus {
 #ra2web-root .lan-setup-form .lan-network-rows {
     flex: 0 0 100%;
     min-width: 0;
-    max-height: 128px;
-    overflow-y: auto;
 }
 
 #ra2web-root .lan-network-rows [data-lan-room] {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
     align-items: center;
     gap: 10px;
-    height: 32px;
-}
-
-#ra2web-root .lan-network-rows [data-lan-room] .dialog-button {
-    margin: 0;
+    min-height: 32px;
 }
 
 #ra2web-root .lan-network-rows [data-lan-room] > span {
-    flex: 1;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
 }
 
 #ra2web-root .lan-network-rows small {
+    white-space: nowrap;
     color: #8c8c8c;
 }
 
@@ -1647,7 +1669,7 @@ input[type="range"]:focus {
     letter-spacing: 2px;
 }
 
-#ra2web-root .lan-setup-form .lan-room-code-row {
+#ra2web-root .lan-setup-form .lan-actions.lan-room-code-row {
     margin-top: 0;
 }
 
@@ -1655,8 +1677,9 @@ input[type="range"]:focus {
     width: 9em;
 }
 
-#ra2web-root .lan-setup-form .lan-join-hint {
-    line-height: 1.45;
+#ra2web-root .lan-setup-form .lan-room-code-status {
+    min-height: 2lh;
+    margin-top: 4px;
 }
 
 #ra2web-root .lan-setup-form .lan-sdp-textarea {
@@ -1669,6 +1692,10 @@ input[type="range"]:focus {
     color: white;
     padding: 7px 8px;
     font: inherit;
+}
+
+#ra2web-root .lan-setup-form .lan-actions + .lan-sdp-textarea {
+    margin-top: 10px;
 }
 
 #ra2web-root .lan-setup-form .lan-sdp-textarea::placeholder {
@@ -1731,6 +1758,7 @@ input[type="range"]:focus {
 
 #ra2web-root .lan-dialog-overlay {
     position: fixed;
+    container-type: inline-size;
     inset: 0;
     display: flex;
     align-items: center;
@@ -1743,15 +1771,13 @@ input[type="range"]:focus {
 
 #ra2web-root .lan-dialog {
     width: min(760px, 100%);
-    max-height: calc(100vh - 40px);
+    /* The transformed root defines the fixed overlay in logical menu pixels. */
+    box-sizing: border-box;
+    max-height: 100%;
     overflow: auto;
     border: 1px red solid;
     background: rgba(10, 0, 0, 0.96);
     box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.05);
-}
-
-#ra2web-root .lan-dialog.lan-dialog-wide {
-    width: min(1080px, 100%);
 }
 
 #ra2web-root .lan-dialog-header {
@@ -1823,16 +1849,6 @@ input[type="range"]:focus {
         margin-top: 16px;
     }
 
-    #ra2web-root .lan-setup-form .lan-panel-header {
-        display: block;
-    }
-
-    #ra2web-root .lan-setup-form .lan-panel-header span {
-        display: block;
-        margin-top: 4px;
-        text-align: left;
-    }
-
     #ra2web-root .lan-setup-form .lan-entry-profile-grid,
     #ra2web-root .lan-setup-form .lan-entry-profile-stats {
         grid-template-columns: 1fr;
@@ -1841,11 +1857,9 @@ input[type="range"]:focus {
     #ra2web-root .lan-dialog-overlay {
         padding: 10px;
     }
+}
 
-    #ra2web-root .lan-dialog {
-        max-height: calc(100vh - 20px);
-    }
-
+@container (max-width: 700px) {
     #ra2web-root .lan-dialog-grid {
         grid-template-columns: 1fr;
     }

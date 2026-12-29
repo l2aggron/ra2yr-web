@@ -743,13 +743,10 @@ export const LanSetup: React.FC<LanSetupProps> = ({
                             <div className="lan-dialog-body">
                                 <div className="lan-dialog-grid">
                                     <div className="lan-panel">
-                                        <div className="lan-panel-header">
-                                            <h3>Invite QR Code</h3>
-                                            <span>The new player scans this code first.</span>
-                                        </div>
                                         <QrCodeCard
                                             title={meshSnapshot.activeQrPayloadTitle ?? 'Invite QR Code'}
-                                            description={meshSnapshot.activeQrPayloadDescription ?? 'Waiting for the QR code to be generated.'}
+                                            help={meshSnapshot.activeQrPayloadDescription}
+                                            description="Works without internet on the same network."
                                             payloadText={meshSnapshot.activeQrPayloadText}
                                         />
                                         <textarea
@@ -762,6 +759,7 @@ export const LanSetup: React.FC<LanSetupProps> = ({
                                         <div className="lan-actions">
                                             <button
                                                 type="button"
+                                                title="Regenerate Invite QR Code"
                                                 className="dialog-button"
                                                 data-lan-action="create-or-invite"
                                                 disabled={busy}
@@ -769,10 +767,11 @@ export const LanSetup: React.FC<LanSetupProps> = ({
                                                     void handleCreateInvite();
                                                 }}
                                             >
-                                                Regenerate Invite QR Code
+                                                New Invite
                                             </button>
                                             <button
                                                 type="button"
+                                                title="Copy QR Code Content"
                                                 className="dialog-button"
                                                 disabled={!meshSnapshot.activeQrPayloadText}
                                                 data-lan-action="copy-payload"
@@ -780,7 +779,7 @@ export const LanSetup: React.FC<LanSetupProps> = ({
                                                     void handleCopyPayload();
                                                 }}
                                             >
-                                                Copy QR Code Content
+                                                Copy Text
                                             </button>
                                             {clipboardHint ? <span className="lan-hint">{clipboardHint}</span> : null}
                                         </div>
@@ -789,7 +788,7 @@ export const LanSetup: React.FC<LanSetupProps> = ({
                                     <div className="lan-panel">
                                         <div className="lan-panel-header">
                                             <h3>Receive Join Response</h3>
-                                            <span>After the new player scans the invite, scan their response code back here.</span>
+                                            <span>Scan the response from the new player.</span>
                                         </div>
                                         <QrScannerPanel
                                             onDetected={async (payloadText) => {
@@ -799,11 +798,12 @@ export const LanSetup: React.FC<LanSetupProps> = ({
                                         <div className="lan-actions">
                                             <button
                                                 type="button"
+                                                title={showAdvancedInvite ? 'Hide Advanced Options' : 'Show Advanced Options'}
                                                 className="dialog-button"
                                                 data-lan-action="toggle-invite-manual"
                                                 onClick={() => setShowAdvancedInvite((current) => !current)}
                                             >
-                                                {showAdvancedInvite ? 'Hide Advanced Options' : 'Show Advanced Options'}
+                                                {showAdvancedInvite ? 'Hide Text Field' : 'Paste Text Instead'}
                                             </button>
                                         </div>
                                         {showAdvancedInvite ? (
@@ -818,6 +818,7 @@ export const LanSetup: React.FC<LanSetupProps> = ({
                                                 <div className="lan-actions">
                                                     <button
                                                         type="button"
+                                                        title="Import Join Response"
                                                         className="dialog-button"
                                                         data-lan-action="import-invite-response"
                                                         disabled={busy}
@@ -825,10 +826,11 @@ export const LanSetup: React.FC<LanSetupProps> = ({
                                                             void handleImportPayload(manualResponsePayloadText).catch(() => undefined);
                                                         }}
                                                     >
-                                                        Import Join Response
+                                                        Import
                                                     </button>
                                                     <button
                                                         type="button"
+                                                        title="Paste from Clipboard"
                                                         className="dialog-button"
                                                         disabled={busy}
                                                         onClick={async () => {
@@ -842,7 +844,7 @@ export const LanSetup: React.FC<LanSetupProps> = ({
                                                             }
                                                         }}
                                                     >
-                                                        Paste from Clipboard
+                                                        Paste
                                                     </button>
                                                     <button
                                                         type="button"
@@ -854,9 +856,7 @@ export const LanSetup: React.FC<LanSetupProps> = ({
                                                     </button>
                                                 </div>
                                             </>
-                                        ) : (
-                                            <p className="lan-join-hint">Scanning is preferred; only expand the advanced options for troubleshooting.</p>
-                                        )}
+                                        ) : null}
                                     </div>
                                 </div>
                         </div>
@@ -866,7 +866,7 @@ export const LanSetup: React.FC<LanSetupProps> = ({
 
             {joinDialogOpen ? (
                 <div className="lan-dialog-overlay" onClick={() => setJoinDialogOpen(false)}>
-                    <div className="lan-dialog lan-dialog-wide" onClick={(event) => event.stopPropagation()}>
+                    <div className="lan-dialog" onClick={(event) => event.stopPropagation()}>
                         <div className="lan-dialog-header">
                             <h3>Join Room</h3>
                             <button type="button" className="lan-dialog-close" onClick={() => setJoinDialogOpen(false)}>
@@ -874,17 +874,21 @@ export const LanSetup: React.FC<LanSetupProps> = ({
                             </button>
                         </div>
                         <div className="lan-dialog-body">
+                            <div className="lan-panel-header">
+                                <h3>Online (needs internet)</h3>
+                            </div>
                             <RoomListPanel list={roomList} session={roomCode} snapshot={roomCodeSnapshot} />
                             <RoomCodeJoinPanel session={roomCode} snapshot={roomCodeSnapshot} />
+                            <div className="lan-panel-header">
+                                <h3>Without internet: QR code or text</h3>
+                                <span>The page and game files must already be loaded.</span>
+                            </div>
                             {meshSnapshot.activeQrPayloadKind === 'join-response' ? (
                                 <div className="lan-panel">
-                                    <div className="lan-panel-header">
-                                        <h3>Join Response QR Code</h3>
-                                        <span>Show this code to the host to scan.</span>
-                                    </div>
                                     <QrCodeCard
                                         title={meshSnapshot.activeQrPayloadTitle ?? 'Join Response QR Code'}
-                                        description={meshSnapshot.activeQrPayloadDescription ?? 'Waiting for the host to scan this QR code.'}
+                                        help={meshSnapshot.activeQrPayloadDescription}
+                                        description="Show this code to the host to scan."
                                         payloadText={meshSnapshot.activeQrPayloadText}
                                     />
                                     <textarea
@@ -897,13 +901,14 @@ export const LanSetup: React.FC<LanSetupProps> = ({
                                     <div className="lan-actions">
                                         <button
                                             type="button"
+                                            title="Copy Response Content"
                                             className="dialog-button"
                                             disabled={!meshSnapshot.activeQrPayloadText}
                                             onClick={() => {
                                                 void handleCopyPayload();
                                             }}
                                         >
-                                            Copy Response Content
+                                            Copy Text
                                         </button>
                                         {clipboardHint ? <span className="lan-hint">{clipboardHint}</span> : null}
                                     </div>
@@ -919,17 +924,18 @@ export const LanSetup: React.FC<LanSetupProps> = ({
 
                                 <div className="lan-panel">
                                     <div className="lan-panel-header">
-                                        <h3>Fallback Method</h3>
+                                        <h3>Invite Text</h3>
                                         <span>Paste the text instead if scanning is not possible.</span>
                                     </div>
                                     <div className="lan-actions">
                                         <button
                                             type="button"
+                                            title={showAdvancedJoin ? 'Hide Advanced Options' : 'Show Advanced Options'}
                                             className="dialog-button"
                                             data-lan-action="toggle-manual"
                                             onClick={() => setShowAdvancedJoin((current) => !current)}
                                         >
-                                            {showAdvancedJoin ? 'Hide Advanced Options' : 'Show Advanced Options'}
+                                            {showAdvancedJoin ? 'Hide Text Field' : 'Paste Text Instead'}
                                         </button>
                                     </div>
                                     {showAdvancedJoin ? (
@@ -944,6 +950,7 @@ export const LanSetup: React.FC<LanSetupProps> = ({
                                             <div className="lan-actions">
                                                 <button
                                                     type="button"
+                                                    title="Import QR Code Content"
                                                     className="dialog-button"
                                                     data-lan-action="import-payload"
                                                     disabled={busy}
@@ -951,17 +958,18 @@ export const LanSetup: React.FC<LanSetupProps> = ({
                                                         void handleImportPayload().catch(() => undefined);
                                                     }}
                                                 >
-                                                    Import QR Code Content
+                                                    Import
                                                 </button>
                                                 <button
                                                     type="button"
+                                                    title="Paste from Clipboard"
                                                     className="dialog-button"
                                                     disabled={busy}
                                                     onClick={() => {
                                                         void handlePastePayload();
                                                     }}
                                                 >
-                                                    Paste from Clipboard
+                                                    Paste
                                                 </button>
                                                 <button
                                                     type="button"
@@ -973,9 +981,7 @@ export const LanSetup: React.FC<LanSetupProps> = ({
                                                 </button>
                                             </div>
                                         </>
-                                    ) : (
-                                        <p className="lan-join-hint">Scanning works by default; the advanced options are only a fallback.</p>
-                                    )}
+                                    ) : null}
                                 </div>
                             </div>
                         </div>

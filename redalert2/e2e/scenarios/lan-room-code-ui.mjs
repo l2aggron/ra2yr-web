@@ -361,7 +361,7 @@ export async function run({ launch, config, expect, table, section, log }) {
         'AC-14: the host chip says unreachable and offers New Code', { host: results.hostUnreachable, newCode: results.hostNewCode });
     expect(results.guestUnreachable?.snapshot?.reason === 'unreachable' && /Cannot reach/.test(results.guestUnreachable.text) && results.guestUnreachable.action === 'Retry',
         'AC-14: the guest dialog says unreachable with a Retry button', results.guestUnreachable);
-    expect(results.unconfiguredInputDisabled === true && results.unconfiguredJoinDisabled === true && /Show Advanced Options/.test(results.unconfiguredTip ?? ''),
+    expect(results.unconfiguredInputDisabled === true && results.unconfiguredJoinDisabled === true && /Paste Text Instead/.test(results.unconfiguredTip ?? ''),
         'AC-15: with no URL the input and Join are disabled and the tooltip names the paste path', results);
     expect(results.homeEntry === true, 'AC-17: the home screen shows the entry with retail\'s GUI:Network label "Network"', { homeEntry: results.homeEntry });
     expect(results.roomsDuringInvite === 0 && CODE.test(results.codeAfterInvite ?? '') && results.codeAfterInvite !== results.hostCode && results.roomsAfterInvite === 1,

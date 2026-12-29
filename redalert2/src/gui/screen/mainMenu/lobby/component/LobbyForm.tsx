@@ -276,7 +276,7 @@ export class LobbyForm extends React.Component<LobbyFormProps> {
         const isSingleplayer = lobbyType === LobbyType.Singleplayer;
         const isHost = isSingleplayer || lobbyType === LobbyType.MultiplayerHost;
         if (index === this.props.activeSlotIndex || (isHost && index === 0)) {
-            return (<input type="text" className="player-name" value={slot.name} readOnly={true}/>);
+            return (<input type="text" className="player-name" value={slot.name} title={slot.name} readOnly={true}/>);
         }
         const strings = this.props.strings;
         const displayOccupation = isSingleplayer && slot.occupation === SlotOccupation.Open

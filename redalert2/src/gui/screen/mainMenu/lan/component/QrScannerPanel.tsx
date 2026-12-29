@@ -201,6 +201,7 @@ export const QrScannerPanel: React.FC<QrScannerPanelProps> = ({ onDetected }) =>
             <div className="lan-actions">
                 <button
                     type="button"
+                    title={active ? 'Stop Scanning' : 'Start Camera Scan'}
                     className="dialog-button"
                     disabled={busy}
                     data-lan-action={active ? 'stop-scanner' : 'start-scanner'}
@@ -213,15 +214,16 @@ export const QrScannerPanel: React.FC<QrScannerPanelProps> = ({ onDetected }) =>
                         setActive(true);
                     }}
                 >
-                    {active ? 'Stop Scanning' : 'Start Camera Scan'}
+                    {active ? 'Stop Camera' : 'Start Camera'}
                 </button>
                 <button
                     type="button"
+                    title="Import QR Code Image"
                     className="dialog-button"
                     disabled={busy}
                     onClick={() => fileInputRef.current?.click()}
                 >
-                    Import QR Code Image
+                    Import Image
                 </button>
                 <input
                     ref={fileInputRef}
