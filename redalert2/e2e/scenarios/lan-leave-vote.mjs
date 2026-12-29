@@ -1,20 +1,60 @@
-// AC-19..21. Real LAN turns at speed 6 (60 ticks/s), including a peer drop.
+// AC-19..22. Real LAN turns at speed 6 (60 ticks/s), including a peer drop.
+import path from 'node:path';
 import {
     LAN_PROFILES_3, captionBoth, closeLanPair, hashVerdict, lanTap, pairedRoom,
-    setRoomOption, startLanGame, waitBothTick, waitFor,
+    runOutDir, setRoomOption, startLanGame, waitBothTick, waitFor,
 } from '../lib/lan.mjs';
 import { frameCast } from '../lib/game.mjs';
+import { withUserGesture } from '../lib/layout.mjs';
 
-export const description = 'Three allies vote on a departing army and compare subsequent LAN hashes (AC-19..21)';
+export const description = 'Three allies vote on a departing army and compare subsequent LAN hashes (AC-19..22)';
 export const boot = 'self';
 export const profiles = LAN_PROFILES_3;
 const NAME = 'lan-leave-vote';
 
+/** Take the lock in the match, as a player has it. A click in the middle of the map gives the gesture. */
+async function lock(page) {
+    const { width, height } = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+    const at = { x: Math.round(width / 2), y: Math.round(height / 2) };
+    await withUserGesture(page, () => document.querySelector('#ra2web-root canvas').requestPointerLock(), { at });
+    await page.waitForFunction(() => !!document.pointerLockElement, null, { timeout: 10_000 });
+    return at;
+}
+
+/** Vote with the drawn cursor. A Playwright locator click would bypass the lock. */
+async function voteLocked(page, button, from) {
+    const box = await button.boundingBox();
+    const target = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.move(target.x, target.y, { steps: 20 });
+    const before = await page.evaluate(() => {
+        const { x, y } = window.__ra2debug.gameScreen.pointer.getPosition();
+        const canvas = document.querySelector('#ra2web-root canvas');
+        const rect = canvas.getBoundingClientRect();
+        return {
+            locked: document.pointerLockElement === canvas,
+            x: rect.left + x * rect.width / canvas.clientWidth, y: rect.top + y * rect.height / canvas.clientHeight,
+        };
+    });
+    await page.mouse.down();
+    await page.mouse.up();
+    return { ...before, on: Math.abs(before.x - target.x) < box.width / 2 && Math.abs(before.y - target.y) < box.height / 2 };
+}
+
 async function configure(host, guest, third, expect) {
     const { page } = host;
     const rule = page.locator('[data-leave-rule]');
-    await rule.locator('.select-value').click();
-    await rule.locator('.option', { hasText: 'As in retail: destroyed' }).click();
+    const pick = async (label) => {
+        await rule.locator('.select-value').click();
+        await rule.locator('.option', { hasText: label }).click();
+    };
+    // `classic` is also the default, so another rule must reach the guests first.
+    await pick('To an ally who cannot build');
+    for (const side of [guest, third]) {
+        await waitFor(side.page, () => document.querySelector('[data-leave-rule="noBuild"] .select-value')
+            ?.innerText.trim() === 'To an ally who cannot build', null, 15000, 'AC-19: no changed rule at ' + side.role);
+    }
+    await pick('As in retail: destroyed');
     await setRoomOption(page, 'leaveVote', true);
     const slots = page.locator('.player-slot:not(.player-slot-header)');
     const ownTeam = slots.first().locator('.player-team-select');
@@ -42,6 +82,7 @@ async function configure(host, guest, third, expect) {
 
 export async function run({ launch, expect, log }) {
     const holder = {};
+    const out = runOutDir(NAME);
     let markAt = null;
     let thirdRecording;
     try {
@@ -76,6 +117,7 @@ export async function run({ launch, expect, log }) {
             'AC-20: ' + role + ' sees the departing army at speed 6', { state, frame });
             return state;
         }));
+        const cursors = await Promise.all([host, guest].map(({ page }) => lock(page)));
         markAt = Date.now();
         await captionBoth(pair, NAME, 'AC-20: ' + third.name + ' leaves. Both allies choose ' + guest.name);
         // Saving the recording must not spend the allies' 20-second voting window.
@@ -92,9 +134,13 @@ export async function run({ launch, expect, log }) {
             'AC-20: ' + role + ' can choose either surviving ally');
             return button;
         }));
-        await buttons[0].click();
+        const first = await voteLocked(host.page, buttons[0], cursors[0]);
+        expect(first.locked && first.on, 'AC-22: host votes with the drawn cursor under the pointer lock', first);
         await host.page.locator('[data-recipient][disabled][aria-pressed=true]').waitFor({ timeout: 5000 });
-        await buttons[1].click();
+        await host.page.screenshot({ path: path.join(out, 'host-voted.png') });
+        await guest.page.screenshot({ path: path.join(out, 'guest-choice.png') });
+        const second = await voteLocked(guest.page, buttons[1], cursors[1]);
+        expect(second.locked && second.on, 'AC-22: guest votes with the drawn cursor under the pointer lock', second);
         await captionBoth({ host, guest }, NAME, 'AC-21: transferred army and matching hashes for 300 ticks (5 s)');
         const settled = await Promise.all(survivors.map(async ({ page, role }, index) => {
             await page.locator('[data-leave-panel]').waitFor({ state: 'detached', timeout: 10000 });

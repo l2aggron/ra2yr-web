@@ -16,6 +16,7 @@ import { GameAnimationLoop } from '@/engine/GameAnimationLoop';
 import { GameResultPopup } from '@/gui/screen/game/component/GameResultPopup';
 import { gameResultPresentation } from '@/gui/screen/game/gameResultPresentation';
 import { HtmlView } from '@/gui/jsx/HtmlView';
+import { forwardLockedClicks } from '@/gui/lockedPanelClicks';
 import { LeaveVotePanel, voteRows } from './component/LeaveVotePanel';
 import { jsx } from '@/gui/jsx/jsx';
 import { SoundHandler } from '@/gui/screen/game/SoundHandler';
@@ -1610,6 +1611,8 @@ export class GameScreen extends RootScreen {
             this.uiScene.add(panel);
         };
         this.renderer.onFrame.subscribe(refresh);
+        this.disposables.add(forwardLockedClicks(document, this.renderer.getCanvas(), this.pointer.getPosition(),
+            () => panel?.getHtmlContainer().getElement()?.firstElementChild));
         this.disposables.add(() => {
             this.renderer.onFrame.unsubscribe(refresh);
             hide();
