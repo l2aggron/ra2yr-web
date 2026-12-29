@@ -22,7 +22,7 @@ const timeout = 20 * 60_000;
 const tar = promisify(execFile);
 
 async function pack(dir, archive, entries, report) {
-    const format = archive.endsWith('.zip') ? ['-a'] : ['--format', '7zip'];
+    const format = archive.endsWith('.zip') ? ['-a'] : ['--format', '7zip', '--options', '7zip:compression-level=1'];
     // A dot here would prefix the required names with "./" in the archive.
     await tar('C:/Windows/System32/tar.exe', [...format, '-cf', archive, '-C', dir, '--', ...entries], {timeout});
     report(path.basename(archive) + ' packed ' + entries.length + ' entries, ' + (await fs.stat(archive)).size + ' bytes');
