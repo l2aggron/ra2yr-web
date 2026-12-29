@@ -51,14 +51,16 @@ export async function run({ page, config, expect, table }) {
             await caption(page, `UI comfort sizes | AC-7 menu ${fillMenu ? 'fills the screen' : 'original'} at ${size[0]}x${size[1]}`);
             await page.waitForTimeout(400);
             const state = await layoutState(page);
+            // The renderer's debug handle exists only in a match.
+            const ratio = state.backing[0] / state.logical[0];
             const fit = Math.min(state.inner[0] * dpr / 800, state.inner[1] * dpr / 600);
             const drawn = (await page.evaluate(() => {
                 const canvas = document.querySelector('#ra2web-root canvas');
                 return canvas.getBoundingClientRect().width / canvas.clientWidth;
             })) * dpr;
-            rows.push({ window: size.slice(0, 2).join('x'), what: fillMenu ? 'menu fill' : 'menu 1:1', scale: drawn.toFixed(3), 'canvas / texel': state.ratio });
+            rows.push({ window: size.slice(0, 2).join('x'), what: fillMenu ? 'menu fill' : 'menu 1:1', scale: drawn.toFixed(3), 'canvas / texel': ratio.toFixed(3) });
             expectClose(drawn, fillMenu ? fit : 1, 0.01, `AC-7 menu scale at ${size[0]}`);
-            expectEqual(state.ratio, fillMenu ? Math.ceil(fit) : 1, `AC-7 menu canvas ratio at ${size[0]}`);
+            expectClose(ratio, fillMenu ? Math.ceil(fit - 1e-6) : 1, 0.01, `AC-7 menu canvas ratio at ${size[0]}`);
             expect(state.rootTop >= -0.5 && state.rootBottom <= state.inner[1] + 0.5, `AC-7 menu not cropped at ${size[0]}`);
             await shot(`menu-${size[1]}-${fillMenu ? 'fill' : 'original'}`);
         }
