@@ -204,12 +204,12 @@ export function RoomListPanel({ list, session, snapshot }: {
     if (state === 'off') return null;
     const busy = snapshot.state === 'joining' || snapshot.state === 'pairing';
     const hint = state === 'unavailable' ? 'The room list is not available. Use the room code.'
-        : state === 'open' ? 'No open rooms yet. A room on your network shows up here by itself.'
+        : state === 'open' ? 'No open rooms yet. Rooms that share your internet address show up here.'
         : 'Looking for rooms...';
     return (
         <div className="lan-panel lan-network-rooms" data-lan-state={state} data-lan-list="network-rooms">
             <strong title="The room server lists rooms that share your internet address. It does not scan the local network.">
-                Rooms on your network
+                Open rooms
             </strong>
             {rooms.length === 0 ? <span className="lan-hint">{hint}</span> : (
                 <div className="lan-network-rows">

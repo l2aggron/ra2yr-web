@@ -42,7 +42,7 @@ export async function run({ launch, log, expect }) {
         await toLanSetup(guest);
         await clickLabel(guest, 'Join Room');
         const list = guest.locator('[data-lan-list="network-rooms"][data-lan-state="open"]');
-        const empty = list.getByText('No open rooms yet. A room on your network shows up here by itself.', { exact: true });
+        const empty = list.getByText('No open rooms yet. Rooms that share your internet address show up here.', { exact: true });
         await empty.waitFor({ state: 'visible' });
         await capture('empty', 'AC-31: Join Room is listening for rooms');
         const listed = async () => {

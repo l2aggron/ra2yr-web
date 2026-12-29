@@ -111,6 +111,12 @@ function probe({ hostName, baseline }) {
         if (!headings.includes('Online (needs internet)') || !headings.includes('Without internet: QR code or text')) {
             issues.push({ ac: 43, headings });
         }
+        // Each heading stands above its own part.
+        const top = (el) => el.getBoundingClientRect().top;
+        const [online, offline] = ['Online', 'Without'].map(t => all('h3').find(h => h.textContent.trim().startsWith(t)));
+        const order = [online, root.querySelector('[data-lan-list]'), root.querySelector('[data-lan-input="room-code"]'),
+            offline, root.querySelector('.lan-dialog-grid')].map(el => el ? top(el) : NaN);
+        if (order.some((y, i) => !(y >= (order[i - 1] ?? -Infinity)))) issues.push({ ac: 43, order });
     }
     return { issues, positions };
 }
@@ -230,6 +236,19 @@ export async function run({ launch, log, expect }) {
             await manual.waitFor();
             await host.locator('[data-lan-card="qr"] img').waitFor();
             await capture(host, 'invite');
+        }
+        // The guest answers the invite: the join response panel.
+        const invite = await host.locator('.lan-dialog textarea').first().inputValue();
+        await open(guest, 'Join Room');
+        const payload = guest.locator('[data-lan-input="manual-payload"]');
+        if (!await payload.count()) await guest.locator('[data-lan-action="toggle-manual"]').dispatchEvent('click');
+        await payload.fill(invite);
+        await guest.locator('[data-lan-action="import-payload"]').dispatchEvent('click');
+        for (const size of sizes) {
+            await resize(guest, ...size);
+            await open(guest, 'Join Room');
+            await guest.locator('[data-lan-card="qr"] img').waitFor();
+            await capture(guest, 'response');
         }
     } finally {
         server.stop();

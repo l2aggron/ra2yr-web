@@ -746,7 +746,7 @@ export const LanSetup: React.FC<LanSetupProps> = ({
                                         <QrCodeCard
                                             title={meshSnapshot.activeQrPayloadTitle ?? 'Invite QR Code'}
                                             help={meshSnapshot.activeQrPayloadDescription}
-                                            description="Works without internet on the same network."
+                                            description="The new player scans this code. No internet needed on the same network."
                                             payloadText={meshSnapshot.activeQrPayloadText}
                                         />
                                         <textarea
