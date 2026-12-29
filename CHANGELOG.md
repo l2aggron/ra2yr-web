@@ -69,6 +69,9 @@ The longest entries, with retail addresses and measurements, are in
   version.** The save at the start of each mission does.
 - **The mission movies come from the import script.** The import inside the browser
   does not convert them.
+- **The import inside the browser downloads ffmpeg from unpkg.com** to convert the music and
+  the menu video. If that site cannot be reached, the import waits up to three minutes and
+  goes on without them.
 
 ### Added
 

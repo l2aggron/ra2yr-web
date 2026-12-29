@@ -60,8 +60,11 @@ one that is tested. The macOS and Linux launchers have not been run on a real ma
 
 Your copy is found in the usual places: every Steam library, the EA and Origin folders, CnCNet, and
 Wine prefixes on Linux. The import takes a few minutes and writes about 700 MB into `gameres-export/`,
-which git ignores. You can also import a game folder or an archive from inside the game. For the
-mission films, use the launcher or `scripts/setup.sh`.
+which git ignores. For the mission films, use the launcher or `scripts/setup.sh`.
+
+You can also import a game folder or an archive from inside the game. That way downloads ffmpeg for the
+browser from unpkg.com to convert the music and the menu video. Your files stay on your machine. Without
+access to that site the game waits up to three minutes and goes on without music and the menu video.
 
 For an icon on the desktop:
 
