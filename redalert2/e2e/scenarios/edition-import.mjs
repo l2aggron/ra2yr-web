@@ -49,6 +49,8 @@ export async function run({launch, config, expect, log}) {
             const browser = await launch({profile, record: false, resetState: false});
             context = browser.context;
             const {page} = browser;
+            // The dev server seeds every page from /gameres/; a player's build has no such folder.
+            await context.route('**/gameres/**', route => route.fulfill({status: 404}));
             await context.route('**/general*.csf*', route => route.fulfill({status: 404}));
             await context.route('https://unpkg.com/**', route => route.abort());
             const browse = page.locator('.browse-buttons button').first();
@@ -78,7 +80,10 @@ export async function run({launch, config, expect, log}) {
                 expect(/Single Player/i.test(labels) && !/\b(?:GUI|TXT|TS):/i.test(labels), 'AC-31 translated menu', labels);
             }
             await page.goto(pageUrl('?edition=' + edition));
-            await browse.waitFor({timeout});
+            await browse.waitFor({timeout: 60_000}).catch(async error => {
+                await shot('no-prompt', 'The folder dialog did not show');
+                throw error;
+            });
             await shot('prompt', 'AC-28 Empty storage asks for the game folder');
             const picker = await choose();
             await picker.element().dispatchEvent('cancel');
