@@ -5,7 +5,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { pageUrl } from '../lib/config.mjs';
 import { profileDir } from '../lib/profileStore.mjs';
-import { atMenu, dismissAudioPrompt, uiText, waitForShell } from '../lib/browser.mjs';
+import { atMenu, dismissAudioPrompt, retryNoWebgl, uiText, waitForShell } from '../lib/browser.mjs';
 import { requiredFiles, optionalFile, tauntsDir } from '../../src/engine/gameRes/installFiles.ts';
 
 export const description = 'Import both editions through the folder picker without a seed or bundled strings';
@@ -35,7 +35,7 @@ async function stage(source, dest, classic, incomplete) {
 export async function run({launch, config, expect, log}) {
     const timeout = config.bootTimeoutMs;
     await fs.mkdir(config.outDir, {recursive: true});
-    for (const edition of ['yr', 'ra2']) {
+    for (const edition of ['yr', 'ra2']) await retryNoWebgl(async () => {
         const profile = 'edition-import-test-' + randomUUID();
         const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'edition-import-test-'));
         const classic = edition === 'ra2';
@@ -127,5 +127,5 @@ export async function run({launch, config, expect, log}) {
                 }
             }
         }
-    }
+    });
 }

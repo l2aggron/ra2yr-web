@@ -111,6 +111,16 @@ export const KEEP_RUNNING_ARGS = [
 
 /** The renderer's own message (Renderer.ts) when Chromium gives it no WebGL context. */
 export const NO_WEBGL = /Failed to initialize WebGL renderer/;
+/** Run one pass of a `boot: 'self'` scenario, once more when Chromium gave it no WebGL; the runner retries only its own boots. */
+export async function retryNoWebgl(pass) {
+    try {
+        return await pass();
+    } catch (error) {
+        if (!NO_WEBGL.test(String(error))) throw error;
+        console.log('  (the browser has no WebGL; running this pass once more)');
+        return pass();
+    }
+}
 /** Pages that threw it: such a page never reaches the menu, see `waitForShell`. */
 const pagesWithoutWebgl = new WeakSet();
 
