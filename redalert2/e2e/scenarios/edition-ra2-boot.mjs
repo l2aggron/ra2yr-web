@@ -18,7 +18,7 @@ export async function run({ page, expect, log, config }) {
     expect(menu.length > 0, 'AC-6 Red Alert 2 reaches the menu with general.csf', menu);
 
     const { speed, seat, countries } = await toMatch(page, log, {
-        edition, speed: 6, map: config.map ?? 'xeb5.map', difficulty: AiDifficulty.Easy,
+        edition, speed: 6, map: config.map ?? 'mp02t2.map', difficulty: AiDifficulty.Easy,
     });
     expect(countries.includes('Americans') && !countries.includes('YuriCountry'),
         'AC-8 the classic lobby offers America and excludes Yuri', countries);
