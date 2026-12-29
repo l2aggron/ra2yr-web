@@ -92,3 +92,17 @@ describe('dev server', () => {
         expect(await open(`/v1/join/${code}`).closed).toBe(4404);
     }, ROOM_TTL_MS + 60_000);
 });
+
+test('AC-24 local list follows code rooms without increasing roomCount', async () => {
+    const list = open('/v1/rooms');
+    try {
+        expect(await Promise.race([list.next('rooms'), list.closed])).toEqual({ t: 'rooms', rooms: [] });
+        if (local) expect(local.roomCount()).toBe(0);
+        const host = open('/v1/host?name=Jane%20Doe');
+        try {
+            const { code, expiresAt } = await host.next('room');
+            expect((await list.next('rooms')).rooms).toEqual([{ code, expiresAt, name: 'Jane Doe' }]);
+        } finally { host.ws.close(); }
+        expect((await list.next('rooms')).rooms).toEqual([]);
+    } finally { list.ws.close(); }
+});

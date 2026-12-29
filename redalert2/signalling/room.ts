@@ -3,7 +3,7 @@
 import type { IceServerEntry } from '../src/network/lan/IceServersConfig';
 import {
     CLOSE, MAX_SIGNALS_PER_SOCKET, MAX_SOCKETS_PER_ROOM, ROOM_TTL_MS, parseClientFrame,
-    type Role, type ServerMessage,
+    type ListedRoom, type Role, type ServerMessage,
 } from './protocol';
 
 export interface RoomSocket {
@@ -30,10 +30,21 @@ export interface RoomPort<S extends RoomSocket> {
     };
     setAlarm(at: number): Promise<void>;
     now(): number;
+    waitUntil?(task: Promise<void>): void;
+    rooms?: {
+        add(network: string, entry: ListedRoom): Promise<void>;
+        remove(network: string, code: string): Promise<void>;
+    };
     iceServers?(): Promise<IceServerEntry[] | undefined>;
 }
 
+export interface Announcement {
+    network: string;
+    name: string;
+}
+
 interface StoredRoom {
+    network?: string;
     code: string;
     expiresAt: number;
 }
@@ -67,25 +78,56 @@ export class SignallingRoom<S extends RoomSocket> {
     }
 
     /** `ws` is already registered with the runtime. A refused socket is closed here. */
-    async accept(ws: S, role: Role, code: string): Promise<void> {
+    async accept(ws: S, role: Role, code: string, announce?: Announcement): Promise<void> {
         const stored = await this.port.storage.get<StoredRoom>(ROOM_KEY);
         if (role === 'host') {
-            await this.acceptHost(ws, code, stored);
+            await this.acceptHost(ws, code, stored, announce);
         } else {
             await this.acceptGuest(ws, stored);
         }
     }
 
-    private async acceptHost(ws: S, code: string, stored: StoredRoom | undefined): Promise<void> {
+    private async acceptHost(ws: S, code: string, stored: StoredRoom | undefined, announce?: Announcement): Promise<void> {
         if (stored) {
             closeWith(ws, CLOSE.FULL);
             return;
         }
         const expiresAt = this.port.now() + ROOM_TTL_MS;
-        await this.port.storage.put(ROOM_KEY, { code, expiresAt } satisfies StoredRoom);
+        const room = { code, expiresAt, network: announce?.network };
+        await this.port.storage.put(ROOM_KEY, room);
         await this.port.setAlarm(expiresAt);
         this.port.setAttachment(ws, { role: 'host', sent: 0 });
-        await this.sendRoom(ws, 'host', { code, expiresAt });
+        if (!(await this.sendRoom(ws, 'host', room)) || !announce || !this.port.rooms) return;
+        const task = this.publish(ws, room, announce).catch((error) => {
+            console.warn('[signalling] announcement cleanup failed', error);
+        });
+        this.port.waitUntil?.(task);
+    }
+
+    private async publish(ws: S, room: StoredRoom, announce: Announcement): Promise<void> {
+        const { code, expiresAt } = room;
+        try {
+            await this.port.rooms?.add(announce.network, { code, expiresAt, name: announce.name });
+        } catch (error) {
+            console.warn('[signalling] announcement failed', error);
+        }
+        // Even a lost reply can mean the list stored the room after close or expiry.
+        const current = await this.port.storage.get<StoredRoom>(ROOM_KEY);
+        if (current?.expiresAt !== expiresAt || !this.port.sockets('host').includes(ws)) {
+            await this.withdraw(room);
+        }
+    }
+
+    private async withdraw(room?: StoredRoom): Promise<void> {
+        if (!room?.network) return;
+        for (let attempt = 1; attempt <= 2; attempt++) {
+            try {
+                await this.port.rooms?.remove(room.network, room.code);
+                return;
+            } catch (error) {
+                if (attempt === 2) console.warn('[signalling] withdrawal failed twice', error);
+            }
+        }
     }
 
     private async sendRoom(ws: S, role: Role, room: StoredRoom): Promise<boolean> {
@@ -96,7 +138,7 @@ export class SignallingRoom<S extends RoomSocket> {
             closeWith(ws, CLOSE.EXPIRED);
             return false;
         }
-        say(ws, { t: 'room', ...room, role, iceServers });
+        say(ws, { t: 'room', code: room.code, expiresAt: room.expiresAt, role, iceServers });
         return true;
     }
 
@@ -149,11 +191,13 @@ export class SignallingRoom<S extends RoomSocket> {
     async onClose(ws: S): Promise<void> {
         const role = this.port.attachment(ws)?.role;
         if (role === 'host') {
+            const room = await this.port.storage.get<StoredRoom>(ROOM_KEY);
             await this.port.storage.deleteAll();
             await this.port.storage.deleteAlarm();
             for (const guest of this.others('guest', ws)) {
                 closeWith(guest, CLOSE.HOST_GONE);
             }
+            await this.withdraw(room);
         } else if (role === 'guest' && (await this.port.storage.get<StoredRoom>(ROOM_KEY))) {
             for (const host of this.others('host', ws)) {
                 say(host, { t: 'peer-left' });
@@ -167,7 +211,9 @@ export class SignallingRoom<S extends RoomSocket> {
                 closeWith(ws, CLOSE.EXPIRED);
             }
         }
+        const room = await this.port.storage.get<StoredRoom>(ROOM_KEY);
         await this.port.storage.deleteAll();
+        await this.withdraw(room);
     }
 
     private others(role: Role, except: S): S[] {

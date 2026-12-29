@@ -215,3 +215,67 @@ test('a pending guest holds its seat and receives nothing after closing', async 
     expect((await join(port, room)).sent[0].iceServers).toEqual([{ urls: ['stun:x'] }]);
     expect(host.of('peer-joined')).toHaveLength(1);
 });
+
+const announcement = { network: '192.0.2.7', name: 'Host' };
+for (const end of ['close', 'alarm', 'during add', 'late failure', 'service failure']) {
+    test('AC-27..29 private announcement and withdrawal on ' + end, async () => {
+        const port = new FakePort();
+        const events: string[] = [];
+        let listed = false;
+        const tasks: Promise<void>[] = [];
+        const late = end === 'during add' || end === 'late failure';
+        const host = port.connect('host');
+        let started!: () => void;
+        const adding = new Promise<void>((resolve) => { started = resolve; });
+        let finish!: () => void;
+        const pending = new Promise<void>((resolve) => { finish = resolve; });
+        const core = () => new SignallingRoom(Object.assign(port, { waitUntil: (task: Promise<void>) => tasks.push(task), rooms: {
+            async add(network: string, entry: { code: string }) {
+                started();
+                events.push('add ' + network + entry.code);
+                if (end === 'service failure') throw Error('offline');
+                if (late) await pending;
+                listed = true;
+                if (end === 'late failure') throw Error('lost reply');
+            },
+            async remove(network: string, code: string) {
+                events.push('remove ' + network + code);
+                if (end === 'service failure') throw Error('offline');
+                listed = false;
+            },
+        } }));
+        const opening = core().accept(host, 'host', 'ABC234', announcement);
+        if (late) {
+            await Promise.race([opening, adding]);
+            await core().onClose(host);
+            finish();
+        }
+        await opening;
+        expect(host.sent[0].t).toBe('room');
+        await Promise.all(tasks);
+        if (!late) {
+            const guest = port.connect('guest');
+            await core().accept(guest, 'guest', 'ABC234');
+            expect(guest.sent[0].t).toBe('room');
+            if (end === 'alarm') await core().onAlarm();
+            else await core().onClose(host);
+            expect(guest.closed?.code).toBe(end === 'alarm' ? CLOSE.EXPIRED : CLOSE.HOST_GONE);
+        }
+        expect(JSON.stringify(port.all.map((s) => s.sent))).not.toContain(announcement.network);
+        expect(events[0]).toBe('add 192.0.2.7ABC234');
+        expect(events.slice(-1)[0]).toBe('remove 192.0.2.7ABC234');
+        if (end === 'service failure' || late) expect(events).toHaveLength(3);
+        if (end !== 'service failure') expect(listed).toBe(false);
+    });
+}
+
+test('AC-29 a stalled list does not hold the upgrade', async () => {
+    const port = new FakePort();
+    const host = port.connect('host');
+    const core = new SignallingRoom(Object.assign(port, { rooms: {
+        add: () => new Promise<void>(() => {}),
+        remove: async () => {},
+    } }));
+    await core.accept(host, 'host', 'ABC234', announcement);
+    expect(host.sent[0].t).toBe('room');
+}, 500);

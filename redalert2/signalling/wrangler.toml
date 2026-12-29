@@ -23,3 +23,16 @@ class_name = "SignallingRoomDO"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["SignallingRoomDO"]
+
+[[durable_objects.bindings]]
+name = "NETWORK_ROOMS"
+class_name = "NetworkRoomsDO"
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["NetworkRoomsDO"]
+
+[[ratelimits]]
+name = "ROOMS_LIMITER"
+namespace_id = "1002"
+simple = { limit = 60, period = 60 }

@@ -8,6 +8,7 @@ import { LanMeshSession } from '@/network/lan/LanMeshSession';
 import { createNetIdentity } from '@/network/lan/NetIdentity';
 import { Engine } from '@/engine/Engine';
 import type { IceServerEntry } from '@/network/lan/IceServersConfig';
+import { RoomListSession } from '@/network/signalling/RoomListSession';
 import { RoomCodeSession } from '@/network/signalling/RoomCodeSession';
 import { HostRoomCode } from '@/gui/screen/mainMenu/lan/HostRoomCode';
 import { ChatHistory } from '@/gui/chat/ChatHistory';
@@ -93,6 +94,7 @@ export class LanSetupScreen extends MainMenuScreen {
     private readonly meshSession: LanMeshSession;
     private readonly chatHistory = new ChatHistory();
     private readonly roomSession: LanRoomSession;
+    private readonly roomList: RoomListSession;
     private readonly roomCode: RoomCodeSession;
     private readonly hostCode: HostRoomCode;
     private pregameController: PregameController;
@@ -122,7 +124,10 @@ export class LanSetupScreen extends MainMenuScreen {
         }
         this.pregameController = this.createPregameController();
         this.roomSession = new LanRoomSession(this.meshSession, this.gameModes, this.mapFileLoader, this.mapDir, this.mapList);
-        this.roomCode = new RoomCodeSession({ url: signallingUrl, mesh: this.meshSession });
+        this.roomList = new RoomListSession({ url: signallingUrl });
+        this.roomCode = new RoomCodeSession({
+            url: signallingUrl, mesh: this.meshSession, hostName: () => this.meshSession.getSelf().name,
+        });
         this.hostCode = new HostRoomCode(this.roomCode);
     }
 
@@ -183,6 +188,7 @@ export class LanSetupScreen extends MainMenuScreen {
     };
 
     private closeRoomCode(): void {
+        this.roomList.stop();
         this.hostCode.close();
     }
 
@@ -253,6 +259,7 @@ export class LanSetupScreen extends MainMenuScreen {
             strings: this.strings,
             meshSession: this.meshSession,
             roomSession: this.roomSession,
+            roomList: this.roomList,
             roomCode: this.roomCode,
             onInviteDialogChange: this.handleInviteDialogChange,
             chatHistory: this.chatHistory,

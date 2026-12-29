@@ -429,3 +429,15 @@ test('both roles install room servers and clear them on a room without TURN', as
     await grant('guest');
     expect(mesh.servers).toEqual([]);
 });
+
+test('host reads the current name at opening and encodes it', () => {
+    let name = 'old', target = '';
+    const session = new RoomCodeSession({
+        url: 'ws://test', mesh: new FakeMesh(), hostName: () => name,
+        open: async (url) => { target = url; throw Error('test'); },
+    });
+    name = 'A&B ?\ud800X\udc00\ud83d\ude00';
+    session.host();
+    expect(target).toBe('ws://test/v1/host?name=A%26B%20%3F%EF%BF%BDX%EF%BF%BD%F0%9F%98%80');
+    session.dispose();
+});

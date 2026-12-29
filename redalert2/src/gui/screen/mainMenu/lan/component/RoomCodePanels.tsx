@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { CODE_PATTERN, normalizeCode } from '../../../../../../signalling/roomCode';
+import type { RoomListSession } from '@/network/signalling/RoomListSession';
 import type { RoomCodeReason, RoomCodeSession, RoomCodeSnapshot } from '@/network/signalling/RoomCodeSession';
 
 /** "ABC234" -> "ABC 234": two groups of three read and dictate better than six symbols. */
@@ -68,7 +69,7 @@ export const RoomCodeChip: React.FC<{ session: RoomCodeSession; snapshot: RoomCo
         case 'waiting':
             return (
                 <div className="lan-status-chip" data-lan-state="waiting"
-                    title="Give this code to the other player. It works for one player and stops working when the time runs out.">
+                    title="Give this code to the other player. It works for one player and stops working when the time runs out. Players on your network also see this room in their list.">
                     Code <strong className="lan-room-code" data-lan-output="room-code">{groupCode(snapshot.code ?? '')}</strong>
                     <button type="button" className="dialog-button" data-lan-action="copy-room-code" onClick={() => void copyCode()}>
                         {copy === 'done' ? 'Copied' : copy === 'failed' ? 'Copy failed' : 'Copy'}
@@ -107,6 +108,13 @@ export const RoomCodeJoinPanel: React.FC<{ session: RoomCodeSession; snapshot: R
     const valid = CODE_PATTERN.test(text);
     const retry = snapshot.state === 'error' && (snapshot.reason === 'unreachable' || snapshot.reason === 'failed');
     useEffect(() => input.current?.focus(), []);
+    // A Join in the room list starts an attempt with its own code: the field shows it, so Retry repeats that attempt.
+    // The state is a dependency: a second attempt at the same room must replace text typed in between.
+    useEffect(() => {
+        if (snapshot.role === 'guest' && snapshot.code) {
+            setText(snapshot.code);
+        }
+    }, [snapshot.role, snapshot.code, snapshot.state]);
     const submit = () => {
         if (valid && !busy && !off) {
             session.join(text);
@@ -175,3 +183,43 @@ export const RoomCodeJoinPanel: React.FC<{ session: RoomCodeSession; snapshot: R
         </div>
     );
 };
+
+export function RoomListPanel({ list, session, snapshot }: {
+    list: RoomListSession;
+    session: RoomCodeSession;
+    snapshot: RoomCodeSnapshot;
+}) {
+    const [{ state, rooms }, setList] = useState(list.getSnapshot());
+    useEffect(() => {
+        list.onChange.subscribe(setList);
+        list.start();
+        setList(list.getSnapshot());
+        return () => {
+            list.onChange.unsubscribe(setList);
+            list.stop();
+        };
+    }, [list]);
+
+    if (state === 'off') return null;
+    const busy = snapshot.state === 'joining' || snapshot.state === 'pairing';
+    const hint = state === 'unavailable' ? 'The room list is not available. Use the room code.'
+        : state === 'open' ? 'No open rooms yet. A room on your network shows up here by itself.'
+        : 'Looking for rooms...';
+    return (
+        <div className="lan-panel lan-network-rooms" data-lan-state={state} data-lan-list="network-rooms">
+            <strong>Rooms on your network</strong>
+            {rooms.length === 0 ? <span className="lan-hint">{hint}</span> : (
+                <div className="lan-network-rows">
+                    {rooms.map(({ code, name }) => (
+                        <div key={code} data-lan-room={code}>
+                            <span title={name}>{name}</span>
+                            <small>{groupCode(code)}</small>
+                            <button type="button" className="dialog-button" data-lan-action="join-listed-room"
+                                disabled={busy} onClick={() => session.join(code)}>Join</button>
+                        </div>
+                    ))}
+                </div>
+            )}
+        </div>
+    );
+}

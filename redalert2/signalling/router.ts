@@ -12,6 +12,7 @@ export interface RouteRequest {
 
 export type Route =
     | { kind: 'host' }
+    | { kind: 'rooms' }
     | { kind: 'join'; code: string }
     | { kind: 'error'; status: 400 | 403 | 404 | 426; body: string };
 
@@ -19,9 +20,10 @@ const fail = (status: 400 | 403 | 404 | 426, body: string): Route => ({ kind: 'e
 
 export function routeRequest(request: RouteRequest, allowedOrigins: readonly string[]): Route {
     const parts = request.path.split('/');
+    const isRooms = request.path === '/v1/rooms';
     const isHost = request.path === '/v1/host';
     const isJoin = parts.length === 4 && parts[0] === '' && parts[1] === 'v1' && parts[2] === 'join';
-    if (request.method !== 'GET' || (!isHost && !isJoin)) {
+    if (request.method !== 'GET' || (!isRooms && !isHost && !isJoin)) {
         return fail(404, 'not found');
     }
     if (request.upgrade?.toLowerCase() !== 'websocket') {
@@ -30,6 +32,7 @@ export function routeRequest(request: RouteRequest, allowedOrigins: readonly str
     if (request.origin === null || !allowedOrigins.includes(request.origin)) {
         return fail(403, 'origin not allowed');
     }
+    if (isRooms) return { kind: 'rooms' };
     if (isHost) {
         return { kind: 'host' };
     }

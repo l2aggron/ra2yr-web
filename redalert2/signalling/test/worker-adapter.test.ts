@@ -1,6 +1,6 @@
 import { describe, expect, test, spyOn } from 'bun:test';
 import { CLOSE } from '../protocol';
-import worker, { SignallingRoomDO, type DurableObjectStateLike, type HibernatableSocket } from '../worker';
+import worker, { NetworkRoomsDO, SignallingRoomDO, type DurableObjectStateLike, type HibernatableSocket } from '../worker';
 
 const invite = 'ra2lan:json:' + JSON.stringify({ version: 1, kind: 'invite' });
 const response = 'ra2lan:json:' + JSON.stringify({ version: 1, kind: 'join-response' });
@@ -27,6 +27,9 @@ function fakeState() {
         storage: {
             get: async <T>(key: string) => data.get(key) as T | undefined,
             put: async (key, value) => { data.set(key, value); },
+            list: async <T>({ prefix }: { prefix: string }) =>
+                new Map([...data].filter(([k]) => k.startsWith(prefix))) as Map<string, T>,
+            delete: async (key) => data.delete(key),
             deleteAll: async () => { data.clear(); },
             setAlarm: async (at) => { alarm = at; },
             deleteAlarm: async () => { alarm = undefined; },
@@ -178,4 +181,44 @@ test('a rejected TURN request leaves the room usable and keeps secrets out of fr
         request.mockRestore();
         warn.mockRestore();
     }
+});
+
+test('AC-24/25 worker isolates lists, ignores spoofed keys and blocks public writes', async () => {
+    const states = new Map<unknown, ReturnType<typeof fakeState>>();
+    const pair = () => ({ 0: new FakeWs(), 1: new FakeWs() });
+    const respond = () => ({ status: 101 } as Response);
+    const NETWORK_ROOMS = {
+        idFromName: (name: string) => name,
+        get(id: unknown) {
+            if (!states.has(id)) states.set(id, fakeState());
+            return new NetworkRoomsDO(states.get(id)!.state, {}, pair, respond);
+        },
+    };
+    const room = fakeState();
+    const tasks: Promise<void>[] = [];
+    room.state.waitUntil = (task: Promise<void>) => { tasks.push(task); };
+    const env = {
+        ALLOWED_ORIGINS: 'https://play.example', NETWORK_ROOMS,
+        ROOMS: { idFromName: String, get: () => new SignallingRoomDO(room.state, { NETWORK_ROOMS }, pair, respond) },
+    };
+    const a = '192.0.2.1', b = '192.0.2.2';
+    const send = (path: string, ip: string, bindings = env) => worker.fetch(new Request('https://x/v1/' + path, {
+        headers: { Upgrade: 'websocket', Origin: env.ALLOWED_ORIGINS, 'CF-Connecting-IP': ip, network: a },
+    }), bindings);
+    expect((await send('rooms/add', a)).status).toBe(404);
+    expect((await send('rooms', a, { ...env, RATE_LIMITER: { limit: async () => ({ success: false }) } } as typeof env)).status).toBe(101);
+    await send('rooms?network=' + a, b);
+    await send('host?name=Ada&network=' + b, a);
+    await send('rooms?network=' + a, 'invalid');
+    const unknown = [...states.keys()].filter(key => key !== a && key !== b);
+    expect(unknown).toHaveLength(1);
+    expect(states.get(unknown[0])!.sockets[0].sent).toEqual([{ t: 'rooms', rooms: [] }]);
+    expect(tasks).toHaveLength(1);
+    await Promise.all(tasks);
+    const messages = (ip: string) => states.get(ip)!.sockets[0].sent;
+    expect(messages(b)).toEqual([{ t: 'rooms', rooms: [] }]);
+    const { code, expiresAt } = room.sockets[0].sent[0];
+    expect(messages(a).slice(-1)[0]).toEqual({ t: 'rooms', rooms: [{ code, expiresAt, name: 'Ada' }] });
+    await env.ROOMS.get().webSocketClose(room.sockets[0], 1000, '');
+    expect(messages(a).slice(-1)[0].rooms).toEqual([]);
 });

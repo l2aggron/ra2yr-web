@@ -20,6 +20,7 @@
 // same tick) and `perturbAt` (1 credit to this page's own player: the forced desync
 // of lan-forced-desync).
 import path from 'node:path';
+import { startSignallingServer } from '../../signalling/dev-server.ts';
 import { click, closeContext, KEEP_RUNNING_ARGS, saveVideo, screenArea, setLobbyMap, toMenu, uiText } from './browser.mjs';
 import { config } from './config.mjs';
 import { EventType, GameSpeed } from './game.mjs';
@@ -741,4 +742,52 @@ export async function pairedRoom({ launch, log }, name, holder, { room = {}, tap
  */
 export async function captionBoth(pair, name, line) {
     await Promise.all(sidesOf(pair).map((side) => domCaption(side.page, `${name} [${side.role}]\n${line}`)));
+}
+
+/** Keep the last URL after stop so a scenario can exercise an unreachable endpoint. */
+export function lanSignalling() {
+    let server, url;
+    const allowedOrigins = [];
+    return {
+        get url() { return url; },
+        roomCount: () => server.roomCount(),
+        stop() {
+            server?.stop();
+            server = undefined;
+        },
+        prepare: (urlFor = () => url) => async (page) => {
+            allowedOrigins.push(new URL(page.url()).origin);
+            if (!url) {
+                server = startSignallingServer({ port: 0, allowedOrigins });
+                url = server.url;
+            }
+            await page.route('**/config.ini*', async (route) => {
+                const response = await route.fetch();
+                // The shipped file names the public server: its section goes, or its url wins.
+                const text = (await response.text()).replace(/\[Signalling\][^[]*/, '');
+                await route.fulfill({ response, body: `${text}\r\n[Signalling]\r\nurl=${urlFor()}\r\n` });
+            });
+        },
+    };
+}
+
+export async function reopenHostRoom(page, speed) {
+    await clickLabel(page, 'Create Room');
+    await page.waitForFunction(() => /Use Map/i.test(document.getElementById('ra2web-root')?.innerText ?? ''),
+        null, { timeout: 30_000 });
+    await clickLabel(page, 'Use Map');
+    await waitFor(page, () => {
+        const room = window.__ra2debug?.lan?.roomSnapshot;
+        return room?.isHost && room.isRoomActive && room.roomState && document.querySelector('input[name=gameSpeed]:enabled');
+    }, null, 30_000, 'the second host room did not open');
+    await setRoomOption(page, 'gameSpeed', speed);
+}
+
+export async function waitForLanGuests({ host, guest }) {
+    await Promise.all([host, guest].map((side) => waitFor(side.page, () => {
+        const members = window.__ra2debug?.lan?.meshSnapshot?.members ?? [];
+        return members.length === 2 && members.some((m) => !m.isSelf && m.status === 'connected');
+    }, null, 60_000, side.role + ' did not connect to its peer')));
+    await waitFor(guest.page, () => document.querySelector('[data-lan-view="waiting"]') && !document.querySelector('.lan-dialog'),
+        null, 30_000, 'the guest did not reach the waiting room');
 }

@@ -146,3 +146,6 @@ e2e/.profiles*/
 e2e/out*/
 # The hard-linked OPFS blobs the profiles share (e2e/lib/profileStore.mjs).
 e2e/.opfs-blobs/
+
+# local state of `wrangler dev`
+.wrangler/

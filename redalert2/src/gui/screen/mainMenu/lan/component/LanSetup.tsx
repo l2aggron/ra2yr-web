@@ -7,7 +7,8 @@ import { LanRecentPlayRecord } from '@/gui/screen/mainMenu/lan/LanRecentPlay';
 import { RECIPIENT_ALL } from '@/network/gservConfig';
 import { LanMeshSession, LanMeshSnapshot } from '@/network/lan/LanMeshSession';
 import { RoomCodeSession, untilRoomCodeState, type RoomCodeSnapshot } from '@/network/signalling/RoomCodeSession';
-import { RoomCodeChip, RoomCodeJoinPanel } from '@/gui/screen/mainMenu/lan/component/RoomCodePanels';
+import type { RoomListSession } from '@/network/signalling/RoomListSession';
+import { RoomCodeChip, RoomCodeJoinPanel, RoomListPanel } from '@/gui/screen/mainMenu/lan/component/RoomCodePanels';
 import { LanRoomSession, LanRoomSnapshot } from '@/network/lan/LanRoomSession';
 import { meetsMinimumTeams } from '@/game/gameopts/meetsMinimumTeams';
 import { PregameController } from '@/gui/screen/mainMenu/lobby/PregameController';
@@ -32,6 +33,7 @@ interface LanSetupProps {
     strings: Strings;
     meshSession: LanMeshSession;
     roomSession: LanRoomSession;
+    roomList: RoomListSession;
     roomCode: RoomCodeSession;
     /** The QR Invite dialog opened or closed; the screen closes and reopens the room code around it. */
     onInviteDialogChange?: (open: boolean) => void;
@@ -189,6 +191,7 @@ function formatMemberSummary(record: LanRecentPlayRecord): string {
 export const LanSetup: React.FC<LanSetupProps> = ({
     meshSession,
     roomSession,
+    roomList,
     roomCode,
     onInviteDialogChange,
     chatHistory,
@@ -369,6 +372,7 @@ export const LanSetup: React.FC<LanSetupProps> = ({
         debugRoot.lan = {
             meshSnapshot,
             roomSnapshot,
+            get roomList() { return roomList.getSnapshot(); },
             roomCode: roomCodeSnapshot,
         };
         debugRoot.lanApi = {
@@ -387,7 +391,7 @@ export const LanSetup: React.FC<LanSetupProps> = ({
                 await untilRoomCodeState(session, ['pairing', 'paired']);
             },
         };
-    }, [meshSnapshot, roomSnapshot, roomCodeSnapshot]);
+    }, [meshSnapshot, roomSnapshot, roomCodeSnapshot, roomList]);
 
     useEffect(() => () => debugCodeSessionRef.current?.dispose(), []);
 
@@ -870,6 +874,7 @@ export const LanSetup: React.FC<LanSetupProps> = ({
                             </button>
                         </div>
                         <div className="lan-dialog-body">
+                            <RoomListPanel list={roomList} session={roomCode} snapshot={roomCodeSnapshot} />
                             <RoomCodeJoinPanel session={roomCode} snapshot={roomCodeSnapshot} />
                             {meshSnapshot.activeQrPayloadKind === 'join-response' ? (
                                 <div className="lan-panel">

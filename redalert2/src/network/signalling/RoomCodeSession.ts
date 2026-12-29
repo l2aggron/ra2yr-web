@@ -33,6 +33,7 @@ export type RoomCodeOpen = (url: string, signal?: AbortSignal) => Promise<{ chan
 export interface RoomCodeSessionOptions {
     /** Signalling server (ws:// or wss://); absent = state `off`. */
     url?: string;
+    hostName?: () => string;
     mesh: PairingMesh;
     open?: RoomCodeOpen;
     clock?: RoomCodeClock;
@@ -54,7 +55,7 @@ const REASON_BY_CODE: Record<number, RoomCodeReason> = {
     1006: 'unreachable',
 };
 
-const realClock: RoomCodeClock = {
+export const realClock: RoomCodeClock = {
     now: () => Date.now(),
     setTimeout: (fn, ms) => setTimeout(fn, ms),
     clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
@@ -69,6 +70,7 @@ export class RoomCodeSession {
     public readonly onChange = new EventDispatcher<this, RoomCodeSnapshot>();
 
     private readonly url?: string;
+    private readonly hostName?: () => string;
     private readonly mesh: PairingMesh;
     private readonly open: RoomCodeOpen;
     private readonly clock: RoomCodeClock;
@@ -84,6 +86,7 @@ export class RoomCodeSession {
 
     constructor(options: RoomCodeSessionOptions) {
         this.url = options.url;
+        this.hostName = options.hostName;
         this.mesh = options.mesh;
         this.open = options.open ?? ((url, signal) => WebSocketPairingChannel.open(url, WebSocket, signal));
         this.clock = options.clock ?? realClock;
@@ -99,7 +102,8 @@ export class RoomCodeSession {
         if (!this.url) {
             return;
         }
-        this.begin({ state: 'opening', role: 'host' }, `${this.url}/v1/host`);
+        const query = this.hostName ? '?name=' + encodeURIComponent(this.hostName().replace(/[\uD800-\uDFFF]/gu, '\uFFFD')) : '';
+        this.begin({ state: 'opening', role: 'host' }, `${this.url}/v1/host${query}`);
     }
 
     /** Enter the room named by `text` (any case, spaces and dashes allowed). A text that is no code is ignored. */

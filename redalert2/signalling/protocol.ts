@@ -40,7 +40,14 @@ export const CLOSE = {
     HOST_GONE: 4410,
 } as const;
 
+export interface ListedRoom {
+    code: string;
+    name: string;
+    expiresAt: number;
+}
+
 export type ServerMessage =
+    | { t: 'rooms'; rooms: ListedRoom[] }
     | { t: 'room'; code: string; role: Role; expiresAt: number; iceServers?: IceServerEntry[] }
     | { t: 'peer-joined' }
     | { t: 'peer-left' }

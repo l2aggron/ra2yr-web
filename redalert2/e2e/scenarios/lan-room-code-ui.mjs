@@ -13,11 +13,12 @@
 // Each state is saved as a PNG with the ui-designer layout probe (SKILL.md) beside it. The key
 // states are also shot at 400, 1280 and 1920 px wide. No product hook is called: pairing, typing and
 // leaving go through the same controls a player uses.
+import { setLobbyMap } from '../lib/browser.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { startSignallingServer } from '../../signalling/dev-server.ts';
 import {
-    LAN_PROFILES, clickLabel, closeLanPair, domCaption, hostRoom, openLanPair, runOutDir, setRoomOption, toLanSetup, waitFor,
+    LAN_PROFILES, clickLabel, closeLanPair, captionBoth, hostRoom, openLanPair, runOutDir, toLanSetup, waitFor,
+    lanSignalling, reopenHostRoom, waitForLanGuests,
 } from '../lib/lan.mjs';
 
 export const description = 'Room-code entry of the LAN screen: host code, guest dialog, every error, no-URL state (AC-9..AC-18)';
@@ -52,15 +53,29 @@ const probe = () => {
     };
 };
 
+function waitingLayout() {
+    const form = document.querySelector('.lan-setup-form[data-lan-view="waiting"]');
+    // MainMenu is 600 px high, with a 32 px status bar and a 6 px frame above it.
+    const FRAME_HEIGHT = 562;
+    const frameTop = form.getBoundingClientRect().top;
+    const bounds = (element) => {
+        const { top, bottom } = element.getBoundingClientRect();
+        return { top, bottom };
+    };
+    const rows = [...form.querySelectorAll('.player-slots .player-slot:not(.player-slot-header)')]
+        .filter(row => row.offsetHeight > 0).map(bounds);
+    const sections = ['.game-options', '.lan-room-status-strip', '.chat-wrapper .messages', '.new-message input']
+        .map(selector => bounds(form.querySelector(selector)));
+    return { rows, sections, frameTop, frameBottom: frameTop + FRAME_HEIGHT };
+}
+
 export async function run({ launch, config, expect, table, section, log }) {
     const outDir = runOutDir(NAME);
     fs.mkdirSync(outDir, { recursive: true });
     log(`  PNGs and probes: ${outDir}`);
     const probes = [];
     const baselines = [];
-    let server;
-    let serverUrl;
-    const origins = new Set();
+    const server = lanSignalling();
 
     /**
      * A PNG of `page` plus its probe. `wide` also shoots 400, 1280 and 1920 px at height 768. A resize makes the
@@ -134,19 +149,7 @@ export async function run({ launch, config, expect, table, section, log }) {
         const holder = {};
         try {
             const pair = await openLanPair(launch, log, holder, {
-                prepare: async (page) => {
-                    origins.add(new URL(page.url()).origin);
-                    if (!serverUrl) {
-                        server = startSignallingServer({ port: 0, allowedOrigins: [...origins] });
-                        serverUrl = server.url;
-                    }
-                    await page.route('**/config.ini*', async (route) => {
-                        const response = await route.fetch();
-                        // The shipped file names the public server: its section goes, or its url wins.
-                        const text = (await response.text()).replace(/\[Signalling\][^[]*/, '');
-                        await route.fulfill({ response, body: `${text}\r\n[Signalling]\r\nurl=${urlFor()}\r\n` });
-                    });
-                },
+                prepare: server.prepare(urlFor),
             });
             await body(pair);
         } finally {
@@ -154,19 +157,18 @@ export async function run({ launch, config, expect, table, section, log }) {
             for (const file of saved) log(`  recording: ${JSON.stringify(file)}`);
         }
     };
-    const caption = (pair, text) => Promise.all([
-        domCaption(pair.host.page, `${NAME} [host]\n${text}`), domCaption(pair.guest.page, `${NAME} [guest]\n${text}`),
-    ]);
+    const caption = (pair, text) => captionBoth(pair, NAME, text);
 
     const results = {};
     try {
         // ---- configured ----
-        await withPair('configured', () => serverUrl, async (pair) => {
+        await withPair('configured', () => server.url, async (pair) => {
             const { host, guest } = pair;
             const room = await hostRoom(host.page);
-            await caption(pair, 'AC-9: the host room opens a room code by itself');
+            await caption(pair, 'AC-9, AC-36: the host code opens and chat fits inside the frame');
             await waitState(host.page, ['waiting'], 'the host never showed a waiting room code');
             results.hostCode = (await attr(host.page, '[data-lan-output="room-code"]')).trim();
+            results.chat = await host.page.evaluate(waitingLayout);
             results.hostSnapshot = await state(host.page);
             results.serverRooms = server.roomCount();
             await capture(host.page, 'host-chip-waiting', { wide: true, restore: () => host.page.waitForSelector('[data-lan-output="room-code"]', { timeout: 10_000 }) });
@@ -218,18 +220,14 @@ export async function run({ launch, config, expect, table, section, log }) {
             results.roomsAfterLeave = server.roomCount();
 
             await caption(pair, 'AC-9, AC-10, AC-11: a new host room, the guest types its code and clicks Join');
-            await clickLabel(host.page, 'Create Room');
-            await host.page.waitForFunction(() => /Use Map/i.test(document.getElementById('ra2web-root')?.innerText ?? ''), null, { timeout: 30_000 });
-            await host.page.waitForTimeout(500);
-            await clickLabel(host.page, 'Use Map');
-            await waitFor(host.page, () => {
-                const r = window.__ra2debug?.lan?.roomSnapshot;
-                return !!(r?.isHost && r?.isRoomActive && r?.roomState);
-            }, null, 30_000, 'the second host room did not open');
-            await host.page.waitForTimeout(500);
-            await setRoomOption(host.page, 'gameSpeed', config.gameSpeed);
+            await setLobbyMap(host.page, 'xmp27t8.map');
+            await reopenHostRoom(host.page, config.gameSpeed);
             await waitState(host.page, ['waiting'], 'the second host room showed no code');
             const code = (await attr(host.page, '[data-lan-output="room-code"]')).trim();
+            await caption(pair, 'AC-36: eight player rows and the host code leave room for chat');
+            results.eightSlots = await host.page.evaluate(waitingLayout);
+            await capture(host.page, 'host-chip-eight-slots');
+            await caption(pair, 'AC-9, AC-10, AC-11: the guest joins the second room by code');
             results.secondCode = code;
             results.speed = room.gameOpts.gameSpeed;
             await guest.page.fill('[data-lan-input="room-code"]', code);
@@ -237,15 +235,8 @@ export async function run({ launch, config, expect, table, section, log }) {
             const started = Date.now();
             await guest.page.locator('[data-lan-action="join-by-code"]').click();
             await capture(guest.page, 'guest-dialog-joining');
-            const connected = () => {
-                const members = window.__ra2debug?.lan?.meshSnapshot?.members ?? [];
-                return members.length === 2 && members.every((m) => m.isSelf || m.status === 'connected');
-            };
-            await Promise.all([host, guest].map((side) => waitFor(side.page, connected, null, 60_000,
-                `the ${side.role} mesh did not list two connected members`)));
+            await waitForLanGuests(pair);
             results.pairMs = Date.now() - started;
-            await waitFor(guest.page, () => document.querySelector('[data-lan-view]')?.getAttribute('data-lan-view') === 'waiting'
-                && !document.querySelector('.lan-dialog'), null, 30_000, 'the guest did not reach the waiting room');
             await waitState(host.page, ['paired'], 'the host session never reached paired');
             results.guestView = await guest.page.evaluate(() => document.querySelector('[data-lan-view]')?.getAttribute('data-lan-view'));
             results.hostFinal = await state(host.page);
@@ -273,10 +264,9 @@ export async function run({ launch, config, expect, table, section, log }) {
         // ---- unreachable ----
         // The port of the stopped server: nothing listens there, so the socket closes with 1006.
         server.stop();
-        server = undefined;
-        await withPair('unreachable', () => serverUrl, async (pair) => {
+        await withPair('unreachable', () => server.url, async (pair) => {
             const { host, guest } = pair;
-            await caption(pair, 'AC-14: the server is down; the host chip and the guest dialog say so');
+            await caption(pair, 'AC-14, AC-32: the server is down; the host chip and the guest dialog say so');
             await hostRoom(host.page);
             await waitState(host.page, ['error'], 'the host never reported the unreachable server');
             results.hostUnreachable = { snapshot: await state(host.page), text: (await attr(host.page, '[data-lan-output="room-code-error"]')).trim() };
@@ -287,6 +277,9 @@ export async function run({ launch, config, expect, table, section, log }) {
             await guest.page.fill('[data-lan-input="room-code"]', 'ABC234');
             await guest.page.locator('[data-lan-action="join-by-code"]').click();
             await waitState(guest.page, ['error'], 'the guest never reported the unreachable server');
+            const unavailable = guest.page.locator('[data-lan-list="network-rooms"][data-lan-state="unavailable"]');
+            await unavailable.waitFor({ state: 'visible' });
+            results.listHint = await unavailable.locator('.lan-hint').innerText();
             results.guestUnreachable = {
                 snapshot: await state(guest.page),
                 text: (await attr(guest.page, '[data-lan-output="room-code-error"]')).trim(),
@@ -307,13 +300,14 @@ export async function run({ launch, config, expect, table, section, log }) {
             await toLanSetup(guest.page);
             await clickLabel(guest.page, 'Join Room');
             await guest.page.waitForSelector('[data-lan-input="room-code"]');
+            results.listPanels = await guest.page.locator('[data-lan-list="network-rooms"]').count();
             results.unconfiguredInputDisabled = await guest.page.locator('[data-lan-input="room-code"]').isDisabled();
             results.unconfiguredJoinDisabled = await guest.page.locator('[data-lan-action="join-by-code"]').isDisabled();
             results.unconfiguredTip = await guest.page.locator('[data-lan-input="room-code"]').getAttribute('title');
             await capture(guest.page, 'guest-dialog-unconfigured', { wide: true, restore: () => openJoinDialog(guest.page) });
         });
     } finally {
-        server?.stop();
+        server.stop();
         fs.writeFileSync(path.join(outDir, 'probes.json'), JSON.stringify({ results, baselines, probes }, null, 2));
     }
 
@@ -324,6 +318,20 @@ export async function run({ launch, config, expect, table, section, log }) {
     })), ['file', 'hScroll', 'nested', 'truncated']);
 
     section('expectations');
+    expect(results.eightSlots.rows.length === 8, 'AC-36: eight player rows are visible', results.eightSlots);
+    expect(Math.abs(results.chat.frameBottom - results.chat.sections.at(-1).bottom) <= 12,
+        'AC-36: the two-slot chat input ends within 12 px of the frame bottom', results.chat);
+    for (const layout of [results.chat, results.eightSlots]) {
+        const boxes = [...layout.rows, ...layout.sections];
+        const messages = layout.sections[2];
+        expect(boxes.every(({ top, bottom }, i) => bottom > top
+            && top >= (i ? boxes[i - 1].bottom : layout.frameTop) - 0.5 && bottom <= layout.frameBottom + 0.5)
+            && messages.bottom - messages.top >= 23.5,
+            'AC-36: rows, options, status, messages and input fit in order inside the frame', layout);
+    }
+    expect(results.listHint === 'The room list is not available. Use the room code.',
+        'AC-32: an unreachable list points to the working code field', results);
+    expect(results.listPanels === 0, 'AC-31: no list when signalling is off', results);
     expect(CODE.test(results.hostCode), 'AC-9: the host room shows a code of 3+3 symbols of the alphabet', { code: results.hostCode });
     expect(results.hostSnapshot?.state === 'waiting' && results.hostSnapshot.role === 'host', 'AC-9: the host session waits for a guest', results.hostSnapshot);
     expect(results.serverRooms === 1, 'AC-9: the server holds the host\'s room', { rooms: results.serverRooms });
