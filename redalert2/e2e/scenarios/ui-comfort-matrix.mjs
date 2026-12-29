@@ -7,7 +7,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { toSkirmish } from '../lib/browser.mjs';
 import { caption, frameCast, markAction, revealCast } from '../lib/game.mjs';
-import { layoutState } from '../lib/layout.mjs';
+import { layoutState, resizeDevice } from '../lib/layout.mjs';
 import { expectClose, expectEqual } from '../lib/report.mjs';
 
 export const boot = 'menu';
@@ -16,6 +16,18 @@ export const description = 'Menu, HUD and map sizes at 720p, 1080p, 1440p and 4K
 
 const WINDOWS = [[1280, 720, 1], [1920, 1080, 1.5], [2560, 1440, 2], [3840, 2160, 3]];
 
+/** The menu buttons slide in again after every size change; wait until they rest and take clicks. */
+async function menuAtRest(page) {
+    await page.waitForFunction(() => {
+        const now = [...document.querySelectorAll('.menu-button')].map((node) => {
+            const { x, y, width } = node.getBoundingClientRect();
+            return [node.textContent, Math.round(x), Math.round(y), Math.round(width)].join();
+        }).join(';');
+        const rest = window.__menuRest?.now === now ? window.__menuRest : (window.__menuRest = { now, since: performance.now() });
+        return now && performance.now() - rest.since > 800;
+    }, null, { polling: 100, timeout: 30_000 });
+}
+
 /** Click with the real mouse, so the test crosses the scaled root the way a player does. */
 async function mouseClick(page, label) {
     const box = await page.evaluate((wanted) => {
@@ -23,21 +35,21 @@ async function mouseClick(page, label) {
             .filter(el => !el.children.length && (el.textContent ?? '').trim().toLowerCase() === wanted)
             .pop();
         const rect = node?.getBoundingClientRect();
-        return rect && [rect.x + rect.width / 2, rect.y + rect.height / 2];
+        if (!rect) return null;
+        const at = [rect.x + rect.width / 2, rect.y + rect.height / 2];
+        const top = document.elementFromPoint(...at);
+        return { at, hit: top === node, top: top?.outerHTML.slice(0, 160), node: node.outerHTML.slice(0, 160) };
     }, label.toLowerCase());
     if (!box) throw new Error(`No "${label}" on screen`);
-    await page.mouse.click(...box);
+    if (!box.hit) throw new Error(`"${label}" is covered: ${JSON.stringify(box)}`);
+    await page.mouse.click(...box.at);
 }
 
 export async function run({ page, config, expect, table }) {
     await mkdir(config.outDir, { recursive: true });
     const dpr = await page.evaluate(() => devicePixelRatio);
     const shot = name => page.screenshot({ path: join(config.outDir, `ui-comfort-${name}-dpr${dpr}.png`) });
-    const resize = async ([width, height]) => {
-        await page.setViewportSize({ width: Math.round(width / dpr), height: Math.round(height / dpr) });
-        await page.waitForTimeout(600);
-        expectEqual(await page.evaluate(() => devicePixelRatio), dpr, 'the display scale survives the resize');
-    };
+    const resize = ([width, height]) => resizeDevice(page, width, height);
     const set = values => page.evaluate((wanted) => {
         const graphics = window.__ra2debug.generalOptions.graphics;
         for (const [key, value] of Object.entries(wanted)) graphics[key].value = value;
@@ -49,7 +61,7 @@ export async function run({ page, config, expect, table }) {
         for (const fillMenu of [false, true]) {
             await set({ fillMenu });
             await caption(page, `UI comfort sizes | AC-7 menu ${fillMenu ? 'fills the screen' : 'original'} at ${size[0]}x${size[1]}`);
-            await page.waitForTimeout(400);
+            await menuAtRest(page);
             const state = await layoutState(page);
             // The renderer's debug handle exists only in a match.
             const ratio = state.backing[0] / state.logical[0];
@@ -68,6 +80,7 @@ export async function run({ page, config, expect, table }) {
 
     await resize(WINDOWS[1]);
     await caption(page, 'UI comfort sizes | AC-7 the settings, opened with the mouse in a filled menu');
+    await menuAtRest(page);
     await mouseClick(page, 'Options');
     await page.getByText(/^Menu Size$/).waitFor({ state: 'visible' });
     await page.waitForTimeout(1000);

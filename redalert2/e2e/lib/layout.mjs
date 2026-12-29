@@ -114,3 +114,22 @@ export const parkCamera = (page) => page.evaluate(() => {
     pan.setPan({ x: limits.x + limits.width / 2, y: limits.y + limits.height / 2 });
     return pan.getPan();
 });
+
+const sessions = new WeakMap();
+
+/**
+ * Give the window a size in device pixels at the display scale it already has.
+ * Playwright's `setViewportSize` resets devicePixelRatio to 1 on a page opened
+ * with `viewport: null`, so an E2E_DSF run would measure a 100% display. The
+ * session stays open: detaching it drops the override.
+ */
+export async function resizeDevice(page, width, height) {
+    const dpr = await page.evaluate(() => devicePixelRatio);
+    if (!sessions.has(page)) sessions.set(page, await page.context().newCDPSession(page));
+    await sessions.get(page).send('Emulation.setDeviceMetricsOverride', {
+        width: Math.round(width / dpr), height: Math.round(height / dpr), deviceScaleFactor: dpr, mobile: false,
+    });
+    await page.waitForTimeout(600);
+    const now = await page.evaluate(() => devicePixelRatio);
+    if (Math.abs(now - dpr) > 1e-6) throw new Error(`The resize changed the display scale from ${dpr} to ${now}`);
+}

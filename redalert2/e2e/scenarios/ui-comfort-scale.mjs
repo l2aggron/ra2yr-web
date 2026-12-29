@@ -2,7 +2,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { toSkirmish } from '../lib/browser.mjs';
 import { caption, markAction, revealCast, frameCast } from '../lib/game.mjs';
-import { setUiScale } from '../lib/layout.mjs';
+import { resizeDevice, setUiScale } from '../lib/layout.mjs';
 import { expectClose, expectEqual } from '../lib/report.mjs';
 
 export const boot = 'menu';
@@ -40,7 +40,7 @@ export async function run({ page, config, expect, log }) {
     };
     const dpr = await page.evaluate(() => devicePixelRatio);
     // Leave room for a full 2x HUD and a fractional menu at every display scale.
-    await page.setViewportSize({ width: Math.ceil(1920 / dpr), height: Math.ceil(1320 / dpr) });
+    await resizeDevice(page, 1920, 1320);
     await label('AC-7 Original menu');
     await shot('menu-before');
     await page.evaluate(() => {
