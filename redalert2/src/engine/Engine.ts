@@ -571,16 +571,18 @@ export class Engine {
             return undefined;
         }
     }
+    /** Each edition has its own folder: a replay runs only on its own rules, and [SAVE] replays appear in the load list. */
     static async getReplayDir(): Promise<FileSystemDirectoryHandle | undefined> {
+        const folder = this.isRedAlert2() ? this.rfsSettings.replayDir + '-ra2' : this.rfsSettings.replayDir;
         const currentMod = this.getActiveMod();
         if (currentMod) {
             const modDirRoot = await this.getModDir();
             const modSpecificDir = await modDirRoot?.getDirectoryHandle(currentMod, {
                 create: true,
             });
-            return await modSpecificDir?.getDirectoryHandle(this.rfsSettings.replayDir, { create: true });
+            return await modSpecificDir?.getDirectoryHandle(folder, { create: true });
         }
-        return await this.getOrCreateDir(this.rfsSettings.replayDir);
+        return await this.getOrCreateDir(folder);
     }
     /** Where this peer saves its desync reports (SPEC-NET-DESYNC-10), with its path in the app storage; mod-specific like the replays. */
     static async getDesyncDir(): Promise<{ handle: FileSystemDirectoryHandle; path: string } | undefined> {

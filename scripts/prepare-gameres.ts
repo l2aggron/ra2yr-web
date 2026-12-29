@@ -172,7 +172,14 @@ function convertMovies(archive: string, names: string[], folder: "ra2" | "md"): 
     }
 }
 
-importMovieArchives(HAS_FFMPEG, missionMovies, convertMovies, undefined, classicMissionMovies);
+const classicFilms = new Set<string>();
+importMovieArchives(HAS_FFMPEG, missionMovies, (archive, names, folder) => {
+    if (folder === "ra2") names.forEach(name => classicFilms.add(name));
+    convertMovies(archive, names, folder);
+}, undefined, classicMissionMovies);
+// Each classic film is in one of several archives, so only the end result shows a gap.
+const absent = [...classicFilms].filter(name => !existsSync(join(OUT, "movies", "ra2", name + ".webm")));
+if (absent.length) console.warn("Missing classic movies: " + absent.join(", "));
 if (process.argv.includes("--movies-only")) process.exit(0);
 
 mkdirSync(OUT, { recursive: true });

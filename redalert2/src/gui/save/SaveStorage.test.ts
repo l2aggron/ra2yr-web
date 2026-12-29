@@ -90,6 +90,13 @@ test('AC-18 root and mod storage use ' + folder, async () => {
         active.mockReturnValue(undefined);
         await storage.SaveStorage.open();
         expect(root.mock.calls).toEqual([[folder]]);
+        // [SAVE] replays join the load list, so their folder splits too.
+        const replays = folder.replace('saves', 'replays');
+        await Engine.getReplayDir();
+        expect(root.mock.calls.at(-1)).toEqual([replays]);
+        active.mockReturnValue('test-mod');
+        await Engine.getReplayDir();
+        expect(calls.slice(-2)).toEqual(['test-mod', replays]);
     } finally {
         for (const spy of [engine, active, mods, root]) spy.mockRestore();
     }

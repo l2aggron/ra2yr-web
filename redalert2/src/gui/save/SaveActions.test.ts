@@ -66,6 +66,14 @@ test('save menu AC-54,55,56 replaces start, keeps entry, skips loaded games', as
     });
 });
 
+test('one mission keeps one start file when the scenario name changes case', async () => {
+    const store = new SaveStorage();
+    for (const scenario of ['ALL01T.MAP', 'ALL01t.MAP']) {
+        await actions.autoSave(store, { ...input, entry: { ...input.entry, scenario } }, false);
+    }
+    expect((await store.list()).map(row => row.name)).toEqual(['auto-ALL01T.MAP.ra2save']);
+});
+
 test('save menu AC-27 damaged body refuses load without deleting the file', async () => {
     const store = new SaveStorage();
     await actions.autoSave(store, input, false);

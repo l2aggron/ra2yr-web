@@ -76,7 +76,10 @@ type Start = Omit<CampaignHeader, 'kind' | 'savedAt' | 'tick' | 'stateVersion'>;
 export async function autoSave(store: SaveStorage, input: Start, loaded: boolean) {
     if (loaded) return;
     const bytes = await writeSave({ ...input, kind: 'start', savedAt: Date.now(), tick: 0, stateVersion: STATE_VERSION });
-    await store.write(SaveStorage.newName(input.entry.scenario), bytes);
+    // The menu and mapsel.ini can spell one scenario in different case, and the storage is case-sensitive.
+    const name = SaveStorage.newName(input.entry.scenario);
+    const old = (await store.list()).find(row => row.name.toLowerCase() === name.toLowerCase());
+    await store.write(old?.name ?? name, bytes);
 }
 
 export async function tryAutoSave(open: () => Promise<SaveStorage>, input: Start, loaded: boolean,

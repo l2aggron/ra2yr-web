@@ -43,7 +43,7 @@ function fixture(error?: Error) {
             if (error && name === 'a00_f00e') throw error;
         },
     });
-    return { events, values, start: (search = '') => movies.playStartupMovies(search, prefs, player) };
+    return { events, values, start: (search = '', key?: StorageKey) => movies.playStartupMovies(search, prefs, player, key) };
 }
 
 test('fixture AC-1 AC-2 AC-3 logo then marked intro, only logo on reload', async () => {
@@ -51,6 +51,14 @@ test('fixture AC-1 AC-2 AC-3 logo then marked intro, only logo on reload', async
     await start();
     await start('?movies=1');
     expect(events).toEqual(['ea_wwlogo:false', 'a00_f00e:true', 'ea_wwlogo:true']);
+});
+
+test('each edition shows its own intro once', async () => {
+    const { start, events } = fixture();
+    await start();
+    await start('', StorageKey.IntroPlayedRa2);
+    await start('', StorageKey.IntroPlayedRa2);
+    expect(events.filter(name => name.startsWith('a00_f00e'))).toHaveLength(2);
 });
 
 for (const name of ['NotAllowedError', 'NotFoundError', 'EncodingError']) {

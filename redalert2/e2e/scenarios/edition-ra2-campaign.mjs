@@ -33,6 +33,7 @@ export async function run({ page, config, expect, log }) {
         }
         return files;
     });
+    const previousSpeed = await page.evaluate(() => localStorage.getItem('_r_campSpeed'));
     page.on('pageerror', onError);
     try {
         await markAction(page);
@@ -107,13 +108,15 @@ export async function run({ page, config, expect, log }) {
         expect(!errors.length, errors.join('\n'));
     } finally {
         page.off('pageerror', onError);
-        await page.evaluate(async ({ starts, name }) => {
+        await page.evaluate(async ({ starts, name, previousSpeed }) => {
+            if (previousSpeed === null) localStorage.removeItem('_r_campSpeed');
+            else localStorage.setItem('_r_campSpeed', previousSpeed);
             const { campaignStorage } = await import('/src/gui/save/SaveActions.ts');
             const store = await campaignStorage();
             for (const row of await store.list()) {
                 if (row.header.name === name || /^auto-(all|sov)01t\.map\.ra2save$/i.test(row.name)) await store.delete(row.name);
             }
             for (const [id, bytes] of starts) await store.write(id, new Uint8Array(bytes));
-        }, { starts, name });
+        }, { starts, name, previousSpeed });
     }
 }

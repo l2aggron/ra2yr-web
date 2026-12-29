@@ -407,7 +407,8 @@ export class Gui {
         if (!this.startMissionFromUrl()) {
             // ceiling: retail plays the logo before loading. Browser audio needs the permission click first.
             if (firstBoot && this.mixer) {
-                await playStartupMovies(window.location.search, this.localPrefs, new MoviePlayer(this.mixer));
+                await playStartupMovies(window.location.search, this.localPrefs, new MoviePlayer(this.mixer),
+                    Engine.isRedAlert2() ? StorageKey.IntroPlayedRa2 : StorageKey.IntroPlayed);
             }
             this.rootController.goToScreen(ScreenType.MainMenuRoot);
         }

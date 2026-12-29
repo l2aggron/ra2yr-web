@@ -12,11 +12,12 @@ function startupMovies(search: string, played: boolean) {
     return played ? [logo] : [logo, intro];
 }
 
-export async function playStartupMovies(search: string, prefs: LocalPrefs, player: Pick<MoviePlayer, 'play'>) {
-    for (const name of startupMovies(search, prefs.getBool(StorageKey.IntroPlayed))) {
+export async function playStartupMovies(search: string, prefs: LocalPrefs, player: Pick<MoviePlayer, 'play'>,
+    playedKey = StorageKey.IntroPlayed) {
+    for (const name of startupMovies(search, prefs.getBool(playedKey))) {
         if (name === intro) {
-            prefs.setItem(StorageKey.IntroPlayed, '1');
-            await player.play(name, () => prefs.removeItem(StorageKey.IntroPlayed));
+            prefs.setItem(playedKey, '1');
+            await player.play(name, () => prefs.removeItem(playedKey));
         } else {
             await player.play(name);
         }
