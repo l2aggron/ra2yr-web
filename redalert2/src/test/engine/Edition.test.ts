@@ -33,9 +33,16 @@ test.skipIf(!dir)('AC-3 YR keeps every mode and override in file order', async (
 
 test.skipIf(!dir)('AC-10 replay reads the YR EVA dialog list', async () => {
     await loadHeadlessEngine(dir!);
-    // The screen loads shader-particle-engine, which expects a global THREE.
-    (globalThis as any).THREE ??= await import('three');
-    const { ReplayScreen } = await import('@/gui/screen/replay/ReplayScreen');
+    // The screen loads shader-particle-engine, which expects browser globals.
+    const globals = globalThis as any;
+    const { window: previousWindow, THREE: previousThree } = globals;
+    globals.window ??= {};
+    globals.THREE = await import('three');
+    const { ReplayScreen } = await import('@/gui/screen/replay/ReplayScreen').finally(() => {
+        if (previousWindow === undefined) delete globals.window;
+        if (previousThree === undefined) delete globals.THREE;
+        else globals.THREE = previousThree;
+    });
     const read = spyOn(EvaSpecs.prototype, 'readIni').mockImplementation(() => { throw Error('stop after the ini'); });
     try {
         expect(() => (ReplayScreen.prototype as any).onGameStart.call({})).toThrow('stop after the ini');
