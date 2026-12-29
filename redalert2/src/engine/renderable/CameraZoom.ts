@@ -42,7 +42,7 @@ export function zoomOnDeviceGrid(zoom: number, pixelRatio: number, min: number, 
     if (!Number.isFinite(grid) || grid <= 0) {
         return clamped;
     }
-    const steps = Math.round(clamped * grid);
+    const steps = Math.round(clamped * grid * (1 + 1e-9));
     if (steps <= 0) {
         return clamped;
     }
@@ -111,11 +111,9 @@ export class CameraZoom {
         }
     }
     applyStep(step: number): void {
-        // A resize can put the request below the visible map edge. Step from
-        // that edge without accumulating invisible wheel travel.
+        // From the drawn zoom, so travel past the map edge does not pile up.
         const floor = (this.freeCamera.value ? 0.1 : this.minZoom) / this.factor;
-        const current = Math.max(floor, this.requested);
-        this.setZoom(Math.max(floor, current + step));
+        this.setZoom(Math.max(floor, this.zoom / this.factor + step));
     }
     // Reapply the original request after a ratio or mode change.
     refresh(): void {

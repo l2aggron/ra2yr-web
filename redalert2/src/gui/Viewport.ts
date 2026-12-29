@@ -187,7 +187,8 @@ export function computeDesktopLayout(available: {
             width: normalizeViewportDimension(available.width * dpr / fit, MIN_DESKTOP_VIEWPORT.width),
             height: normalizeViewportDimension(available.height * dpr / fit, MIN_DESKTOP_VIEWPORT.height),
             scale: fit / dpr,
-            pixelRatio: Math.ceil(fit),
+            // The slack keeps a fit of 2.00000008 (a 120% display) at a crisp 2.
+            pixelRatio: Math.ceil(fit - 1e-6),
             hudScale: 1,
             fillMenu,
         };

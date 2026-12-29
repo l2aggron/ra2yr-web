@@ -559,6 +559,33 @@ describe('ui-comfort-scale', () => {
         // Scaled never applied the old scale, so nothing on screen may move.
         expect(read(`1,1,,60,1,${Scaled},1.75`)).toEqual([1, false]);
     });
+    test('AC-2 a zoomed map keeps its size at every HUD scale', () => {
+        const before = Renderer.activePixelRatio;
+        try {
+            for (const zoom of [0.7, 0.9, 1.1, 1.3]) {
+                const drawn = UI_SCALE_STEPS.map(hudScale => {
+                    Renderer.activePixelRatio = hudScale;
+                    const z = new CameraZoom(new BoxedVar(false));
+                    z.setMinZoom(0.2, mapZoomFactor({ mapScale: 1, hudScale }));
+                    z.setZoom(zoom);
+                    return Math.round(z.getZoom() * hudScale * 1e6) / 1e6;
+                });
+                expect(new Set(drawn).size).toBe(1);
+            }
+        } finally {
+            Renderer.activePixelRatio = before;
+        }
+    });
+    test('AC-1 a wheel notch still steps from the drawn zoom', () => {
+        const z = new CameraZoom(new BoxedVar(false));
+        z.setMinZoom(0.2);
+        const walk = [1, 1].map(() => { z.applyStep(0.1); return Math.round(z.getZoom() * 15); });
+        expect(walk).toEqual([17, 19]);
+    });
+    test('AC-8 a whole menu scale stays whole on a 120% display', () => {
+        const v = computeDesktopLayout({ width: 1600, height: 1000 }, 1.2000000476837158, PixelScaleMode.Native, undefined, FLOOR, 1, true);
+        expect(v.pixelRatio).toBe(2);
+    });
     test('AC-2 a map smaller than the window keeps its device size', () => {
         const world = (width: number, height: number, hudScale: number) => {
             const v = worldViewportSize({ width, height, hudScale, mapScale: 1 }, { width: 168, height: 32 }, { width: 1200, height: 900 });
