@@ -28,7 +28,8 @@ const LATTICE = 15; // Coords.ISO_TILE_SIZE / 2, the finest ground-lattice step.
 
 function assertLayout(expect, tag, state) {
     const fit = Math.min(state.inner[0] * state.dpr / 800, state.inner[1] * state.dpr / 600);
-    expectClose(state.ratio, Math.min(state.ui, fit), 1e-5, `${tag}: the HUD fits the window`);
+    // innerHeight is rounded up on a fractional display; the game sizes itself by the whole pixels below.
+    expectClose(state.ratio, Math.min(state.ui, fit), state.ui < fit ? 1e-5 : state.dpr / 600, `${tag}: the HUD fits the window`);
     expect(state.rootTop >= -1, `${tag}: the root does not overflow the top of the window`,
         { rootTop: +state.rootTop.toFixed(2) });
     expect(state.rootBottom - state.inner[1] <= 1,
