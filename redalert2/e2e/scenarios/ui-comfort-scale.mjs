@@ -49,16 +49,16 @@ export async function run({ page, config, expect, log }) {
         g.fillMenu.value = true;
         g.uiScale.value = 1.5;
         // Observe the first world draw, before toSkirmish waits for steady play.
-        Object.defineProperty(debug, 'worldScene', {
+        // The match sets `renderer` last, right before that draw; `worldScene` comes earlier, without it.
+        Object.defineProperty(debug, 'renderer', {
             configurable: true,
-            set(scene) {
-                Object.defineProperty(debug, 'worldScene', { configurable: true, writable: true, value: scene });
-                const renderer = debug.renderer;
+            set(renderer) {
+                Object.defineProperty(debug, 'renderer', { configurable: true, writable: true, enumerable: true, value: renderer });
                 const draw = renderer.renderScene;
                 renderer.renderScene = function (current) {
-                    if (current === scene) {
+                    if (current === debug.worldScene) {
                         window.__firstComfortFrame = [this.constructor.activePixelRatio,
-                            debug.gameScreen.viewport.value.hudScale, scene.cameraZoom.getZoom()];
+                            debug.gameScreen.viewport.value.hudScale, current.cameraZoom.getZoom()];
                         this.renderScene = draw;
                     }
                     return draw.call(this, current);
