@@ -879,18 +879,12 @@ export class GameScreen extends RootScreen {
                 this.menu?.closeConnectionInfo();
                 return;
             }
-            if (!this.menu || conInfoSource) {
+            if (!this.menu || !this.chatNetHandler || conInfoSource) {
                 return;
             }
             const peers = lanMatchSession.getLaunchDescriptor().humanAssignments.map(({ peerId, name }) => ({ peerId, name }));
             conInfoSource = new LanConInfoSource(peers, () => ({ snapshot: lanMatchSession.getSnapshot(), waitState: lanMatchSession.getWaitState(), roundTrips: lanMatchSession.getRoundTripMillisByPeer() }));
-            // A LAN match has no chat transport in game: the dialog's chat box logs what it would send.
-            const lanChatNetHandler = {
-                submitMessage: (message: string, recipient: any) => {
-                    console.warn('[lan] in-game chat is not wired for LAN matches; message not sent', { message, recipient });
-                },
-            };
-            this.menu.openConnectionInfo(game.getCombatants(), conInfoSource, lanChatNetHandler);
+            this.menu.openConnectionInfo(game.getCombatants(), conInfoSource, this.chatNetHandler);
         };
         lockstepManager.onLagDialog.subscribe(onLagDialog);
         this.disposables.add(() => {
@@ -1505,11 +1499,17 @@ export class GameScreen extends RootScreen {
             }),
         );
         this.disposables.add(this.playerUi, () => this.playerUi = undefined);
-        if (this.usesServerConnection()) {
-            const chatNetHandler = new ChatNetHandler(this.gservCon, this.wolService, messageList, chatHistory, new ChatMessageFormat(this.strings, localPlayer.name), localPlayer, game, this.replayRecorderInstance, this.mutedPlayers ?? new Set<string>(), () => this.sound.play(SoundKey.IncomingMessage, ChannelType.Ui));
-            chatNetHandler.init();
+        if (this.lanMatchSession) {
+            const chatNetHandler = new ChatNetHandler(
+                this.lanMatchSession, messageList, chatHistory, new ChatMessageFormat(this.strings, localPlayer.name),
+                localPlayer, game, this.replayRecorderInstance, this.mutedPlayers ?? new Set<string>(),
+                () => this.sound.play(SoundKey.IncomingMessage, ChannelType.Ui), this.strings,
+            );
+            chatNetHandler.init(menu);
+            this.disposables.add(chatNetHandler);
             const worldInteraction = this.playerUi.worldInteraction;
             const chatTypingHandler = new ChatTypingHandler(worldInteraction.keyboardHandler, worldInteraction.arrowScrollHandler, messageList, chatHistory);
+            worldInteraction.chatTypingHandler = chatTypingHandler;
             this.chatTypingHandler = chatTypingHandler;
             this.chatNetHandler = chatNetHandler;
             this.disposables.add(() => {
@@ -1905,6 +1905,7 @@ export class GameScreen extends RootScreen {
         }
     }
     private async onGameEnd(game: any, localPlayer: any, eva: any, replay: any): Promise<void> {
+        this.chatTypingHandler?.endTyping();
         if (this.gameEndHandled) {
             return;
         }

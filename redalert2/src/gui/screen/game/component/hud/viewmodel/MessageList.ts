@@ -193,8 +193,8 @@ export class MessageList {
             : colorOrPlayer.color.asHexString();
         this.add(undefined, text, color, false, timeoutTicks);
     }
-    addChatMessage(prefix: string, text: string, color: string) {
-        this.add(prefix, text, color, false);
+    addChatMessage(prefix: string, text: string, color: string, silent = false) {
+        this.add(prefix, text, color, silent);
     }
     private add(prefix: string | undefined, text: string, color: string, silent: boolean, timeoutTicks: number = this.defaultTimeoutTicks) {
         const prefixPart = prefix === undefined ? "" : prefix + " ";

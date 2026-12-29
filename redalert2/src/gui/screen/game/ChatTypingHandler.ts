@@ -1,5 +1,5 @@
 import { ChatRecipientType } from '@/network/chat/ChatMessage';
-import { RECIPIENT_TEAM } from '@/network/gservConfig';
+import { RECIPIENT_ALL, RECIPIENT_TEAM } from '@/network/gservConfig';
 export class ChatTypingHandler {
     private isTyping = false;
     constructor(private keyboardHandler: any, private arrowScrollHandler: any, private messageList: any, private chatHistory: any) { }
@@ -23,13 +23,10 @@ export class ChatTypingHandler {
         if (this.isTyping) {
             return;
         }
-        if (event.key === 'Enter') {
-            this.startTyping();
-        }
-        else if (event.key === 'Backspace') {
+        if (event.key === 'Enter' || event.key === 'Backspace') {
             this.chatHistory.lastComposeTarget.value = {
                 type: ChatRecipientType.Channel,
-                name: RECIPIENT_TEAM,
+                name: event.key === 'Enter' ? RECIPIENT_ALL : RECIPIENT_TEAM,
             };
             this.startTyping();
         }

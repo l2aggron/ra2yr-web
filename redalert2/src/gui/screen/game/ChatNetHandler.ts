@@ -1,92 +1,82 @@
 import { CompositeDisposable } from '@/util/disposable/CompositeDisposable';
 import { ChatRecipientType } from '@/network/chat/ChatMessage';
 import { RECIPIENT_ALL, RECIPIENT_TEAM } from '@/network/gservConfig';
+import { validChatText, type LanChat, type LanMatchSession } from '@/network/lan/LanMatchSession';
+import type { ChatHistory } from '@/gui/chat/ChatHistory';
+import type { ChatMessageFormat } from '@/gui/chat/ChatMessageFormat';
+import type { GameMenu } from './GameMenu';
+import type { MessageList } from './component/hud/viewmodel/MessageList';
+
+type Recipient = { type: ChatRecipientType; name: string };
+type ChatPlayer = { name: string; isAi: boolean; defeated: boolean; color: { asHexString(): string } };
+
 export class ChatNetHandler {
     private disposables = new CompositeDisposable();
-    constructor(private gservCon: any, private wolCon: any, private messageList: any, private chatHistory: any, private chatMessageFormat: any, private localPlayer: any, private game: any, private replayRecorder: any, private mutedPlayers: Set<string>, private playIncomingMessage: () => void = () => { }) { }
-    init(): void {
-        this.wolCon.onChatMessage.subscribe(this.handleMessage);
-        this.disposables.add(() => this.wolCon.onChatMessage.unsubscribe(this.handleMessage));
-        this.gservCon.onChatMessage.subscribe(this.handleMessage);
-        this.disposables.add(() => this.gservCon.onChatMessage.unsubscribe(this.handleMessage));
+
+    constructor(
+        private session: Pick<LanMatchSession, 'onChat' | 'sendChat'>,
+        private messageList: MessageList,
+        private chatHistory: Pick<ChatHistory, 'addChatMessage'>,
+        private chatMessageFormat: Pick<ChatMessageFormat, 'formatPrefixPlain'>,
+        private localPlayer: ChatPlayer,
+        private game: {
+            currentTick: number;
+            getPlayerByName(name: string): ChatPlayer;
+            getNonNeutralPlayers(): ChatPlayer[];
+            alliances: { getAllies(player: ChatPlayer): ChatPlayer[] };
+        },
+        private replayRecorder: { recordChatMessage(tick: number, from: string, text: string): void } | undefined,
+        private mutedPlayers: Set<string>,
+        private playIncomingMessage: () => void,
+        private strings: { get(key: string): string },
+    ) {}
+
+    init(menu: Pick<GameMenu, 'onSendMessage'>): void {
+        this.session.onChat.subscribe(this.handleMessage);
+        menu.onSendMessage.subscribe(this.submitFromMenu);
+        this.disposables.add(
+            () => this.session.onChat.unsubscribe(this.handleMessage),
+            () => menu.onSendMessage.unsubscribe(this.submitFromMenu),
+        );
     }
-    private handleMessage = (message: any): void => {
-        if (message.from === this.localPlayer.name &&
-            message.to.type === ChatRecipientType.Whisper) {
-            this.messageList.addChatMessage(this.chatMessageFormat.formatPrefixPlain(message), message.text, 'mediumpurple');
-            this.chatHistory.addChatMessage(message);
-            return;
-        }
-        const prefix = this.chatMessageFormat.formatPrefixPlain(message);
-        let color: string;
-        if (message.to.type !== ChatRecipientType.Page ||
-            (message.from !== this.gservCon.getServerName() &&
-                message.from !== this.wolCon.getServerName())) {
-            let playerName: string;
-            if (message.to.type === ChatRecipientType.Whisper) {
-                playerName = message.from;
-                color = 'mediumpurple';
-            }
-            else {
-                const player = this.game.getPlayerByName(message.from);
-                playerName = player.name;
-                color = player.color.asHexString();
-            }
-            if (this.mutedPlayers.has(playerName)) {
-                return;
-            }
-        }
-        else {
-            color = 'yellow';
-        }
-        if (message.to.type === ChatRecipientType.Channel &&
-            message.to.name === RECIPIENT_ALL) {
-            this.replayRecorder.recordChatMessage(this.game.currentTick, message.from, message.text);
-        }
-        this.messageList.addChatMessage(prefix, message.text, color);
-        // Retail Network_ProcessMessage 0x64A630 (c:487317) plays IncomingMessage after
-        // AddMessage, whatever AddMessage did; the sender's own message plays once (c:294899).
-        if (message.from !== this.localPlayer.name) {
-            this.playIncomingMessage();
-        }
-        this.chatHistory.addChatMessage(message);
-        if (message.to.type === ChatRecipientType.Whisper &&
-            message.to.name !== this.wolCon.getServerName() &&
-            message.to.name !== this.gservCon.getServerName()) {
-            this.chatHistory.lastWhisperFrom.value = message.from;
-        }
+
+    private submitFromMenu = ({ value, recipient }: { value: string; recipient: Recipient }) => {
+        this.submitMessage(value, recipient);
     };
-    submitMessage(text: string, recipient: any): void {
-        if (!this.gservCon.isOpen()) {
-            console.warn("Can't send chat message. Network connection is already closed.");
+
+    private handleMessage = ({ from, text, team }: LanChat): void => {
+        const own = from === this.localPlayer.name;
+        if (!own && this.mutedPlayers.has(from)) return;
+        const to = { type: ChatRecipientType.Channel, name: team ? RECIPIENT_TEAM : RECIPIENT_ALL };
+        const message = { from, to, text, time: new Date() };
+        const color = this.game.getPlayerByName(from).color.asHexString();
+        if (!team) this.replayRecorder?.recordChatMessage(this.game.currentTick, from, text);
+        this.messageList.addChatMessage(this.chatMessageFormat.formatPrefixPlain(message), text, color, own);
+        if (!own) this.playIncomingMessage();
+        this.chatHistory.addChatMessage(message);
+    };
+
+    submitMessage(text: string, recipient: Recipient): void {
+        if (!validChatText(text) || recipient.type !== ChatRecipientType.Channel) return;
+        const team = recipient.name === RECIPIENT_TEAM;
+        if (!team && recipient.name !== RECIPIENT_ALL) return;
+        const local = this.localPlayer;
+        const humans = this.game.getNonNeutralPlayers().filter(p => !p.isAi && p.name !== local.name);
+        const allies = team ? this.game.alliances.getAllies(local) : undefined;
+        const recipients = new Set<string>();
+        for (const player of humans) {
+            if (allies && !allies.includes(player)) continue;
+            if (!local.defeated && this.mutedPlayers.has(player.name)) continue;
+            recipients.add(player.name);
+        }
+        if (local.defeated && recipients.size !== humans.length) {
+            this.messageList.addSystemMessage(this.strings.get('TXT_OBSERVER_CANT_SEND'), local);
             return;
         }
-        if (recipient.type === ChatRecipientType.Channel &&
-            recipient.name === RECIPIENT_ALL) {
-            if (text.startsWith('/')) {
-                const currentUser = this.wolCon.getCurrentUser();
-                if (this.wolCon.isOpen() && currentUser) {
-                    this.wolCon.privmsg([currentUser], text);
-                }
-            }
-            else {
-                this.gservCon.sayChannel(text);
-            }
-        }
-        else if (recipient.type === ChatRecipientType.Channel &&
-            recipient.name === RECIPIENT_TEAM) {
-            const allies = this.game.alliances
-                .getAllies(this.localPlayer)
-                .filter((player: any) => !player.isAi)
-                .map((player: any) => player.name);
-            this.gservCon.privmsg([...allies, this.localPlayer.name], text);
-        }
-        else if (recipient.type === ChatRecipientType.Whisper &&
-            this.wolCon.isOpen()) {
-            this.wolCon.privmsg([recipient.name], text);
-            this.chatHistory.lastWhisperTo.value = recipient.name;
-        }
+        this.handleMessage({ from: local.name, text, team });
+        this.session.sendChat(text, team, recipients);
     }
+
     dispose(): void {
         this.disposables.dispose();
     }

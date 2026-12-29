@@ -67,6 +67,24 @@ interface LanGameTurnMessage {
     checkpoint?: LanTurnCheckpoint;
 }
 
+export interface LanChat {
+    from: string;
+    text: string;
+    team: boolean;
+}
+
+interface LanGameChatMessage {
+    type: 'lan-game-chat';
+    gameId: string;
+    fromPeerId: string;
+    text: string;
+    team: boolean;
+}
+
+export function validChatText(text: unknown): text is string {
+    return typeof text === 'string' && text.length > 0 && text.length <= 128;
+}
+
 interface LanGameTauntMessage {
     type: 'lan-game-taunt';
     gameId: string;
@@ -230,6 +248,7 @@ export class LanMatchSession {
 
     public readonly onSnapshotChange = new EventDispatcher<this, LanMatchSnapshotState>();
     public readonly onActionsReceived = new EventDispatcher<this, string>();
+    public readonly onChat = new EventDispatcher<this, LanChat>();
     public readonly onTaunt = new EventDispatcher<this, { from: string; tauntNo: number }>();
     /** Raised once, with the reason, when this peer is out of the match: a decision names it, or it suspects every other peer of a match of 3+. */
     public readonly onLocalDropped = new EventDispatcher<this, string>();
@@ -301,16 +320,28 @@ export class LanMatchSession {
     }
 
     sendTaunt(tauntNo: number, skipNames: ReadonlySet<string>): void {
-        if (this.disposed || this.localDropped || !isInteger(tauntNo) || tauntNo < 1 || tauntNo > 8) return;
+        if (!isInteger(tauntNo) || tauntNo < 1 || tauntNo > 8) return;
+        this.sendToMembers({
+            type: 'lan-game-taunt', gameId: this.descriptor.gameId, fromPeerId: this.agreement.self, tauntNo,
+        }, name => !skipNames.has(name));
+    }
+
+    sendChat(text: string, team: boolean, recipients: ReadonlySet<string>): void {
+        if (!validChatText(text) || typeof team !== 'boolean') return;
+        this.sendToMembers({
+            type: 'lan-game-chat', gameId: this.descriptor.gameId, fromPeerId: this.agreement.self, text, team,
+        }, name => recipients.has(name));
+    }
+
+    private sendToMembers(message: LanGameTauntMessage | LanGameChatMessage, include: (name: string) => boolean): void {
+        if (this.disposed || this.localDropped) return;
         for (const { id, isSelf, status } of this.lastSnapshot.members) {
             if (isSelf || status !== 'connected' || !this.activePeerIds.has(id) || !this.agreement.members.includes(id)) continue;
-            if (skipNames.has(this.assignmentByPeerId.get(id)!.name)) continue;
+            if (!include(this.assignmentByPeerId.get(id)!.name)) continue;
             try {
-                this.transport.sendAppMessage?.(id, {
-                    type: 'lan-game-taunt', gameId: this.descriptor.gameId, fromPeerId: this.agreement.self, tauntNo,
-                } satisfies LanGameTauntMessage);
+                this.transport.sendAppMessage?.(id, message);
             } catch (error) {
-                warnLanMatch('taunt-failed', { to: id, error: String(error) });
+                warnLanMatch(message.type === 'lan-game-chat' ? 'chat-failed' : 'taunt-failed', { to: id, error: String(error) });
             }
         }
     }
@@ -571,7 +602,7 @@ export class LanMatchSession {
 
     private handleAppMessage(entry: LanMeshAppMessage, _source: LanMeshSession): void {
         if (this.disposed || this.localDropped || !entry.payload || typeof entry.payload !== 'object') return;
-        const message = entry.payload as LanGameTurnMessage | LanGameLoadProgressMessage | LanGameTauntMessage | ProtocolMessage;
+        const message = entry.payload as LanGameTurnMessage | LanGameLoadProgressMessage | LanGameTauntMessage | LanGameChatMessage | ProtocolMessage;
         if (message.gameId !== this.descriptor.gameId) return;
         const via = message.fromPeerId;
         if (via !== entry.from.id || !this.isAssignedPeer(via)) {
@@ -579,6 +610,13 @@ export class LanMatchSession {
             return;
         }
         if (!this.agreement.members.includes(via)) return;
+        if (message.type === 'lan-game-chat') {
+            const { text, team } = message;
+            if (validChatText(text) && typeof team === 'boolean') {
+                this.onChat.dispatch(this, { from: this.assignmentByPeerId.get(via)!.name, text, team });
+            }
+            return;
+        }
         if (message.type === 'lan-game-taunt') {
             const { tauntNo } = message;
             if (isInteger(tauntNo) && tauntNo >= 1 && tauntNo <= 8) {

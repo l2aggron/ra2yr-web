@@ -9,14 +9,13 @@ type HudChatProps = {
     onCancel: () => void;
 };
 export const HudChat: React.FC<HudChatProps & {
-    isComposing: boolean;
     localPlayer?: {
         color: {
             asHexString: () => string;
         };
     };
-}> = ({ messageList, chatHistory, strings, onSubmit, onCancel, isComposing, localPlayer, }) => {
-    if (!isComposing)
+}> = ({ messageList, chatHistory, strings, onSubmit, onCancel, localPlayer, }) => {
+    if (!messageList.isComposing)
         return null;
     const forceColor = localPlayer?.color.asHexString() ?? "white";
     return (<ChatInput chatHistory={chatHistory} channels={[RECIPIENT_ALL, RECIPIENT_TEAM]} className="game-chat-input" forceColor={forceColor} noCycleHint={true} submitEmpty={true} strings={strings} onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
