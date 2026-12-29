@@ -1,4 +1,4 @@
-import { StorageKey } from '../LocalPrefs';
+import { LocalPrefs, StorageKey } from '../LocalPrefs';
 import { GameResSource } from '../engine/gameRes/GameResSource';
 
 declare global {
@@ -204,13 +204,24 @@ export async function seedGameResFromShell(): Promise<void> {
     // the shell rebooted, and only the second attempt survived). After a real
     // first-time seed, reload once up front so the process starts the session
     // clean instead of dying mid game-load.
-    if (wroteFiles > 0 && !sessionStorage.getItem('shellSeedReloaded')) {
-        sessionStorage.setItem('shellSeedReloaded', '1');
+    let reload = false;
+    if (wroteFiles > 0) {
+        try {
+            reload = !sessionStorage.getItem('shellSeedReloaded');
+            if (reload) sessionStorage.setItem('shellSeedReloaded', '1');
+        } catch (error) {
+            console.warn('[iosSeed] Cannot guard a seed reload', error);
+            reload = false;
+        }
+    }
+    if (reload) {
         console.log(`[iosSeed] Fresh seed wrote ${wroteFiles} files; reloading once to reset memory high-water`);
         window.location.reload();
         // Halt boot; the reload takes over.
         await new Promise(() => { });
     }
+    // A fresh profile must still look fresh after the seed reload.
+    LocalPrefs.browser().setItem(StorageKey.GameRes, String(GameResSource.Local));
 }
 
 function createSeedOverlay(): { setText: (text: string) => void; remove: () => void } {
@@ -317,8 +328,6 @@ async function runSeed(manifest: SeedManifest, onProgress: (text: string) => voi
         wroteFiles++;
         report(file.path, true);
     }
-    const config = String(GameResSource.Local);
-    localStorage.setItem(StorageKey.GameRes, config);
     publish(null, true);
     console.log(`[iosSeed] Seeded ${manifest.files.length} files (${totalBytes} bytes, ${wroteFiles} written) from shell bundle`);
     return wroteFiles;

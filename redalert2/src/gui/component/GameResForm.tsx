@@ -1,3 +1,4 @@
+import { chooseEdition, switchEdition } from './EditionChooser';
 import { Engine } from "../../engine/Engine";
 import React, { useState, useRef, useEffect, useCallback, DragEvent, FormEvent } from 'react';
 import classNames from 'classnames';
@@ -98,6 +99,10 @@ export const GameResForm: React.FC<GameResFormProps> = ({ closable, strings, def
                         </button>
                         <button type="button" className="dialog-button" onClick={onBrowseArchive}>
                             {strings.get("ts:gameres_browse_archive")}
+                        </button>
+                        <button type="button" className="dialog-button" style={{ width: 'auto', marginLeft: 10 }}
+                            onClick={async () => switchEdition(await chooseEdition())}>
+                            {strings.get("ts:gameres_choose_game")}
                         </button>
                     </p>
                     <p className="archive-formats">

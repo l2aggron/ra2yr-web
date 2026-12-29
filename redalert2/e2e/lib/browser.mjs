@@ -143,7 +143,7 @@ const pagesWithoutWebgl = new WeakSet();
  */
 export async function launch({
     profile = 'default', country = config.country, log = null, window = config.window, dsf = config.dsf,
-    record = true, attempts = 3, resetState = true,
+    record = true, attempts = 3, resetState = true, edition = 'yr',
     windowPos = config.windowPos, windowOffset = [0, 0], extraArgs = [],
 } = {}) {
     // `<name>-<port>`: one profile holds the OPFS copy of one origin (AC-9).
@@ -229,6 +229,11 @@ export async function launch({
             await page.goto('about:blank', { waitUntil: 'domcontentloaded', timeout: 15_000 });
             await page.evaluate(() => 1);
             if (resetState) await resetProfileState(page, country);
+            if (edition !== null) {
+                await context.addInitScript(([key, value]) => {
+                    if (location.origin !== 'null' && localStorage.getItem(key) === null) localStorage.setItem(key, value);
+                }, [StorageKey.Edition, edition]);
+            }
         } catch (error) {
             lastError = error;
             console.log(`  (launch attempt ${attempt + 1} did not come up: `

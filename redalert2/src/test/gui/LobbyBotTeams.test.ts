@@ -23,7 +23,7 @@ const COLORS = ['#ff0', '#f00', '#00f', '#0f0', '#f80', '#0ff', '#f0f', '#888'];
 const BATTLE = 1;
 const FREE_FOR_ALL = 2;
 
-function makeLobby(maxSlots: number) {
+function makeLobby(maxSlots: number, countries = COUNTRIES) {
     const prefs = new Map<string, string>();
     const localPrefs = {
         getItem: (k: string) => prefs.get(k),
@@ -33,7 +33,7 @@ function makeLobby(maxSlots: number) {
     const rules: any = {
         // rulesmd.ini [MultiplayerDialogSettings] AlliesAllowed=no (retail base).
         mpDialogSettings: { alliesAllowed: false, mustAlly: false },
-        getMultiplayerCountries: () => COUNTRIES.map((name) => ({ name })),
+        getMultiplayerCountries: () => countries.map((name) => ({ name })),
         getMultiplayerColors: () => new Map(COLORS.map((hex, i) => [i, { asHexString: () => hex }])),
     };
     const gameModes: any = {
@@ -128,4 +128,13 @@ test('switching from Free For All to Battle sets computers to D and leaves the h
     lobby.applyMapSelection({ mapName: 'test', gameMode: { id: BATTLE } });
     expect(teamsOf(lobby.getGameOpts().aiPlayers)).toEqual([3, 3, 3]);
     expect(lobby.getGameOpts().humanPlayers[0].teamId).toBe(NO_TEAM_ID);
+});
+
+test('AC-37 classic lobby replaces saved Yuri bots and keeps Russian bots', () => {
+    const { lobby } = makeLobby(4, COUNTRIES.slice(0, -1));
+    const bots = lobby.parseSavedBots(JSON.stringify([null, ...['YuriCountry', 'Russians'].map(name =>
+        ({ d: AiDifficulty.Brutal, c: COUNTRIES.indexOf(name) }))]));
+    lobby.sanitizeLastBotSettings(bots, undefined, undefined, 4, lobby.getEffectiveMpDialogSettings(BATTLE));
+    expect(bots[1].countryId).toBe(RANDOM_COUNTRY_ID);
+    expect(bots[2].countryId).toBe(8);
 });

@@ -1,5 +1,7 @@
 # Command & Conquer Red Alert 2 + Yuri's Revenge — iPhone & iPad
 
+On first launch, choose **Red Alert 2** or **Yuri's Revenge**. The game remembers your choice. To switch, select the other game's name on the main menu. If you need files you don't have, select **Choose another game** in the folder dialog to go back.
+
 <img width="800" height="450" alt="0808" src="https://github.com/user-attachments/assets/c8efcdb7-72c4-47b8-86a7-cecd25eb4ace" />
 
 

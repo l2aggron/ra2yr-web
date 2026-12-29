@@ -3,6 +3,7 @@ export enum StorageKey {
     IntroPlayedRa2 = "_r_introPlayedRa2",
     CampSpeed = "_r_campSpeed",
     CampDifficulty = "_r_campDifficulty",
+    Edition = "_r_edition",
     GameRes = "_r_gameRes",
     Options = "_r_opts_v3",
     Mixer = "_r_mixer_v3",
@@ -28,8 +29,16 @@ export enum StorageKey {
     UploadedBots = "_r_uploadedBots"
 }
 export class LocalPrefs {
-    protected storage: Storage;
-    constructor(storage: Storage) {
+    static browser(source: Pick<Window, 'localStorage'> = window): LocalPrefs {
+        try {
+            return new LocalPrefs(source.localStorage);
+        } catch (error) {
+            console.warn('Local storage unavailable', error);
+            return new LocalPrefs();
+        }
+    }
+    protected storage?: Storage;
+    constructor(storage?: Storage) {
         this.storage = storage;
     }
     getItem(key: StorageKey | string): string | undefined {
@@ -43,7 +52,8 @@ export class LocalPrefs {
     }
     setItem(key: StorageKey | string, value: string): boolean {
         try {
-            this.storage?.setItem(String(key), value);
+            if (!this.storage) return false;
+            this.storage.setItem(String(key), value);
             return true;
         }
         catch (e) {

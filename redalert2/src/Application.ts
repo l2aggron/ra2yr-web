@@ -24,6 +24,8 @@ import { exactZoomFor, computeDesktopLayout, DEFAULT_UI_SCALE, deviceGridShift, 
 import { Gui } from './Gui';
 import { BasicErrorBoxApi } from './gui/component/BasicErrorBoxApi';
 import { Engine } from './engine/Engine';
+import { decideEdition } from './engine/EditionChoice';
+import { chooseEdition } from './gui/component/EditionChooser';
 import { resolveEdition } from './engine/EngineType';
 import { ResourceLoader } from './engine/ResourceLoader';
 import { ImageContext } from './gui/component/ImageContext';
@@ -53,12 +55,6 @@ const optionalDevModuleImporters: Record<string, () => Promise<any>> = {
 };
 
 export type SplashScreenUpdateCallback = (props: ComponentProps<typeof SplashScreenComponent> | null) => void;
-class MockLocalPrefs extends LocalPrefs {
-    constructor(storage: Storage) {
-        super(storage);
-        console.log('MockLocalPrefs initialized');
-    }
-}
 class MockConsoleVars extends ConsoleVars {
     constructor() {
         super();
@@ -113,6 +109,7 @@ export class Application {
     private strings!: Strings;
     private needsArchiveStrings = false;
     private localeLabels: Record<string, string> = {};
+    private readonly hadGameBeforeSeed: boolean;
     private localPrefs: LocalPrefs;
     private rootEl: HTMLElement | null = null;
     private runtimeVars: MockConsoleVars;
@@ -184,7 +181,8 @@ export class Application {
         this.viewportAdapter = new ViewportAdapter(this.viewport);
         this.routing = new Routing();
         this.splashScreenUpdateCallback = splashScreenUpdateCallback;
-        this.localPrefs = new MockLocalPrefs(localStorage);
+        this.localPrefs = LocalPrefs.browser();
+        this.hadGameBeforeSeed = this.localPrefs.getItem(StorageKey.GameRes) !== undefined;
         this.runtimeVars = new MockConsoleVars();
         this.generalOptions = new GeneralOptions();
         this.loadGeneralOptions();
@@ -551,9 +549,18 @@ export class Application {
             const query = window.location.search;
             const edition = new URLSearchParams(query).get("edition");
             if (edition !== null && edition !== "yr" && edition !== "ra2") {
-                console.warn(`Unknown edition "${edition}", using config.ini`);
+                console.warn(`Unknown edition "${edition}", ignoring parameter`);
             }
-            Engine.setActiveEngine(resolveEdition(query, this.config.engine));
+            const decision = decideEdition(query, this.localPrefs.getItem(StorageKey.Edition),
+                this.hadGameBeforeSeed, this.config.engine);
+            if (!decision.edition) {
+                this.splashScreenUpdateCallback?.(null);
+                // Closing the tab here must not make this profile look like an earlier build's; GameRes.init writes the key again.
+                this.localPrefs.removeItem(StorageKey.GameRes);
+            }
+            const chosen = decision.edition ?? await chooseEdition();
+            if (decision.save) this.localPrefs.setItem(StorageKey.Edition, chosen);
+            Engine.setActiveEngine(resolveEdition('', chosen));
             this.initializePreferredViewportSize();
             this.updateViewportSize();
         }

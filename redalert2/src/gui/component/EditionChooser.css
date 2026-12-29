@@ -1,0 +1,41 @@
+.edition-chooser {
+    box-sizing: border-box;
+    width: min(360px, 92vw);
+    margin: auto;
+    padding: 24px;
+    color: white;
+    background: #191919;
+    border: 2px outset #8d8d8d;
+    text-align: center;
+    font: 18px sans-serif;
+}
+
+.edition-chooser::backdrop {
+    background: #000e;
+}
+
+.edition-chooser h1 {
+    margin: 0 0 20px;
+    font-size: 22px;
+}
+
+.edition-chooser button {
+    width: 100%;
+    min-height: 56px;
+    border: 2px outset red;
+    background: darkred;
+    color: white;
+    font: inherit;
+    cursor: pointer;
+}
+
+.edition-chooser button + button {
+    margin-top: 14px;
+}
+
+.edition-chooser button:hover,
+.edition-chooser button:focus-visible {
+    background: #b32600;
+    outline: 2px solid white;
+    outline-offset: 2px;
+}

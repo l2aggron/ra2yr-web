@@ -20,12 +20,24 @@ test('fixture AC-1 AC-2 first button and slots in both shells', async () => {
     const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
     try {
         for (const search of ['', '?shell']) {
-            Object.defineProperty(globalThis, 'window', { configurable: true, value: { location: { search } } });
+            const setItem = mock((_key: string, _value: string) => {});
+            const replaceState = mock((_data: unknown, _title: string, _url: string) => {});
+            const reload = mock(() => {});
+            Object.defineProperty(globalThis, 'window', { configurable: true, value: {
+                location: { search, href: 'https://test/?shell=1&edition=yr#/menu', reload },
+                localStorage: { setItem }, history: { replaceState },
+            } });
             const screen = new HomeScreen(strings, {} as any, '');
             const menu = sidebar();
             screen.setController(menu as any);
             screen.onEnter();
             expect(menu.buttons.map(b => b.label)[0]).toBe('Solo');
+            const other = menu.buttons.find(b => b.tooltip === 'Switch to ' + b.label);
+            other.onClick();
+            expect(setItem.mock.calls).toEqual([['_r_edition', other.label === 'Red Alert 2' ? 'ra2' : 'yr']]);
+            expect(replaceState).toHaveBeenCalledWith(null, '', 'https://test/?shell=1');
+            expect(reload).toHaveBeenCalledTimes(1);
+            expect(menu.buttons.some(b => b.label === 'Mods')).toBe(false);
             expect(menu.buttons.length).toBeLessThanOrEqual(9);
             expect(menu.buttons.some(b => ['Skirmish', 'Load Game'].includes(b.label))).toBe(false);
             menu.buttons[0].onClick();

@@ -7,6 +7,10 @@ import { MessageBoxApi } from '../../../component/MessageBoxApi';
 import { FullScreen } from '../../../FullScreen';
 import { getHumanReadableKey } from '@/gui/screen/options/component/getHumanReadableKey';
 import { isNativeShell } from '@/shell/iosSeed';
+import { Engine } from '@/engine/Engine';
+import { editionButton } from '@/engine/EditionChoice';
+import { switchEdition } from '@/gui/component/EditionChooser';
+
 interface SidebarButton {
     label: string;
     tooltip?: string;
@@ -18,17 +22,15 @@ export class HomeScreen implements Screen {
     private strings: Strings;
     private messageBoxApi: MessageBoxApi;
     private appVersion: string;
-    private storageEnabled: boolean;
     private quickMatchEnabled: boolean;
     private fullScreen?: FullScreen;
     private controller?: MainMenuController;
     public title: string;
     public musicType: MusicType;
-    constructor(strings: Strings, messageBoxApi: MessageBoxApi, appVersion: string, storageEnabled: boolean = false, quickMatchEnabled: boolean = false, fullScreen?: FullScreen) {
+    constructor(strings: Strings, messageBoxApi: MessageBoxApi, appVersion: string, _storageEnabled: boolean = false, quickMatchEnabled: boolean = false, fullScreen?: FullScreen) {
         this.strings = strings;
         this.messageBoxApi = messageBoxApi;
         this.appVersion = appVersion;
-        this.storageEnabled = storageEnabled;
         this.quickMatchEnabled = quickMatchEnabled;
         this.fullScreen = fullScreen;
         this.title = this.strings.get("GUI:MainMenu") || "Main Menu";
@@ -39,7 +41,6 @@ export class HomeScreen implements Screen {
     }
     onEnter(): void {
         console.log('[HomeScreen] Entering home screen');
-        // The native shell exposes Single Player, LAN and Options.
         const nativeShell = isNativeShell();
         const buttons: SidebarButton[] = [
             {
@@ -81,16 +82,8 @@ export class HomeScreen implements Screen {
                 }
             },
         ];
-        if (this.storageEnabled && !nativeShell) {
-            buttons.push({
-                label: this.strings.get('GUI:Mods') || 'Mods',
-                tooltip: this.strings.get('STT:Mods') || 'Manage and play modified versions of the base game',
-                onClick: async () => {
-                    console.log('[HomeScreen] Mods clicked');
-                    await this.messageBoxApi.alert('Mods - Under Development\n\nA mod management system is required', this.strings.get('GUI:OK') || 'OK');
-                }
-            });
-        }
+        const { edition, label, tooltip } = editionButton(Engine.isRedAlert2());
+        buttons.push({ label, tooltip, onClick: () => switchEdition(edition) });
         if (!nativeShell) {
             buttons.push({
                 label: this.strings.get('TS:InfoAndCredits') || 'Info & Credits',

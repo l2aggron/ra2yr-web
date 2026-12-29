@@ -83,7 +83,7 @@ export class Gui {
         this.config = config;
         this.viewport = viewport;
         this.rootEl = rootEl;
-        this.localPrefs = new LocalPrefs(localStorage);
+        this.localPrefs = LocalPrefs.browser();
         this.cdnResourceLoader = cdnResourceLoader;
         this.gameResConfig = gameResConfig;
         this.runtimeVars = runtimeVars;
