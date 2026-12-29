@@ -2,7 +2,7 @@
 import { AiDifficulty } from '../../src/game/gameopts/GameOpts.ts';
 import { caption, frameCast, markAction, revealCast, revealMap } from '../lib/game.mjs';
 import { deployLocalMcv, toMatch } from '../lib/match.mjs';
-import { pollBotState } from '../lib/botMatch.mjs';
+import { botsOnScreen, pollBotState } from '../lib/botMatch.mjs';
 import { MATRIX_CELLS } from '../lib/matchMatrix.mjs';
 
 export const description = 'AC-15 Supalosa Normal builds a Soviet base and attacks a passive player';
@@ -30,25 +30,25 @@ export async function run({ page, config, expect, log }) {
         const house = game.getCombatants().find(p => p.isAi);
         const adapter = game.botManager.bots.get(house);
         window.__e2eCast.opponent = house.getOwnedObjects().filter(o => o.isSpawned && o.tile);
-        const around = (x, y, r) => [-r, r].flatMap(dx => [-r, r].map(dy => ({ rx: x + dx, ry: y + dy })))
-            .filter(({ rx, ry }) => game.map.tiles.getByMapCoords(rx, ry));
-        const start = game.map.startingLocations[house.startLocation];
-        const home = window.__e2eCast.home.tile;
-        return { id: house.customBotId, adapter: adapter?.constructor.name, base: around(start.x, start.y, 13), yard: around(home.rx, home.ry, 12) };
+        return { id: house.customBotId, adapter: adapter?.constructor.name };
     });
     expect(setup.id === customBotId && setup.adapter === 'BuiltInBotAdapter',
         'AC-15 Supalosa Normal uses the built-in adapter', setup);
     await revealMap(page);
     // Two bases do not fit one frame at the lowest zoom, so the shot follows the phase: first the bot's base,
-    // then the passive yard with every cell the attack check counts.
-    const shoot = async (keys, extraTiles, what) => {
-        const revealed = await revealCast(page, keys, { extraTiles });
-        const framed = await frameCast(page, keys, { extraTiles });
+    // then the passive yard. `seen` asks the engine's projection whether the asserted objects are on screen.
+    const shoot = async (key, what) => {
+        const revealed = await revealCast(page, [key]);
+        const framed = await frameCast(page, [key], { maxZoom: 0.6 });
         expect(revealed.clear, `AC-15 ${what} is clear of shroud`, revealed.shrouded);
         expect(framed.visible, `AC-15 ${what} is visible`, framed);
-        return framed.box;
     };
-    const box = await shoot(['opponent'], setup.base, "The bot's base");
+    const seen = async (ids, what) => {
+        const view = await botsOnScreen(page);
+        const hidden = view ? [...view.off, ...view.shrouded].filter(o => ids.includes(o.id)) : null;
+        expect(hidden && !hidden.length, `AC-15 ${what} on screen`, hidden);
+    };
+    await shoot('opponent', "The bot's base");
     const title = 'AC-15 Supalosa Normal at speed 6';
     await markAction(page, { caption: title + '\nBuild a yard, refinery, barracks and war factory' });
 
@@ -57,13 +57,14 @@ export async function run({ page, config, expect, log }) {
         if (!game) return null;
         const house = game.getCombatants().find(p => p.isAi);
         const units = house.getOwnedObjects().filter(o => o.isSpawned && !o.isDestroyed && o.tile);
-        const buildings = units.filter(o => o.isBuilding()).map(o => ({ name: o.name, rx: o.tile.rx, ry: o.tile.ry }));
+        const buildings = units.filter(o => o.isBuilding()).map(o => ({ name: o.name, id: o.id }));
         const fighters = units.filter(o => {
             const r = o.rules;
             return (o.isInfantry?.() || o.isVehicle?.()) && (r.primary || r.secondary || r.weaponCount > 0)
                 && !r.harvester && !r.resourceGatherer && !r.engineer && !r.agent && !o.limboData;
         });
-        const near = fighters.filter(o => Math.hypot(o.tile.rx - home.rx, o.tile.ry - home.ry) <= 12).map(o => o.name);
+        const near = fighters.filter(o => Math.hypot(o.tile.rx - home.rx, o.tile.ry - home.ry) <= 12)
+            .map(o => ({ name: o.name, id: o.id }));
         const yard = window.__e2eCast.home;
         const yardHp = yard.isDestroyed ? 0 : yard.healthTrait.health;
         return { tick: game.currentTick, buildings, near, yardHp, plan: game.houseProduction.nodes.has(house) };
@@ -76,15 +77,16 @@ export async function run({ page, config, expect, log }) {
         if (state.plan) throw new Error(`AC-15 Retail base plan at tick ${tick}`);
         if (!built && tick <= buildLimit && BASE.every(b => state.buildings.some(o => o.name === b))) {
             built = state;
-            const off = state.buildings.filter(o => BASE.includes(o.name)
-                && !(o.rx >= box.minRx && o.rx <= box.maxRx && o.ry >= box.minRy && o.ry <= box.maxRy));
-            expect(!off.length, 'AC-15 The four buildings stand inside the frame', off);
+            await seen(state.buildings.filter(o => BASE.includes(o.name)).map(o => o.id), 'The four buildings are');
             await page.waitForTimeout(3000);
-            await shoot(['home'], setup.yard, 'The passive yard');
+            await shoot('home', 'The passive yard');
             await caption(page, title + '\nThree or more fighters come and damage the passive yard');
         }
         // One dog or conscript near the yard can be a scout; an attack is a group that hits the yard.
-        if (built && state.near.length >= 3 && state.yardHp < 100 && tick <= attackLimit) attacked = state;
+        if (built && state.near.length >= 3 && state.yardHp < 100 && tick <= attackLimit) {
+            attacked = state;
+            await seen(state.near.map(o => o.id), 'The attackers are');
+        }
         if (attacked || tick >= attackLimit || (!built && tick >= buildLimit)) break;
         await page.waitForTimeout(200);
     }
