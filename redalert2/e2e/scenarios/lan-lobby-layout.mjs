@@ -242,18 +242,16 @@ export async function run({ launch, log, expect }) {
             await capture(host, 'invite');
         }
         // The guest answers the invite: the join response panel.
+        await resize(guest, 640, 480);
         const invite = await host.locator('.lan-dialog textarea').first().inputValue();
         await open(guest, 'Join Room');
         const payload = guest.locator('[data-lan-input="manual-payload"]');
         if (!await payload.count()) await guest.locator('[data-lan-action="toggle-manual"]').dispatchEvent('click');
         await payload.fill(invite);
         await guest.locator('[data-lan-action="import-payload"]').dispatchEvent('click');
-        for (const size of sizes) {
-            await resize(guest, ...size);
-            await open(guest, 'Join Room');
-            await guest.locator('[data-lan-card="qr"] img').waitFor();
-            await capture(guest, 'response');
-        }
+        // One size: after the import the guest is in the room, and a resize closes the dialog.
+        await guest.locator('.lan-dialog [data-lan-card="qr"] img').waitFor();
+        await capture(guest, 'response');
     } finally {
         server.stop();
         await closeLanPair(holder.pair, name, { log });

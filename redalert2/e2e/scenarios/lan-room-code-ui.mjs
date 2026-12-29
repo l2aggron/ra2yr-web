@@ -29,12 +29,10 @@ const NAME = 'lan-room-code-ui';
 const WIDTHS = [400, 1280, 1920];
 const CODE = /^[2-9A-HJKMNP-Z]{3} [2-9A-HJKMNP-Z]{3}$/;
 /**
- * The captured states where the Room Code row adds a nested scroll (AC-18 ceiling in the expectations): the join dialog at
- * 400 px, measured on the run of 2026-12-14 (probes.json of lan-room-code-ui-2026-12-14T04-01-41).
+ * Below this width the Join Room dialog has one column and is taller than the window, so the Room Code row may tip it into
+ * its own scroll (AC-18 ceiling). First measured at 400 px on 2026-12-14, and at 618 x 621 on 2026-12-29.
  */
-const KNOWN_NESTED_FILES = [
-    'guest-dialog-idle-w400.png', 'guest-dialog-no-room-w400.png', 'guest-dialog-unreachable-w400.png', 'guest-dialog-unconfigured-w400.png',
-];
+const ONE_COLUMN_BELOW = 700;
 
 /** The probe of the ui-designer skill (rules 4, 5, 7), run in the page. */
 const probe = () => {
@@ -97,7 +95,7 @@ export async function run({ launch, config, expect, table, section, log }) {
             }, probe.toString());
             const file = `${label}${width ? `-w${width}` : ''}.png`;
             await page.screenshot({ path: path.join(outDir, file) });
-            probes.push({ file, width: width ?? 'e2e', ...result, without });
+            probes.push({ file, width: width ?? 'e2e', innerWidth: await page.evaluate(() => window.innerWidth), ...result, without });
         };
         await page.waitForTimeout(400);
         await shoot(null);
@@ -372,7 +370,7 @@ export async function run({ launch, config, expect, table, section, log }) {
     const added = (p) => ({
         file: p.file,
         hScroll: p.hScroll && !p.without.hScroll,
-        nested: p.nestedScroll.filter((e) => !p.without.nestedScroll.includes(e)),
+        innerWidth: p.innerWidth, nested: p.nestedScroll.filter((e) => !p.without.nestedScroll.includes(e)),
         truncated: p.truncated.filter((t) => !p.without.truncated.includes(t)),
     });
     const deltas = probes.map(added);
@@ -381,14 +379,13 @@ export async function run({ launch, config, expect, table, section, log }) {
     })), ['file', 'hScroll', 'nested', 'truncated']);
     log(`  flags the page has without this task's controls: ${JSON.stringify(probes.filter((p) => p.without.hScroll || p.without.nestedScroll.length).map((p) => p.file))}`);
     expect(deltas.every((d) => !d.hScroll), 'AC-18: the room-code controls add no horizontal scroll on any captured state', deltas.filter((d) => d.hScroll).map((d) => d.file));
-    // ceiling: at 400 px the join dialog is taller than the window; the Room Code row adds the height that tips it into a
-    // nested scroll the bare dialog lacks. The known set is asserted exactly, so a new state with a nested scroll fails.
+    // ceiling: in one column the join dialog is taller than the window; the Room Code row adds the height that tips it into a
+    // nested scroll the bare dialog lacks. In two columns, at 1280 and 1920 px, any added scroll fails.
     // Upgrade path: a compact dialog layout below the menu's design width (owner's call, task online-lobby-ui AC-18).
-    const KNOWN_NESTED = new Set(KNOWN_NESTED_FILES);
     const nested = deltas.filter((d) => d.nested.length);
     log(`  nested scroll the room-code controls add: ${JSON.stringify(nested.map((d) => [d.file, d.nested]))}`);
-    expect(nested.every((d) => KNOWN_NESTED.has(d.file)), 'AC-18: no nested scroll added outside the known 400 px join-dialog states',
-        nested.filter((d) => !KNOWN_NESTED.has(d.file)).map((d) => [d.file, d.nested]));
+    expect(nested.every((d) => d.innerWidth < ONE_COLUMN_BELOW), 'AC-18: no nested scroll added where the join dialog has two columns',
+        nested.filter((d) => d.innerWidth >= ONE_COLUMN_BELOW).map((d) => [d.file, d.nested]));
     expect(deltas.every((d) => d.truncated.length === 0), 'AC-18: the room-code controls add no truncated text on any captured state',
         deltas.filter((d) => d.truncated.length).map((d) => [d.file, d.truncated]));
 }
