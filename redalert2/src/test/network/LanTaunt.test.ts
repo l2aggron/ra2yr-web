@@ -110,6 +110,42 @@ test('AC-8: validate number, game and link before publishing the assigned name',
     expect(received).toEqual([{ from: 'Alice', tauntNo: 1 }, { from: 'Alice', tauntNo: 8 }]);
 });
 
+function bridged() {
+    const { peers: [a, b, c], hub } = makeLoopbackPeers(
+        { pa: 'Alice', pb: 'Bob', pc: 'Carol' }, { turnTicks: 5, inputDelayTicks: 15 });
+    hub.closeLink('pa', 'pb');
+    const bob: unknown[] = [];
+    const carol: unknown[] = [];
+    b.session.onTaunt.subscribe(message => bob.push(message));
+    c.session.onTaunt.subscribe(message => carol.push(message));
+    return { a, hub, bob, carol };
+}
+
+test('AC-2: one relay delivers Alice once to Bob and hears her once itself', () => {
+    const { a, bob, carol } = bridged();
+    a.session.sendTaunt(2, new Set());
+    expect(bob).toEqual([{ from: 'Alice', tauntNo: 2 }]);
+    expect(carol).toEqual(bob);
+});
+
+test('AC-7: no forwarding request for muted Bob', () => {
+    const { a, hub, bob, carol } = bridged();
+    a.session.sendTaunt(2, new Set(['Bob']));
+    expect(bob).toEqual([]);
+    expect(carol).toEqual([{ from: 'Alice', tauntNo: 2 }]);
+    expect(hub.sent.filter(({ payload }) => payload.type === 'lan-game-taunt' && payload.to)).toEqual([]);
+});
+
+test('AC-8: discard unknown authors and requests for a second relay', () => {
+    const { hub, bob, carol } = bridged();
+    const body = { type: 'lan-game-taunt', gameId: 'game-test', tauntNo: 2, to: 'pb' };
+    hub.transport('pc').sendAppMessage!('pb', { ...body, fromPeerId: 'pc', originId: 'unknown' });
+    hub.transport('pa').sendAppMessage!('pc', { ...body, fromPeerId: 'pa', originId: 'pb' });
+    expect(bob).toEqual([]);
+    expect(carol).toEqual([]);
+    expect(hub.sent.filter(({ payload }) => payload.type === 'lan-game-taunt')).toHaveLength(2);
+});
+
 const yuri = { name: 'Alice', country: { name: 'YuriCountry' } };
 
 test('AC-9: replace the playing stream and discard a late load', async () => {
@@ -141,4 +177,28 @@ test('AC-11: missing and failed loads each warn once and allow the next taunt', 
         expect(warn).toHaveBeenCalledTimes(2);
         expect(playWavFile).toHaveBeenCalledTimes(1);
     } finally { warn.mockRestore(); }
+});
+
+test('AC-9, AC-11: a missing file leaves playing and pending audio alone, stop cancels pending audio', async () => {
+    const stop = mock(() => {});
+    const played: string[] = [];
+    let finish!: (file: string) => void;
+    const playback = new TauntPlayback({
+        playWavFile(file: string) { played.push(file); return { stop }; },
+    }, { get: (name: string) => {
+        if (name.endsWith('01.wav')) return name;
+        if (name.endsWith('02.wav')) return new Promise<string>(resolve => { finish = resolve; });
+    } });
+    await playback.playTaunt(yuri, 1);
+    const pending = playback.playTaunt(yuri, 2);
+    await playback.playTaunt(yuri, 3);
+    expect(stop).not.toHaveBeenCalled();
+    finish('second');
+    await pending;
+    expect(played).toEqual(['tauyu01.wav', 'second']);
+    const cancelled = playback.playTaunt(yuri, 2);
+    playback.stop();
+    finish('cancelled');
+    await cancelled;
+    expect(played).toEqual(['tauyu01.wav', 'second']);
 });

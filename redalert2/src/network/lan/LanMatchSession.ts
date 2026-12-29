@@ -73,24 +73,29 @@ export interface LanChat {
     team: boolean;
 }
 
-interface LanGameChatMessage {
-    type: 'lan-game-chat';
-    gameId: string;
-    fromPeerId: string;
-    text: string;
-    team: boolean;
-}
-
 export function validChatText(text: unknown): text is string {
     return typeof text === 'string' && text.length > 0 && text.length <= 128;
 }
 
-interface LanGameTauntMessage {
+interface LanGameChatBody {
+    type: 'lan-game-chat';
+    text: string;
+    team: boolean;
+}
+
+interface LanGameTauntBody {
     type: 'lan-game-taunt';
-    gameId: string;
-    fromPeerId: string;
     tauntNo: number;
 }
+
+type MatchMessageBody = LanGameTauntBody | LanGameChatBody;
+
+type MatchMessage = MatchMessageBody & {
+    gameId: string;
+    fromPeerId: string;
+    originId?: string;
+    to?: string;
+};
 
 interface LanGameLoadProgressMessage {
     type: 'lan-game-load-progress';
@@ -321,29 +326,62 @@ export class LanMatchSession {
 
     sendTaunt(tauntNo: number, skipNames: ReadonlySet<string>): void {
         if (!isInteger(tauntNo) || tauntNo < 1 || tauntNo > 8) return;
-        this.sendToMembers({
-            type: 'lan-game-taunt', gameId: this.descriptor.gameId, fromPeerId: this.agreement.self, tauntNo,
-        }, name => !skipNames.has(name));
+        this.sendToMembers({ type: 'lan-game-taunt', tauntNo }, name => !skipNames.has(name));
     }
 
     sendChat(text: string, team: boolean, recipients: ReadonlySet<string>): void {
         if (!validChatText(text) || typeof team !== 'boolean') return;
-        this.sendToMembers({
-            type: 'lan-game-chat', gameId: this.descriptor.gameId, fromPeerId: this.agreement.self, text, team,
-        }, name => recipients.has(name));
+        this.sendToMembers({ type: 'lan-game-chat', text, team }, name => recipients.has(name));
     }
 
-    private sendToMembers(message: LanGameTauntMessage | LanGameChatMessage, include: (name: string) => boolean): void {
+    private sendToMembers(body: MatchMessageBody, include: (name: string) => boolean): void {
         if (this.disposed || this.localDropped) return;
-        for (const { id, isSelf, status } of this.lastSnapshot.members) {
-            if (isSelf || status !== 'connected' || !this.activePeerIds.has(id) || !this.agreement.members.includes(id)) continue;
-            if (!include(this.assignmentByPeerId.get(id)!.name)) continue;
-            try {
-                this.transport.sendAppMessage?.(id, message);
-            } catch (error) {
-                warnLanMatch(message.type === 'lan-game-chat' ? 'chat-failed' : 'taunt-failed', { to: id, error: String(error) });
-            }
+        for (const id of this.agreement.members) {
+            if (id === this.agreement.self || !this.activePeerIds.has(id)) continue;
+            if (include(this.assignmentByPeerId.get(id)!.name)) this.sendMatchMessage(id, body);
         }
+    }
+
+    private connectedMember(id: string): boolean {
+        return this.activePeerIds.has(id) && this.agreement.members.includes(id) &&
+            this.lastSnapshot.members.some(member => member.id === id && !member.isSelf && member.status === 'connected');
+    }
+
+    private sendMatchMessage(to: string, body: MatchMessageBody | MatchMessage): void {
+        const self = this.agreement.self;
+        const direct = this.connectedMember(to);
+        // ceiling: one relay only. Two-hop routes would need explicit paths to prevent loops.
+        if (!direct && 'fromPeerId' in body) {
+            warnLanMatch('no-match-route', { to });
+            return;
+        }
+        const next = direct ? to : this.agreement.members.find(id => this.connectedMember(id) &&
+            !this.links.get(id)?.closed.includes(to) && !this.links.get(to)?.closed.includes(id));
+        if (!next) {
+            warnLanMatch('no-match-route', { to });
+            return;
+        }
+        try {
+            this.transport.sendAppMessage?.(next, {
+                ...body, gameId: this.descriptor.gameId, fromPeerId: self,
+                ...(!direct && { originId: self, to }),
+            } satisfies MatchMessage);
+        } catch (error) {
+            warnLanMatch('match-message-failed', { to, error: String(error) });
+        }
+    }
+
+    private matchMessageAuthor(message: MatchMessage): string | undefined {
+        const { fromPeerId, originId, to } = message;
+        if (to === undefined && originId === undefined) return fromPeerId;
+        if (!this.isAssignedPeer(originId) || !this.agreement.members.includes(originId) ||
+            originId === this.agreement.self || !this.isAssignedPeer(to) || to === originId) return;
+        if (to === this.agreement.self) {
+            // ceiling: forwarded messages are unsigned. A relay can forge the author when the link is closed.
+            if (!this.connectedMember(originId) || this.links.get(originId)?.closed.includes(to)) return originId;
+            return;
+        }
+        if (originId === fromPeerId) this.sendMatchMessage(to, message);
     }
 
     reportLoadProgress(percent: number): void {
@@ -602,7 +640,7 @@ export class LanMatchSession {
 
     private handleAppMessage(entry: LanMeshAppMessage, _source: LanMeshSession): void {
         if (this.disposed || this.localDropped || !entry.payload || typeof entry.payload !== 'object') return;
-        const message = entry.payload as LanGameTurnMessage | LanGameLoadProgressMessage | LanGameTauntMessage | LanGameChatMessage | ProtocolMessage;
+        const message = entry.payload as LanGameTurnMessage | LanGameLoadProgressMessage | MatchMessage | ProtocolMessage;
         if (message.gameId !== this.descriptor.gameId) return;
         const via = message.fromPeerId;
         if (via !== entry.from.id || !this.isAssignedPeer(via)) {
@@ -613,14 +651,16 @@ export class LanMatchSession {
         if (message.type === 'lan-game-chat') {
             const { text, team } = message;
             if (validChatText(text) && typeof team === 'boolean') {
-                this.onChat.dispatch(this, { from: this.assignmentByPeerId.get(via)!.name, text, team });
+                const author = this.matchMessageAuthor(message);
+                if (author) this.onChat.dispatch(this, { from: this.assignmentByPeerId.get(author)!.name, text, team });
             }
             return;
         }
         if (message.type === 'lan-game-taunt') {
             const { tauntNo } = message;
             if (isInteger(tauntNo) && tauntNo >= 1 && tauntNo <= 8) {
-                this.onTaunt.dispatch(this, { from: this.assignmentByPeerId.get(via)!.name, tauntNo });
+                const author = this.matchMessageAuthor(message);
+                if (author) this.onTaunt.dispatch(this, { from: this.assignmentByPeerId.get(author)!.name, tauntNo });
             }
             return;
         }

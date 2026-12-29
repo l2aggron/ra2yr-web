@@ -1508,7 +1508,7 @@ export class GameScreen extends RootScreen {
             chatNetHandler.init(menu);
             this.disposables.add(chatNetHandler);
             const worldInteraction = this.playerUi.worldInteraction;
-            const chatTypingHandler = new ChatTypingHandler(worldInteraction.keyboardHandler, worldInteraction.arrowScrollHandler, messageList, chatHistory);
+            const chatTypingHandler = new ChatTypingHandler(worldInteraction, messageList, chatHistory);
             worldInteraction.chatTypingHandler = chatTypingHandler;
             this.chatTypingHandler = chatTypingHandler;
             this.chatNetHandler = chatNetHandler;

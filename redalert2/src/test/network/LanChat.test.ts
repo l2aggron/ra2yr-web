@@ -1,4 +1,4 @@
-import { expect, mock, test } from 'bun:test';
+import { expect, mock, spyOn, test } from 'bun:test';
 import { ChatHistory } from '@/gui/chat/ChatHistory';
 import { ChatMessageFormat } from '@/gui/chat/ChatMessageFormat';
 import { ChatNetHandler } from '@/gui/screen/game/ChatNetHandler';
@@ -39,10 +39,10 @@ function match() {
     return { a, b, c, hub, allies, game };
 }
 
-test('AC-1..3: silent local echo, assigned name and colour, one handler sound per recipient', () => {
+test('AC-1..3: one local sound, assigned name and colour, one handler sound per recipient', () => {
     const { a, b, c } = match();
     a.handler.submitMessage('hello', all);
-    expect(a.sounds).toEqual([]);
+    expect(a.sounds).toEqual(['list']);
     for (const side of [a, b, c]) {
         expect(side.list.getAll()).toMatchObject([{ text: 'TS:ChatFrom Alice hello', color: 'red' }]);
         expect(side.history.getAll()).toEqual([{ from: 'Alice', to: all, text: 'hello', time: expect.any(Date) }]);
@@ -71,7 +71,7 @@ test('AC-5: mute suppresses outgoing delivery and incoming display, sound and re
     expect(c.history.getAll()).toHaveLength(1);
     b.handler.submitMessage('reply', all);
     expect(a.list.getAll()).toHaveLength(2);
-    expect(a.sounds).toEqual([]);
+    expect(a.sounds).toEqual(['list', 'list']);
     expect(a.recordChatMessage).toHaveBeenCalledTimes(1);
 });
 
@@ -80,16 +80,18 @@ test('AC-6: defeated sender reaches even muted and defeated humans', () => {
     a.player.defeated = b.player.defeated = true;
     a.muted.add('Bob');
     a.handler.submitMessage('gg', all);
+    expect(a.list.getAll()).toHaveLength(1);
     for (const side of [b, c]) expect(side.history.getAll()[0].text).toBe('gg');
 });
 
-test('AC-7: defeated team chat requires every other human', () => {
+test('AC-7: defeated team chat shows a silent, untyped notice when blocked', () => {
     const { a, c, hub, allies } = match();
     a.player.defeated = c.player.defeated = true;
     a.handler.submitMessage('secret', team);
     expect(hub.sent).toHaveLength(0);
-    expect(a.history.getAll()).toEqual([]);
-    expect(a.list.getAll()[0].text).toBe('TXT_OBSERVER_CANT_SEND');
+    expect(a.list.getAll().map(m => m.text)).toEqual(['TXT_OBSERVER_CANT_SEND', 'TS:ChatFromAllies Alice secret']);
+    expect(a.list.getAll()[0].animate).toBe(false);
+    expect(a.sounds).toEqual(['list']);
     allies.push(c.player);
     a.handler.submitMessage('gg', team);
     expect(c.history.getAll()[0].text).toBe('gg');
@@ -130,4 +132,51 @@ test('AC-11: diplomacy events and connection dialog submissions share delivery u
     a.handler.dispose();
     diplo({ value: 'closed', recipient: all });
     expect(b.history.getAll().map(m => [m.text, m.to])).toEqual([['diplo', team], ['connection', all]]);
+});
+
+test('AC-2, AC-4: a line crosses a closed link through a neighbour, who does not see a team line for someone else', () => {
+    const { a, b, c, hub } = match();
+    hub.closeLink('a', 'b');
+    a.handler.submitMessage('hello', all);
+    a.handler.submitMessage('secret', team);
+    expect(b.history.getAll().map(m => [m.from, m.text])).toEqual([['Alice', 'hello'], ['Alice', 'secret']]);
+    expect(c.history.getAll().map(m => m.text)).toEqual(['hello']);
+});
+
+test('AC-7: an unallied AI blocks defeated team chat even if every human is allied', () => {
+    const { a, c, hub, allies } = match();
+    a.player.defeated = true;
+    allies.pop();
+    allies.push(c.player);
+    a.handler.submitMessage('gg', team);
+    expect(hub.sent).toHaveLength(0);
+    expect(a.list.getAll()[0].text).toBe('TXT_OBSERVER_CANT_SEND');
+});
+
+test('forwarded chat requires a broken direct link on at least one end', () => {
+    const { b, hub } = match();
+    const forward = () => hub.transport('c').sendAppMessage!('b', {
+        type: 'lan-game-chat', gameId: 'game-test', fromPeerId: 'c', originId: 'a', to: 'b', text: 'hi', team: false,
+    });
+    forward();
+    expect(b.history.getAll()).toEqual([]);
+    hub.transport('a').sendAppMessage!('b', {
+        type: 'lan-game-links', gameId: 'game-test', fromPeerId: 'a', originId: 'a', seq: 10, closed: ['b'], unheard: [],
+    });
+    forward();
+    expect(b.history.getAll().map(m => m.from)).toEqual(['Alice']);
+});
+
+test('a relay warns when the destination is disconnected', () => {
+    const { hub } = match();
+    hub.closeLink('b', 'c');
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+        hub.transport('a').sendAppMessage!('c', {
+            type: 'lan-game-chat', gameId: 'game-test', fromPeerId: 'a', originId: 'a', to: 'b', text: 'hi', team: false,
+        });
+        expect(warn).toHaveBeenCalledWith('[lan-match] no-match-route', { to: 'b' });
+    } finally {
+        warn.mockRestore();
+    }
 });

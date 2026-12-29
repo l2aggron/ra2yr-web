@@ -186,7 +186,7 @@ test('save flow campaign menu AC-41 AC-42 and skirmish AC-73', async () => {
     const game: any = { gameOpts: { campaign: {} } };
     const open = () => {
         buttons = [];
-        expect(() => screen.initUi({}, game, null, {}, {}, {}, {}, { worldViewInitResult: {} })).toThrow(stop);
+        expect(() => screen.initUi({}, game, {}, {}, {}, {}, { worldViewInitResult: {} })).toThrow(stop);
         screen.menu.open();
         return buttons.find(b => b.label === 'GUI:SaveGame');
     };

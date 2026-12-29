@@ -33,6 +33,13 @@ export class WorldInteraction {
         this.pointer.setVisible(!block);
     }
 
+    releaseHeldKeys(): void {
+        this.keyboardHandler.releaseHeldKeys();
+        this.arrowScrollHandler.cancel();
+        this.lastKeyMods = undefined;
+        this.lastKeyboardEvent = undefined;
+    }
+
     isInputLocked(): boolean {
         return this.inputLocked;
     }

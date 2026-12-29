@@ -50,10 +50,10 @@ describe('chat-second-sound', () => {
         expect(t.log).toHaveLength(2);
     });
     for (const to of [channel, team]) {
-        test('own LAN message is silent for ' + to.name, () => {
+        test('own channel message plays once for ' + to.name, () => {
             const t = make();
             t.receive(ME, to);
-            expect(t.log).toEqual([]);
+            expect(t.log).toEqual(['list']);
         });
     }
     test('1.8h AC-6 muted sender plays nothing', () => {

@@ -200,7 +200,7 @@ export const DiploForm: React.FC<DiploFormProps> = ({ strings, playerInfos, loca
             </label>
           </div>)}
         {!singlePlayer && messages && chatHistory && localPlayer && (<div className="chat">
-            <Chat localUsername={localPlayer.name} messages={messages} chatHistory={chatHistory} channels={[RECIPIENT_ALL, RECIPIENT_TEAM]} strings={strings} userColors={new Map([localPlayer, ...playerInfos.map((info) => info.player)].map((player) => [
+            <Chat channelsOnly localUsername={localPlayer.name} messages={messages} chatHistory={chatHistory} channels={[RECIPIENT_ALL, RECIPIENT_TEAM]} strings={strings} userColors={new Map([localPlayer, ...playerInfos.map((info) => info.player)].map((player) => [
                 player.name,
                 player.color.asHexString(),
             ]))} onSendMessage={onSendMessage} onCancelMessage={onCancelMessage}/>

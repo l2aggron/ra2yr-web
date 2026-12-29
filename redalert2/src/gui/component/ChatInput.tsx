@@ -30,6 +30,7 @@ interface ChatInputProps {
         };
     };
     channels?: string[];
+    channelsOnly?: boolean;
     strings: {
         get: (key: string, ...args: any[]) => string;
     };
@@ -52,7 +53,7 @@ interface ChatInputProps {
 }
 export const ChatInput = forwardRef<{
     send: () => void;
-}, ChatInputProps>(({ chatHistory: s, channels: r = [], strings: t, className: e, tooltip: i, forceColor: a, noCycleHint: n, submitEmpty: o, onKeyDown: l, onKeyUp: c, onBlur: h, onCancel: u, onSubmit: d, }, g) => {
+}, ChatInputProps>(({ chatHistory: s, channels: r = [], channelsOnly, strings: t, className: e, tooltip: i, forceColor: a, noCycleHint: n, submitEmpty: o, onKeyDown: l, onKeyUp: c, onBlur: h, onCancel: u, onSubmit: d, }, g) => {
     const p = useRef<HTMLInputElement>(null);
     const [m, f] = useState(() => M());
     const [y, T] = useState(() => {
@@ -69,7 +70,7 @@ export const ChatInput = forwardRef<{
             name: e,
         }));
         let t: string | undefined, i: string | undefined;
-        if (s) {
+        if (s && !channelsOnly) {
             t = s.lastWhisperFrom?.value;
             i = s.lastWhisperTo?.value;
             if (t)
@@ -83,7 +84,7 @@ export const ChatInput = forwardRef<{
         type: ChatRecipientType;
         name: string;
     } | undefined) {
-        return e && (e.type !== ChatRecipientType.Channel || r.includes(e.name));
+        return e && (e.type === ChatRecipientType.Channel ? r.includes(e.name) : !channelsOnly);
     }
     function R(e: {
         type: ChatRecipientType;
@@ -194,12 +195,12 @@ export const ChatInput = forwardRef<{
             c?.(e);
         }} onChange={(e) => {
             const t = e.target.value;
-            const i = t.match(/^\/(?:page|whisper|w|msg|m) ([A-Za-z0-9-_']+) /i);
+            const i = !channelsOnly && t.match(/^\/(?:page|whisper|w|msg|m) ([A-Za-z0-9-_']+) /i);
             if (i) {
                 R({ type: ChatRecipientType.Whisper, name: i[1] });
                 e.target.value = '';
             }
-            const r = t.match(/^\/r(eply)? /i);
+            const r = !channelsOnly && t.match(/^\/r(eply)? /i);
             if (r) {
                 if (s?.lastWhisperFrom.value !== undefined) {
                     R({

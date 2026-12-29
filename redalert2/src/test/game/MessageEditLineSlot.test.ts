@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { MessageList } from '@/gui/screen/game/component/hud/viewmodel/MessageList';
+import { WorldInteraction } from '@/gui/screen/game/worldInteraction/WorldInteraction';
+import { KeyboardHandler } from '@/gui/screen/game/worldInteraction/keyboard/KeyboardHandler';
+import { TriggerMode } from '@/gui/screen/game/worldInteraction/keyboard/KeyCommand';
+import { ArrowScrollHandler } from '@/gui/screen/game/worldInteraction/ArrowScrollHandler';
 import { ChatTypingHandler } from '@/gui/screen/game/ChatTypingHandler';
 
 // Task message-edit-line-slot (yr-port 1.8i). Retail treats the open edit line
@@ -84,16 +88,45 @@ describe('edit line slot', () => {
     test('1.8i AC-11 startTyping makes isComposing true', () => {
         const l = listWith(0);
         const kb = { pause() {}, unpause() {} };
-        const h = new ChatTypingHandler(kb, kb, l, {});
+        const h = new ChatTypingHandler({ keyboardHandler: kb, arrowScrollHandler: kb, releaseHeldKeys() {} }, l, {});
         h.startTyping();
         expect(l.isComposing).toBe(true);
     });
     test('1.8i AC-12 endTyping makes isComposing false', () => {
         const l = listWith(0);
         const kb = { pause() {}, unpause() {} };
-        const h = new ChatTypingHandler(kb, kb, l, {});
+        const h = new ChatTypingHandler({ keyboardHandler: kb, arrowScrollHandler: kb, releaseHeldKeys() {} }, l, {});
         h.startTyping();
         h.endTyping();
         expect(l.isComposing).toBe(false);
     });
+});
+
+test('AC-9a: opening chat releases held commands once and clears scrolling and modifiers', () => {
+    const keyboardHandler = new KeyboardHandler({ getCommandType: (e: KeyboardEvent) => e.key }, false);
+    const calls: string[] = [];
+    const arrowScrollHandler = new ArrowScrollHandler({
+        requestForceScroll() {}, cancelForceScroll() { calls.push('stop'); },
+    });
+    const ctrl = { key: 'Control', ctrlKey: true, preventDefault() {}, stopPropagation() {} } as KeyboardEvent;
+    const world = Object.assign(Object.create(WorldInteraction.prototype), {
+        keyboardHandler, arrowScrollHandler, lastKeyMods: ctrl, lastKeyboardEvent: ctrl,
+    });
+    const chat = new ChatTypingHandler(world, listWith(0), {});
+    for (const key of ['Control', 'a', 'b']) {
+        keyboardHandler.registerCommand(key, {
+            triggerMode: TriggerMode.KeyDownUp,
+            execute(up: boolean) { if (up) calls.push(key); },
+        });
+        keyboardHandler.handleKeyDown({ ...ctrl, key });
+    }
+    keyboardHandler.handleKeyUp({ ...ctrl, key: 'a' });
+    arrowScrollHandler.handleKeyDown({ ...ctrl, key: 'ArrowRight' });
+    chat.startTyping();
+    expect(calls).toEqual(['a', 'Control', 'b', 'stop']);
+    expect(world.getLastKeyModifiers()).toBeUndefined();
+    expect(world.lastKeyboardEvent).toBeUndefined();
+    chat.endTyping();
+    keyboardHandler.handleKeyUp(ctrl);
+    expect(calls).toHaveLength(4);
 });

@@ -2,6 +2,7 @@ import {
     LAN_PROFILES, captionBoth, closeLanPair, hashVerdict, lanMatchFacts, lanTap,
     pairedRoom, startLanGame, waitBothTick,
 } from '../lib/lan.mjs';
+import { watchAudioErrors } from '../lib/audio.mjs';
 import { frameGame } from '../lib/browser.mjs';
 
 export const description = 'LAN taunt audio on both pages and 120 ticks of equal hashes at speed 6 (AC-1, AC-2, AC-10)';
@@ -24,8 +25,9 @@ async function tapAudio(page) {
         const play = audioSystem.playWavFile.bind(audioSystem);
         window.__tauntCalls = [];
         audioSystem.playWavFile = (file, ...args) => {
-            window.__tauntCalls.push({ tick: game.currentTick, name: names.get(file) ?? null });
-            return play(file, ...args);
+            const handle = play(file, ...args);
+            window.__tauntCalls.push({ tick: game.currentTick, name: names.get(file) ?? null, hasHandle: !!handle });
+            return handle;
         };
     });
 }
@@ -46,6 +48,7 @@ async function firstKey(page) {
 
 export async function run({ launch, log, expect }) {
     const holder = {};
+    const watchers = [];
     let markAt = null;
     try {
         const opened = await pairedRoom({ launch, log }, NAME, holder, { room: { speed: 6 } });
@@ -55,8 +58,10 @@ export async function run({ launch, log, expect }) {
         // Random can pick Yuri, whose taunt files are absent in the retail install.
         await host.page.locator('.player-country-select .select-value').first().click();
         await host.page.locator('.player-country-select .select-layer .option', { hasText: /America|USA/i }).first().click();
-        await startLanGame(host, guest);
         const pages = [host.page, guest.page];
+        for (const page of pages) watchers.push(watchAudioErrors(page));
+        const matchStart = Date.now();
+        await startLanGame(host, guest);
         for (const page of pages) {
             await frameGame(page);
             await tapAudio(page);
@@ -75,7 +80,9 @@ export async function run({ launch, log, expect }) {
         for (const [i, page] of pages.entries()) {
             const side = i ? 'guest' : 'host';
             const calls = await page.evaluate(() => window.__tauntCalls.filter(call => call.name));
-            expect(calls.length === 1 && calls[0].name === 'tauam01.wav',
+            const errors = watchers[i].since(matchStart);
+            expect(!errors.length, `AC-${i + 1}: ${side} has no audio errors`, errors);
+            expect(calls.length === 1 && calls[0].name === 'tauam01.wav' && calls[0].hasHandle,
                 `AC-${i + 1}: ${side} plays tauam01.wav exactly once`, calls);
             const ticks = new Set(taps[i].compares.filter(row => row.tick > start && row.tick <= start + 120)
                 .map(row => row.tick));
@@ -84,6 +91,7 @@ export async function run({ launch, log, expect }) {
         }
         expect(!verdict.crossMismatches.length, 'AC-10: both pages computed equal hashes', verdict.crossMismatches);
     } finally {
+        for (const watcher of watchers) watcher.stop();
         const saved = await closeLanPair(holder.pair, NAME, { markAt, endAt: Date.now(), log });
         for (const file of saved) log(`  recording: ${file}`);
     }

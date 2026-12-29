@@ -18,7 +18,7 @@ export const HudChat: React.FC<HudChatProps & {
     if (!messageList.isComposing)
         return null;
     const forceColor = localPlayer?.color.asHexString() ?? "white";
-    return (<ChatInput chatHistory={chatHistory} channels={[RECIPIENT_ALL, RECIPIENT_TEAM]} className="game-chat-input" forceColor={forceColor} noCycleHint={true} submitEmpty={true} strings={strings} onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
+    return (<ChatInput channelsOnly chatHistory={chatHistory} channels={[RECIPIENT_ALL, RECIPIENT_TEAM]} className="game-chat-input" forceColor={forceColor} noCycleHint={true} submitEmpty={true} strings={strings} onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
             if (e.key === "Escape")
                 e.preventDefault();
             e.stopPropagation();

@@ -1,20 +1,22 @@
 import { ChatRecipientType } from '@/network/chat/ChatMessage';
 import { RECIPIENT_ALL, RECIPIENT_TEAM } from '@/network/gservConfig';
+import type { WorldInteraction } from './worldInteraction/WorldInteraction';
 export class ChatTypingHandler {
     private isTyping = false;
-    constructor(private keyboardHandler: any, private arrowScrollHandler: any, private messageList: any, private chatHistory: any) { }
+    constructor(private world: Pick<WorldInteraction, 'keyboardHandler' | 'arrowScrollHandler' | 'releaseHeldKeys'>, private messageList: any, private chatHistory: any) { }
     startTyping(): void {
         if (!this.isTyping) {
-            this.keyboardHandler.pause();
-            this.arrowScrollHandler.pause();
+            this.world.releaseHeldKeys();
+            this.world.keyboardHandler.pause();
+            this.world.arrowScrollHandler.pause();
             this.messageList.openEditLine();
             this.isTyping = true;
         }
     }
     endTyping(): void {
         if (this.isTyping) {
-            this.keyboardHandler.unpause();
-            this.arrowScrollHandler.unpause();
+            this.world.keyboardHandler.unpause();
+            this.world.arrowScrollHandler.unpause();
             this.messageList.closeEditLine();
             this.isTyping = false;
         }
@@ -34,8 +36,8 @@ export class ChatTypingHandler {
     handleKeyUp(event: KeyboardEvent): void {
     }
     dispose(): void {
-        this.keyboardHandler.unpause();
-        this.arrowScrollHandler.unpause();
+        this.world.keyboardHandler.unpause();
+        this.world.arrowScrollHandler.unpause();
         this.messageList.closeEditLine();
     }
 }

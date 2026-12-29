@@ -4,6 +4,7 @@ import { ChatRecipientType } from '@/network/chat/ChatMessage';
 import { ChatMessageFormat } from '@/gui/chat/ChatMessageFormat';
 import { ChatInput } from '@/gui/component/ChatInput';
 interface ChatProps {
+    channelsOnly?: boolean;
     messages: any[];
     tooltips?: {
         output?: string;
@@ -62,7 +63,7 @@ export class Chat extends Component<ChatProps> {
           {messages.map((message, index) => this.renderMessage(message, index))}
         </div>
         <div className="new-message-wrapper">
-          <ChatInput ref={el => { this.textBox = el; }} chatHistory={chatHistory} channels={channels} className="new-message" tooltip={tooltips?.input} strings={strings} onSubmit={this.props.onSendMessage} onCancel={this.props.onCancelMessage}/>
+          <ChatInput channelsOnly={this.props.channelsOnly} ref={el => { this.textBox = el; }} chatHistory={chatHistory} channels={channels} className="new-message" tooltip={tooltips?.input} strings={strings} onSubmit={this.props.onSendMessage} onCancel={this.props.onCancelMessage}/>
           <button className="icon-button send-message-button" data-r-tooltip={tooltips?.button} onClick={() => this.textBox?.send()}/>
         </div>
       </div>);

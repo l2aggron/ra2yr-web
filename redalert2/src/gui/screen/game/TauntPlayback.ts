@@ -13,13 +13,13 @@ export class TauntPlayback {
         ['Alliance', 'ko'],
         ['YuriCountry', 'yu'],
     ]);
-    private generation = 0;
+    private readonly pending: { play?: () => void }[] = [];
     private current?: { stop(): void };
 
     constructor(private audioSystem: any, private taunts: any) {}
 
     stop(): void {
-        this.generation++;
+        this.pending.length = 0;
         this.current?.stop();
         this.current = undefined;
     }
@@ -27,18 +27,34 @@ export class TauntPlayback {
     async playTaunt(player: { name: string; country?: { name: string } }, tauntNumber: number): Promise<void> {
         if (!player.country) return;
         const fileName = this.getTauntFileName(player.country.name, tauntNumber);
-        const generation = ++this.generation;
+        const request: { play?: () => void } = {};
+        this.pending.push(request);
         try {
             const file = await this.taunts.get(fileName);
             if (!file) {
                 console.warn(`Taunt file "${fileName}" not found.`);
-                return;
+            } else {
+                request.play = () => {
+                    try {
+                        this.current?.stop();
+                        this.current = this.audioSystem.playWavFile(file, ChannelType.Voice);
+                    } catch (error) {
+                        console.warn(`Cannot play taunt "${fileName}".`, error);
+                    }
+                };
             }
-            if (generation !== this.generation) return;
-            this.current?.stop();
-            this.current = this.audioSystem.playWavFile(file, ChannelType.Voice);
         } catch (error) {
-            console.warn(`Cannot play taunt "${fileName}".`, error);
+            console.warn(`Cannot load taunt "${fileName}".`, error);
+        }
+        const index = this.pending.indexOf(request);
+        if (index < 0) return;
+        // A valid file supersedes older loads. A miss only removes its own request.
+        if (request.play) this.pending.splice(0, index);
+        else this.pending.splice(index, 1);
+        const play = this.pending.at(-1)?.play;
+        if (play) {
+            this.pending.length = 0;
+            play();
         }
     }
 

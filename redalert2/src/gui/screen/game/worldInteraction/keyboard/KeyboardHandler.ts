@@ -5,6 +5,7 @@ export class KeyboardHandler {
     private keyBinds: any;
     private devMode: boolean;
     private commands: Map<string, any>;
+    private readonly held = new Set<KeyCommand>();
     inputLocked = false;
     private allowed(commandType: string): boolean {
         return !this.isPaused && (!this.inputLocked || commandType === KeyCommandType.Options);
@@ -22,6 +23,7 @@ export class KeyboardHandler {
         this.commands.set(commandType, command);
     }
     unregisterCommand(commandType: string): void {
+        this.held.delete(this.commands.get(commandType));
         this.commands.delete(commandType);
     }
     executeCommand(commandType: string): void {
@@ -59,6 +61,7 @@ export class KeyboardHandler {
                         command();
                     }
                     else if (command.triggerMode !== TriggerMode.KeyUp) {
+                        if (command.triggerMode === TriggerMode.KeyDownUp) this.held.add(command);
                         command.execute(false);
                     }
                 }
@@ -80,7 +83,7 @@ export class KeyboardHandler {
                 if (command &&
                     typeof command !== "function" &&
                     (command.triggerMode === TriggerMode.KeyUp ||
-                        command.triggerMode === TriggerMode.KeyDownUp)) {
+                        (command.triggerMode === TriggerMode.KeyDownUp && this.held.delete(command)))) {
                     command.execute(true);
                 }
             }
@@ -103,6 +106,12 @@ export class KeyboardHandler {
             }
         }
     }
+    releaseHeldKeys(): void {
+        for (const command of this.held) {
+            this.held.delete(command);
+            command.execute(true);
+        }
+    }
     pause(): void {
         this.isPaused = true;
     }
@@ -110,6 +119,7 @@ export class KeyboardHandler {
         this.isPaused = false;
     }
     dispose(): void {
+        this.held.clear();
         this.commands.clear();
     }
 }

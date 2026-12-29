@@ -51,7 +51,7 @@ export class ChatNetHandler {
         const message = { from, to, text, time: new Date() };
         const color = this.game.getPlayerByName(from).color.asHexString();
         if (!team) this.replayRecorder?.recordChatMessage(this.game.currentTick, from, text);
-        this.messageList.addChatMessage(this.chatMessageFormat.formatPrefixPlain(message), text, color, own);
+        this.messageList.addChatMessage(this.chatMessageFormat.formatPrefixPlain(message), text, color);
         if (!own) this.playIncomingMessage();
         this.chatHistory.addChatMessage(message);
     };
@@ -61,17 +61,19 @@ export class ChatNetHandler {
         const team = recipient.name === RECIPIENT_TEAM;
         if (!team && recipient.name !== RECIPIENT_ALL) return;
         const local = this.localPlayer;
-        const humans = this.game.getNonNeutralPlayers().filter(p => !p.isAi && p.name !== local.name);
+        const others = this.game.getNonNeutralPlayers().filter(p => p.name !== local.name);
         const allies = team ? this.game.alliances.getAllies(local) : undefined;
         const recipients = new Set<string>();
-        for (const player of humans) {
+        for (const player of others) {
+            if (player.isAi) continue;
             if (allies && !allies.includes(player)) continue;
             if (!local.defeated && this.mutedPlayers.has(player.name)) continue;
             recipients.add(player.name);
         }
-        if (local.defeated && recipients.size !== humans.length) {
-            this.messageList.addSystemMessage(this.strings.get('TXT_OBSERVER_CANT_SEND'), local);
-            return;
+        if (local.defeated && allies && others.some(player => !allies.includes(player))) {
+            this.messageList.addSystemMessage(this.strings.get('TXT_OBSERVER_CANT_SEND'), local, undefined, true);
+            // Retail sends to nobody but still shows the player's own line (asm:620005).
+            recipients.clear();
         }
         this.handleMessage({ from: local.name, text, team });
         this.session.sendChat(text, team, recipients);

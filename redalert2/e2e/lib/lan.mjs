@@ -21,7 +21,7 @@
 // of lan-forced-desync).
 import path from 'node:path';
 import { startSignallingServer } from '../../signalling/dev-server.ts';
-import { click, closeContext, KEEP_RUNNING_ARGS, saveVideo, screenArea, setLobbyMap, toMenu, uiText } from './browser.mjs';
+import { click, closeContext, KEEP_RUNNING_ARGS, NO_WEBGL, saveVideo, screenArea, setLobbyMap, toMenu, uiText } from './browser.mjs';
 import { config } from './config.mjs';
 import { EventType, GameSpeed } from './game.mjs';
 import { StorageKey } from '../../src/LocalPrefs.ts';
@@ -65,14 +65,27 @@ export async function openLanPair(launch, log, holder = {}, { prepare, third = f
     pair.guest = await open('guest', LAN_PROFILES[1], [width, 0]);
     if (third) pair.third = await open('third', LAN_PROFILES_3[2], [2 * width, 0]);
     log(`  windows ${window} side by side${area ? ` on ${area.width}x${area.height} at ${area.x},${area.y}` : ''}`);
-    await Promise.all(sidesOf(pair).map(async (side) => {
+    const boot = async (side) => {
         // Before the app loads: the LAN screen reads the saved name when the menu builds it.
         // `launch` left the page on a same-origin page with a fresh localStorage.
         await side.page.evaluate(([key, name]) => localStorage.setItem(key, name), [StorageKey.LanPlayerName, side.name]);
         // `prepare(page, role)`: a hook for what must be in place before the app loads, e.g. a `page.route` on config.ini.
         await prepare?.(side.page, side.role);
         await toMenu(side.page);
-    }));
+    };
+    const roles = Object.keys(pair);
+    const boots = await Promise.allSettled(roles.map((role) => boot(pair[role])));
+    // One at a time, unlike the first boots: two starting at once is when Chromium gives no WebGL.
+    for (const [index, role] of roles.entries()) {
+        let error = boots[index].reason;
+        for (let attempt = 1; error && attempt <= 3 && NO_WEBGL.test(String(error)); attempt++) {
+            log(`  (the ${role}'s browser has no WebGL; booting it once more, ${attempt} of 3)`);
+            await closeContext(pair[role].context, { log });
+            pair[role] = await open(role, pair[role].profile, [index * width, 0]);
+            error = await boot(pair[role]).then(() => undefined, (reason) => reason);
+        }
+        if (error) throw error;
+    }
     return pair;
 }
 

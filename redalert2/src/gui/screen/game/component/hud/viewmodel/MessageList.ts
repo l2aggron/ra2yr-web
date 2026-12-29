@@ -187,14 +187,14 @@ export class MessageList {
         color: {
             asHexString: () => string;
         };
-    }, timeoutTicks?: number) {
+    }, timeoutTicks?: number, silent = false) {
         const color = typeof colorOrPlayer === "string"
             ? colorOrPlayer
             : colorOrPlayer.color.asHexString();
-        this.add(undefined, text, color, false, timeoutTicks);
+        this.add(undefined, text, color, silent, timeoutTicks);
     }
-    addChatMessage(prefix: string, text: string, color: string, silent = false) {
-        this.add(prefix, text, color, silent);
+    addChatMessage(prefix: string, text: string, color: string) {
+        this.add(prefix, text, color, false);
     }
     private add(prefix: string | undefined, text: string, color: string, silent: boolean, timeoutTicks: number = this.defaultTimeoutTicks) {
         const prefixPart = prefix === undefined ? "" : prefix + " ";
