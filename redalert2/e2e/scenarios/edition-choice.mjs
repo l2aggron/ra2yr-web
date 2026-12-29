@@ -4,7 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { pageUrl } from '../lib/config.mjs';
 import { profileDir } from '../lib/profileStore.mjs';
-import { atMenu, click, dismissAudioPrompt, uiText, waitForShell } from '../lib/browser.mjs';
+import { atMenu, click, dismissAudioPrompt, retryNoWebgl, uiText, waitForShell } from '../lib/browser.mjs';
 import { StorageKey } from '../../src/LocalPrefs.ts';
 import { GameResSource } from '../../src/engine/gameRes/GameResSource.ts';
 
@@ -34,7 +34,7 @@ export async function run({launch, config, expect, log}) {
     const timeout = config.bootTimeoutMs;
     const desktop = {width: 1024, height: 768};
     const url = pageUrl('?shell=1&movies=0');
-    for (const older of [false, true]) {
+    for (const older of [false, true]) await retryNoWebgl(async () => {
         const profile = 'edition-choice-test-' + randomUUID();
         let context;
         try {
@@ -75,7 +75,7 @@ export async function run({launch, config, expect, log}) {
                 await page.evaluate(([key, value]) => localStorage.setItem(key, value),
                     [StorageKey.GameRes, String(GameResSource.Local)]);
                 await menu('yr', () => page.goto(url), 'migration', 'AC-33 Earlier profile opens Yuri’s Revenge');
-                continue;
+                return;
             }
 
             await page.goto(url);
@@ -132,5 +132,5 @@ export async function run({launch, config, expect, log}) {
                 await fs.rm(profileDir(profile), {recursive: true, force: true, maxRetries: 10, retryDelay: 250});
             }
         }
-    }
+    });
 }
