@@ -149,6 +149,13 @@ html:-moz-full-screen body {
     height: 570px;
 }
 
+/* Blended, not opaque. Chromium drops the canvas beside an opaque video, and
+   the hint bar under the menu picture was black (measured 2026-12-29).
+   0.999 rounds up to opaque and does not help. */
+#ra2web-root .video-wrapper video {
+    opacity: 0.996;
+}
+
 #ra2web-root .video-wrapper .logo {
     position: absolute;
     left: 325px;
