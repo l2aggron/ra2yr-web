@@ -109,7 +109,9 @@ export class GameResImporter {
                 return file;
             };
             const required = paths.filter(path => requiredFiles(classic).includes(path.toLowerCase()));
-            const optional = paths.filter(path => optionalFile(path, classic) || isTaunt(path));
+            // Entries are unpacked into one flat folder: of several with the same name the last one counts.
+            const optional = [...new Map(paths.filter(path => optionalFile(path, classic) || isTaunt(path))
+                .map(path => [path.split(/[/\\]/).pop()!.toLowerCase(), path])).values()];
             // ceiling: a later corrupt entry can leave earlier verified files in storage.
             for (const path of required) {
                 onProgress(S.get("ts:import_extracting", path));
@@ -124,6 +126,7 @@ export class GameResImporter {
             const together = optional.length > 0 && extract(optional);
             for (const path of optional) {
                 // One damaged entry fails the shared call. Then each file is tried alone and the damaged one is skipped.
+                // ceiling: in a solid 7z this is one pass over the archive per file; read the bad names from 7z's output if it matters.
                 if (!together) {
                     onProgress(S.get("ts:import_extracting", path));
                     if (!extract([path])) continue;

@@ -148,6 +148,9 @@ export async function run({launch, config, expect, log}) {
             const sizes = {};
             for (const name of required) sizes[name] = (await fs.stat(path.join(dir, name))).size;
             report('staged ' + required.length + ' required files ' + JSON.stringify(sizes));
+            const small = (await fs.readdir(dir, {recursive: true})).map(name => name.replaceAll('\\', '/').toLowerCase())
+                .filter(name => /^taunts\/.+\.wav$/.test(name) || /^maps(?:md)?\d\d\.mix$/.test(name)).sort();
+            if (!small.some(name => name.startsWith('taunts/'))) throw Error('No taunts in ' + config.gameresDir);
             const tracks = await expectedTracks(dir, classic, report);
             if (classic) await pack(dir, bad, required.filter(name => name !== 'ra2.mix'), report);
             await pack(dir, archive, await fs.readdir(dir), report);
@@ -210,6 +213,16 @@ export async function run({launch, config, expect, log}) {
             }, required);
             report('AC-3 stored ' + Object.keys(stored).length + ' required files ' + JSON.stringify(stored));
             for (const name of required) expect(stored[name] === sizes[name], 'AC-3 ' + name, {stored, sizes});
+            const storedSmall = await page.evaluate(async () => {
+                const root = await navigator.storage.getDirectory();
+                const names = [];
+                for await (const name of root.keys()) if (/^maps(?:md)?\d\d\.mix$/i.test(name)) names.push(name.toLowerCase());
+                const taunts = await root.getDirectoryHandle('taunts').catch(() => null); // Absent: the list below then differs.
+                if (taunts) for await (const name of taunts.keys()) names.push('taunts/' + name.toLowerCase());
+                return names.sort();
+            });
+            report('AC-3 stored ' + storedSmall.length + '/' + small.length + ' taunts and map archives');
+            expect(JSON.stringify(storedSmall) === JSON.stringify(small), 'AC-3 taunts and map archives', {storedSmall, small});
             await checkMusic(page, tracks, expect, report);
             await checkVideo(page, mediaNames(classic).menuVideoFileName, expect, report);
         } finally {

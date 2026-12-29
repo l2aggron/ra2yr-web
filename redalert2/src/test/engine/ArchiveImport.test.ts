@@ -26,7 +26,9 @@ mock.module("7z-wasm", () => ({ default: async ({ print, quit }: any) => {
     };
 } }));
 const stored: string[] = [];
-const install = await import("@/engine/gameRes/installFolder");
+// Copies: mock.module replaces the exports of the loaded modules too.
+const install = { ...await import("@/engine/gameRes/installFolder") };
+const media = { ...await import("@/engine/gameRes/importMedia") };
 mock.module("@/engine/gameRes/installFolder", () => ({
     ...install,
     validMix: async () => true,
@@ -37,7 +39,11 @@ mock.module("@/engine/gameRes/importMedia", () => ({ importMedia: async () => ({
 const { GameResImporter } = await import("@/engine/gameRes/GameResImporter");
 
 const before = Engine.getActiveEngine();
-afterAll(() => Engine.setActiveEngine(before));
+afterAll(() => {
+    Engine.setActiveEngine(before);
+    mock.module("@/engine/gameRes/installFolder", () => install);
+    mock.module("@/engine/gameRes/importMedia", () => media);
+});
 beforeEach(() => {
     Engine.setActiveEngine(EngineType.RedAlert2);
     entries = ["RA2.MIX", "language.mix", "multi.mix", "Maps01.mix", "Taunts\\a.wav", "Taunts\\b.wav", "readme.txt"];
@@ -59,6 +65,13 @@ test("AC-8 a damaged small file is skipped and the others stay", async () => {
     damaged = ["Taunts\\a.wav"];
     await run();
     expect(stored).toEqual(["ra2.mix", "language.mix", "multi.mix", "maps01.mix", "taunts/b.wav"]);
+});
+
+test("AC-9 of two small files with the same name the last one is stored", async () => {
+    entries.push("Maps01.mix", "taunts/a.wav");
+    await run();
+    expect(stored).toEqual(["ra2.mix", "language.mix", "multi.mix", "maps01.mix", "taunts/a.wav", "taunts/b.wav"]);
+    expect(calls.at(-1)).toEqual(["Maps01.mix", "taunts/a.wav", "Taunts\\b.wav"]);
 });
 
 test("a damaged required file stops the import", async () => {
