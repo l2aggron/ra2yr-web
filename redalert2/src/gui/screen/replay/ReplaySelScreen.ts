@@ -10,7 +10,7 @@ import { ResourceLoader } from '@/engine/ResourceLoader';
 import { StorageQuotaError } from '@/data/vfs/StorageQuotaError';
 import { Task } from '@puzzl/core/lib/async/Task';
 import { Parser } from '@/network/gameopt/Parser';
-import { GameSpeed } from '@/game/GameSpeed';
+import { replayDurationSeconds } from '@/game/GameSpeed';
 import { ReplayExistsError } from '@/gui/replay/ReplayExistsError';
 import { MainMenuScreen } from '@/gui/screen/mainMenu/MainMenuScreen';
 import { OperationCanceledError } from '@puzzl/core/lib/async/cancellation';
@@ -70,6 +70,7 @@ interface RootController {
     goToScreen(screenType: ScreenType, params?: any): void;
 }
 interface GameOpts {
+    gameSpeed: number;
     mapName: string;
     mapTitle?: string;
     mapDigest: string;
@@ -434,7 +435,8 @@ export class ReplaySelScreen extends MainMenuScreen {
                 replayInstance.unserialize(content, replay);
                 cancellationToken.throwIfCancelled();
                 gameOpts = replayInstance.gameOpts;
-                durationSeconds = Math.floor(replayInstance.endTick / GameSpeed.BASE_TICKS_PER_SECOND);
+                // ceiling: the speed the match started at; a later change of speed is not in the replay file.
+                durationSeconds = replayDurationSeconds(replayInstance.endTick, gameOpts.gameSpeed);
             }
             else {
                 try {

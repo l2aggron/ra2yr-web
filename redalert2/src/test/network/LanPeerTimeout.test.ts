@@ -337,6 +337,12 @@ describe('peer timeout: the connection-info dialog', () => {
         ]);
         expect(peerTimeout.LAN_PEER_TIMEOUT_MILLIS).toBe(PEER_TIMEOUT_MILLIS);
         expect(peerTimeout.LAN_LAG_DIALOG_MILLIS).toBe(LAG_DIALOG_MILLIS);
+        // The dialog draws a missing ping as the worst bar, so a measured one has to arrive.
+        const rows: any[] = [];
+        const source = new peerTimeout.LanConInfoSource(peers, () => ({ snapshot, waitState, roundTrips: { pa: 0, pb: 80, pc: 30 } }));
+        source.onLoadInfo.subscribe((data) => rows.push(...data));
+        source.requestLoadInfo();
+        expect(rows.map(({ ping }) => ping)).toEqual([0, 80, undefined, undefined]);
         // Past the timeout the allowance does not go negative.
         expect(peerTimeout.buildLanConInfos(peers.slice(0, 2), snapshot, { ...waitState, waitedMillis: 70000 })[1].lagAllowanceMillis).toBe(0);
     });

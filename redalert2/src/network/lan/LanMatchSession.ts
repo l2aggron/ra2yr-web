@@ -32,6 +32,7 @@ interface LanMatchTransportMessage {
 export interface LanMatchTransport {
     getSelf(): LanMatchPeerIdentity;
     getSnapshot(): LanMatchTransportSnapshot;
+    getRoundTripMillisByPeer?(): Record<string, number>;
     /** Absent on legacy broadcast-only test transports. */
     sendAppMessage?(peerId: string, payload: unknown): void;
     broadcastAppMessage(payload: unknown, excludedPeerId?: string): void;
@@ -276,6 +277,11 @@ export class LanMatchSession {
     getHumanAssignment(peerId: string): LanHumanAssignment | undefined {
         const assignment = this.assignmentByPeerId.get(peerId);
         return assignment ? { ...assignment } : undefined;
+    }
+
+    /** Average round trip per peer in ms, 0 for this machine; a peer with no measured link is absent. */
+    getRoundTripMillisByPeer(): Record<string, number> {
+        return { ...this.transport.getRoundTripMillisByPeer?.(), [this.transport.getSelf().id]: 0 };
     }
 
     getSnapshot(): LanMatchSnapshotState {

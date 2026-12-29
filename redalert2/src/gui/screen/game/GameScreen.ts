@@ -867,7 +867,7 @@ export class GameScreen extends RootScreen {
                 return;
             }
             const peers = lanMatchSession.getLaunchDescriptor().humanAssignments.map(({ peerId, name }) => ({ peerId, name }));
-            conInfoSource = new LanConInfoSource(peers, () => ({ snapshot: lanMatchSession.getSnapshot(), waitState: lanMatchSession.getWaitState() }));
+            conInfoSource = new LanConInfoSource(peers, () => ({ snapshot: lanMatchSession.getSnapshot(), waitState: lanMatchSession.getWaitState(), roundTrips: lanMatchSession.getRoundTripMillisByPeer() }));
             // A LAN match has no chat transport in game: the dialog's chat box logs what it would send.
             const lanChatNetHandler = {
                 submitMessage: (message: string, recipient: any) => {

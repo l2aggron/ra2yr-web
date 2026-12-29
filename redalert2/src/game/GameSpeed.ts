@@ -14,3 +14,8 @@ export class GameSpeed {
         return ticksPerSecond / GameSpeed.BASE_TICKS_PER_SECOND;
     }
 }
+
+/** How long a match of `endTick` ticks lasted at the lobby's speed setting. */
+export function replayDurationSeconds(endTick: number, gameSpeed: number): number {
+    return Math.floor(endTick / (GameSpeed.computeGameSpeed(gameSpeed) * GameSpeed.BASE_TICKS_PER_SECOND));
+}

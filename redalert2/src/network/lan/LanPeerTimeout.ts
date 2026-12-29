@@ -52,7 +52,8 @@ interface LanConInfoSnapshot {
 export function buildLanConInfos(
     peers: ReadonlyArray<{ peerId: string; name: string }>,
     snapshot: LanConInfoSnapshot,
-    waitState: LanWaitState | undefined
+    waitState: LanWaitState | undefined,
+    roundTrips: Readonly<Record<string, number>> = {}
 ): LanConInfo[] {
     const active = new Set(snapshot.activePeerIds);
     const suspected = new Set(snapshot.suspectedDropPeerIds);
@@ -66,9 +67,10 @@ export function buildLanConInfos(
                 name,
                 status: LanConnectionStatus.Lagging,
                 lagAllowanceMillis: Math.max(0, LAN_PEER_TIMEOUT_MILLIS - waitState.waitedMillis),
+                ping: roundTrips[peerId],
             };
         }
-        return { name, status: LanConnectionStatus.Connected, lagAllowanceMillis: LAN_PEER_TIMEOUT_MILLIS };
+        return { name, status: LanConnectionStatus.Connected, lagAllowanceMillis: LAN_PEER_TIMEOUT_MILLIS, ping: roundTrips[peerId] };
     });
 }
 
@@ -92,7 +94,7 @@ export class LanConInfoSource {
 
     constructor(
         private readonly peers: ReadonlyArray<{ peerId: string; name: string }>,
-        private readonly readState: () => { snapshot: LanConInfoSnapshot; waitState: LanWaitState | undefined }
+        private readonly readState: () => { snapshot: LanConInfoSnapshot; waitState: LanWaitState | undefined; roundTrips?: Record<string, number> }
     ) {}
 
     isOpen(): boolean {
@@ -103,8 +105,8 @@ export class LanConInfoSource {
         if (!this.open) {
             return;
         }
-        const { snapshot, waitState } = this.readState();
-        const infos = buildLanConInfos(this.peers, snapshot, waitState);
+        const { snapshot, waitState, roundTrips } = this.readState();
+        const infos = buildLanConInfos(this.peers, snapshot, waitState, roundTrips);
         this.listeners.forEach((listener) => listener(infos));
     }
 
