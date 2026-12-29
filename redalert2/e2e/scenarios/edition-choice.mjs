@@ -56,7 +56,7 @@ export async function run({launch, config, expect, log}) {
                 await page.screenshot({path: path.join(config.outDir, 'edition-choice-' + name + '.png')});
                 await page.locator('#choice-caption').evaluate(node => node.remove());
             }
-            async function menu(edition, action, name, caption) {
+            async function menu(edition, action, name, caption, saved = edition) {
                 const csf = edition === 'ra2' ? 'general.csf' : 'generalmd.csf';
                 await Promise.all([
                     page.waitForEvent('console', {timeout, predicate: msg => msg.text().includes('CSF file "' + csf + '" loaded.')}),
@@ -66,7 +66,7 @@ export async function run({launch, config, expect, log}) {
                 await dismissAudioPrompt(page);
                 await atMenu(page, timeout);
                 const stored = await page.evaluate(key => localStorage.getItem(key), StorageKey.Edition);
-                expect(stored === edition && !await chooser.isVisible() && !await browse.isVisible(),
+                expect(stored === saved && !await chooser.isVisible() && !await browse.isVisible(),
                     caption, {stored, csf, ui: await uiText(page)});
                 await shot(name, caption);
             }
@@ -127,6 +127,11 @@ export async function run({launch, config, expect, log}) {
                 'AC-35 Opening the chooser keeps the current edition');
             await shot('back', 'AC-35 Choose another game from the folder dialog');
             await menu('ra2', () => classic.click(), 'recovered', 'AC-35 Return to Red Alert 2 without importing');
+            await page.evaluate(keys => keys.forEach(key => localStorage.removeItem(key)), [StorageKey.Edition, StorageKey.GameRes]);
+            await menu('ra2', () => page.goto(url + '&edition=ra2'), 'link', 'AC-38 A link opens Red Alert 2 and stores no choice', null);
+            await page.goto(url);
+            await classic.waitFor({timeout});
+            log('AC-32 a profile opened only through a link is still asked');
             log('Edition round trip and folder recovery complete');
         } finally {
             try {

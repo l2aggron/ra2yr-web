@@ -682,7 +682,8 @@ export class Application {
                 if (configToPersist.isCdn()) {
                     this.localPrefs.removeItem(StorageKey.GameRes);
                 }
-                else {
+                else if (this.hadGameBeforeSeed || this.localPrefs.getItem(StorageKey.Edition) !== undefined) {
+                    // A profile opened only through ?edition= stays unmarked, or the next plain launch would skip the question.
                     this.localPrefs.setItem(StorageKey.GameRes, configToPersist.serialize());
                 }
                 gameResConfig = configToPersist;

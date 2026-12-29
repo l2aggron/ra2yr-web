@@ -166,8 +166,8 @@ export function isNativeShell(): boolean {
 
 /**
  * First-launch bootstrap for the native shell: copies the bundled, pre-imported
- * game resources (served by the shell at /gameres/) into origin-private storage,
- * then marks the import as complete exactly like GameResImporter would.
+ * game resources (served by the shell at /gameres/) into origin-private storage.
+ * GameRes.init then finds the files and marks the import as complete.
  *
  * Also runs on the desktop dev server, which mounts the same /gameres/ tree:
  * the launcher opens the plain URL, not `?shell=1`, so gating this on the shell
