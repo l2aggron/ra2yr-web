@@ -94,7 +94,7 @@ export class LanConInfoSource {
 
     constructor(
         private readonly peers: ReadonlyArray<{ peerId: string; name: string }>,
-        private readonly readState: () => { snapshot: LanConInfoSnapshot; waitState: LanWaitState | undefined; roundTrips?: Record<string, number> }
+        private readonly readState: () => { snapshot: LanConInfoSnapshot; waitState: LanWaitState | undefined; roundTrips: Record<string, number> }
     ) {}
 
     isOpen(): boolean {

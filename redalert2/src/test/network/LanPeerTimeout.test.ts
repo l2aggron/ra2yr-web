@@ -343,6 +343,10 @@ describe('peer timeout: the connection-info dialog', () => {
         source.onLoadInfo.subscribe((data) => rows.push(...data));
         source.requestLoadInfo();
         expect(rows.map(({ ping }) => ping)).toEqual([0, 80, undefined, undefined]);
+        // The session adds this machine to what the transport measured.
+        const { LanMatchSession } = await import('@/network/lan/LanMatchSession');
+        const transport = { getSelf: () => ({ id: 'pa' }), getRoundTripMillisByPeer: () => ({ pb: 80 }) };
+        expect(LanMatchSession.prototype.getRoundTripMillisByPeer.call({ transport } as any)).toEqual({ pb: 80, pa: 0 });
         // Past the timeout the allowance does not go negative.
         expect(peerTimeout.buildLanConInfos(peers.slice(0, 2), snapshot, { ...waitState, waitedMillis: 70000 })[1].lagAllowanceMillis).toBe(0);
     });

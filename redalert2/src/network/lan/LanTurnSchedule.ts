@@ -1,4 +1,4 @@
-import { GameSpeed } from '@/game/GameSpeed';
+import { ticksPerSecondOfGameSpeed } from '@/game/GameSpeed';
 
 // The LAN lockstep turn schedule (yr-port 8.3b, task input-delay): turns are
 // `turnTicks` long, and the actions a peer dequeues on boundary tick T run on
@@ -28,11 +28,6 @@ const INPUT_DELAY_CEILING_TICKS = 250;
 
 function roundUpTo(value: number, step: number): number {
     return step * Math.ceil(value / step);
-}
-
-/** Ticks per second of a lobby game speed (0..6), as the match runs it. */
-export function ticksPerSecondOfGameSpeed(gameSpeed: number): number {
-    return GameSpeed.computeGameSpeed(gameSpeed) * GameSpeed.BASE_TICKS_PER_SECOND;
 }
 
 /**

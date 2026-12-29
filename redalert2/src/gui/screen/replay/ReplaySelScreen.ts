@@ -435,7 +435,7 @@ export class ReplaySelScreen extends MainMenuScreen {
                 replayInstance.unserialize(content, replay);
                 cancellationToken.throwIfCancelled();
                 gameOpts = replayInstance.gameOpts;
-                // ceiling: the speed the match started at; a later change of speed is not in the replay file.
+                // ceiling: one speed for the whole match. A campaign can change it on the way, and the file then holds the last one.
                 durationSeconds = replayDurationSeconds(replayInstance.endTick, gameOpts.gameSpeed);
             }
             else {
