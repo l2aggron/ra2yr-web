@@ -28,16 +28,16 @@ across 35 files.
 
 ## GPT-5.6 Sol
 
-The skirmish AI up to 0.7.1, which is no longer in the tree.
+The skirmish AI up to 0.7.1. Since 0.8.0 it is the separate opponent Supalosa in the lobby.
 
 Supalosa's Chrono Divide bot was the starting point, and the model extended it: the
 retail `aimd.ini` as the attack-team library, a superweapon officer, and personality
 and doctrine rolls for each match. Some of that logic came from EA's open-sourced Red
-Alert 1. All of it was removed in 0.8.0. The git history still contains it.
+Alert 1.
 
 ## The computer opponents since 0.8.0
 
-The code that replaced the bot was also written with AI. OpenAI's Codex wrote most of
+The code of the Easy, Normal and Brutal seats was also written with AI. OpenAI's Codex wrote most of
 it from plans made in Claude Code. The rules come from a decompile of the retail
 `gamemd.exe`, and part of the result was compared with retail's own code running on the
 same map and seed.

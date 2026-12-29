@@ -295,7 +295,7 @@ seeding and all — start the launcher in shell mode: `./scripts/play.sh shell`
 | `redalert2/src/shell/` | Shell integration: first-launch asset seeding, shell detection, debug log pipe |
 | `redalert2/src/game/house/` | The computer house: base plan, building sites, defences, production, money, superweapons |
 | `redalert2/src/game/team/` | Attack teams: the retail `aimd.ini` triggers, team types and scripts |
-| `redalert2/src/game/ai/thirdpartbot/` | The Supalosa bot (`builtIn/`, **no licence declared**, see Licence), and the loader and sandbox for a custom bot that a player uploads |
+| `redalert2/src/game/ai/thirdpartbot/` | The Supalosa bot (`builtIn/`, MIT, see Licence), and the loader and sandbox for a custom bot that a player uploads |
 | `redalert2/src/gui/screen/mainMenu/loadGame/` | Mid-match save/load |
 | `ios/` | XcodeGen project: Swift shell, WKWebView, bundle scheme handler |
 | `scripts/setup.sh` | One-shot setup: deps + retail import + next steps |
@@ -346,12 +346,10 @@ licensor who says the rights are someone else's cannot make a GPL grant stick,
 so treat that grant as unverified rather than settled. This repository exists at
 Alexandru Ciucă's sufferance and comes down the day he asks.
 
-Two related gaps, stated rather than buried:
+Third-party parts:
 
 - The opponent named Supalosa derives from **Supalosa's Chrono Divide bot**, which
-  declares no licence at all (`"license": "UNLICENSED"` in both package manifests, no
-  LICENSE file). His README invites forks, but that is not a grant. Used
-  here pending an explicit licence from its author.
+  is under the MIT licence since 1 December 2026. Its text is in the notices file below.
 - Vendored third-party components and their notices are listed in
   [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
@@ -384,12 +382,12 @@ name all of it:
 - **The retail `aimd.ini`** — Westwood's own AI designers wrote the 132 task forces
   and 165 triggers that the computer houses use. The file is read from your install.
 - **[Supalosa's Chrono Divide bot](https://github.com/Supalosa/supalosa-chronodivide-bot)**
-  (**no licence declared** — see Licence) — the only skirmish opponent up to 0.7.1, and a
+  (MIT) — the only skirmish opponent up to 0.7.1, and a
   separate one in the lobby since then.
 - **[OpenRA](https://github.com/OpenRA/OpenRA)** (GPL-3.0) and EA's releases of
   [CnC_Red_Alert](https://github.com/electronicarts/CnC_Red_Alert) and
   [CnC_Generals_Zero_Hour](https://github.com/electronicarts/CnC_Generals_Zero_Hour) —
-  studied for the extensions to that bot, which were removed with it.
+  studied for the extensions to that bot.
 
 **The reference keepers**
 - **[ModEnc](https://modenc.renegadeprojects.com)** — the C&C modding

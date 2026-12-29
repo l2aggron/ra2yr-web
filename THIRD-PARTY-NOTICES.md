@@ -31,9 +31,41 @@ comes down.
 Derived from [Supalosa's Chrono Divide bot](https://github.com/Supalosa/supalosa-chronodivide-bot).
 Up to 0.7.1 it was the only skirmish AI. Since 0.8.0 it is a separate opponent in the lobby.
 
-**No licence is declared.** The repository contains no LICENSE file and both package
-manifests declare `"license": "UNLICENSED"`. The README invites forks, which signals
-intent but is not a grant. Used here pending an explicit licence.
+Licensed **MIT**, Copyright (c) 2022-2026 Supalosa and contributors. The author added the
+licence on 1 December 2026 (upstream commit `39b987b`). The bot source under that commit is
+the version this copy derives from. The changes made here are under this repository's
+GPL-3.0. The upstream licence file in full, with its scope note:
+
+> MIT License
+>
+> Copyright (c) 2022-2026 Supalosa and contributors
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all
+> copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+> SOFTWARE.
+>
+> Scope
+>
+> The MIT license above applies to this project's original software and
+> documentation. Third-party material is governed by its respective rights
+> holders' terms. This includes the Chrono Divide Game API, material from
+> the Chrono Divide API Playground, and Red Alert 2 game files. The game
+> archive and map files in the driver data directory are excluded from
+> this MIT grant.
 
 The Easy, Normal and Brutal opponents (`redalert2/src/game/house/**`,
 `redalert2/src/game/team/**`) were written for this repository and do not use that code.
@@ -62,8 +94,7 @@ Copyright © CubicleSoft. Dual-licensed **MIT or LGPL**.
 
 ## Designs studied, not copied
 
-Both were studied for the skirmish AI up to 0.7.1. The code that used them was removed
-with it.
+Both were studied for the extensions to the Supalosa opponent.
 
 - **[OpenRA](https://github.com/OpenRA/OpenRA)** (GPL-3.0) — squad-state designs
   (attack-or-flee evaluation, leader-based movement, air AA-safety), reimplemented
