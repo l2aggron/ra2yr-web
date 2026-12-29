@@ -7,6 +7,12 @@ import { DropPlayerAction } from '@/game/action/DropPlayerAction';
 import { AllianceStatus } from '@/game/Alliances';
 import { GameTurnManager } from '@/game/GameTurnManager';
 import { encode, restore } from '@/game/snapshot';
+import { Parser } from '@/network/gameopt/Parser';
+import { Serializer } from '@/network/gameopt/Serializer';
+import { Replay } from '@/network/gamestate/Replay';
+import { ReplayRecorder } from '@/network/gamestate/ReplayRecorder';
+import { ReplayTurnManager } from '@/network/gamestate/ReplayTurnManager';
+import { LanLockstepTurnManager } from '@/network/lan/LanLockstepTurnManager';
 import type { Player } from '@/game/Player';
 import type { Game } from '@/game/Game';
 
@@ -45,8 +51,8 @@ test('AC-9 disagreement applies fallback once', () => {
     const { game, first, best, prize, drop, choose } = match('strongest');
     drop();
     expect(best.credits).toBe(0);
-    choose(first, first);
-    choose(best, best);
+    choose(first, best);
+    choose(best, first);
     game.update();
     game.update();
     expect([prize.owner.name, best.credits, game.pendingDepartures.length]).toEqual([best.name, 50, 0]);
@@ -126,6 +132,47 @@ test('AC-14 suppress commands only for the waiting player', () => {
     const actions = [first, lost].map(player => ({ player, process: () => ran.push(player.name) }));
     new GameTurnManager(game, { dequeueAll: () => actions }).doGameTurn(0);
     expect(ran).toEqual([first.name]);
+});
+
+test('AC-14 the network turn and its replay ignore a leaver who gives orders and then disconnects', () => {
+    const live = match();
+    const { game, first, best, lost } = live;
+    const factoryFor = (of: Game) => {
+        const factory = new ActionFactory();
+        new ActionFactoryReg().register(factory, of, 'nobody');
+        return factory;
+    };
+    const ballot = Uint8Array.of(game.getPlayerNumber(lost), game.getPlayerNumber(first));
+    const turn = (peers: [Player, { id: ActionType; params: Uint8Array }[]][], dropPeerIds: string[] = []) => ({
+        batches: peers.map(([player, actions]) => ({ peerId: player.name, actionData: new Serializer().serializePlayerActions(actions) })),
+        dropPeerIds,
+    });
+    const none = new Uint8Array();
+    const turns = [
+        // ObserveGame destroys the army of its player when it runs.
+        turn([[lost, [{ id: ActionType.ResignGame, params: none }, { id: ActionType.ObserveGame, params: none }]]]),
+        turn([], [lost.name]),
+        turn([first, best].map(player => [player, [{ id: ActionType.LeaveVote, params: ballot }]])),
+    ];
+    const replay = new Replay();
+    const recorder = new ReplayRecorder(game, replay);
+    const manager = Object.assign(Object.create(LanLockstepTurnManager.prototype), {
+        game, actionFactory: factoryFor(game), parser: new Parser(),
+        matchSession: { getHumanAssignment: (name: string) => ({ name }) },
+    });
+    turns.forEach((resolved, tick) => {
+        recorder.recordActions(tick, manager.processResolvedTurn(tick, resolved));
+        game.update();
+    });
+    const outcome = ({ game, prize, first, best, lost }: typeof live) => [prize.isDestroyed, prize.owner.name, first.credits,
+        best.credits, lost.resigned, !!lost.dropped, game.pendingDepartures.length];
+    expect(outcome(live)).toEqual([false, first.name, 51, 50, true, false, 0]);
+
+    replay.finish(turns.length);
+    const copy = match();
+    const playback = new ReplayTurnManager(copy.game, replay, factoryFor(copy.game));
+    for (let i = 0; i < turns.length; i++) playback.doGameTurn(0);
+    expect(outcome(copy)).toEqual(outcome(live));
 });
 
 test('AC-15 simultaneous departures settle once each', () => {

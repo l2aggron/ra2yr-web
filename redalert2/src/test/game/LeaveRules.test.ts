@@ -60,6 +60,27 @@ test('AC-6 noBuild falls back to weakest', () => {
     expect(prize.owner.name).toBe(first.name);
 });
 
+for (const rule of ['weakest', 'noBuild'] as const) {
+    test('AC-3 AC-5 ' + rule + ' takes the cheaper ally, not the first', () => {
+        const { first, best, lost, spawn, drop } = fixedTeam(rule);
+        for (let i = 0; i < 3; i++) spawn('E1', first);
+        spawn('E1', best);
+        const prize = spawn('E1', lost);
+        drop();
+        expect(prize.owner.name).toBe(best.name);
+    });
+}
+
+test('AC-6 noBuild falls back to the cheaper ally, not the first', () => {
+    const { first, best, lost, spawn, drop } = fixedTeam('noBuild');
+    spawn('MTNK', first);
+    spawn('E1', first);
+    spawn('MTNK', best);
+    const prize = spawn('E1', lost);
+    drop();
+    expect(prize.owner.name).toBe(best.name);
+});
+
 test('AC-15 sequential drops pass on the current holdings once', () => {
     const { game, first, best, lost, spawn, drop } = fixedTeam('weakest');
     game.alliances.setAlliance(first, best, AllianceStatus.Formed);
