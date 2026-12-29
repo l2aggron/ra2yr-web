@@ -41,6 +41,8 @@ export function LeaveVotePanel({ rows, strings, onVote }: Props) {
             <div>{strings.get('GUI:LeaveArmy')} {row.name} ({row.seconds} {strings.get('GUI:LeaveSeconds')})</div>
             {row.allies.map(ally => <button key={ally.id} type="button" tabIndex={-1}
                 data-recipient={ally.id} disabled={row.choice !== undefined}
+                style={{ background: '#5a0000', color: 'yellow', border: '1px solid red', padding: '4px 10px', margin: '6px 6px 0 0',
+                    opacity: row.choice === undefined || row.choice === ally.id ? 1 : 0.5 }}
                 aria-pressed={row.choice === ally.id} onClick={() => onVote(row.player, ally.id)}>
                 {row.choice === ally.id && '✓ '}{ally.name}{ally.self && ' (' + strings.get('GUI:LeaveYou') + ')'}
             </button>)}
