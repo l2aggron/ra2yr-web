@@ -162,6 +162,7 @@ other people, and it would not exist without any of them.
 1. **[Chrono Divide](https://chronodivide.com)** by **Alexandru Ciucă**: the engine of Red Alert 2,
    rebuilt from scratch for the browser over many years. The simulation and the renderer here descend
    from that work.
+   The author of Chrono Divide has known about this fork since September 2026.
 2. **[RA2WEB](https://www.ra2web.com)**, the Chinese-language operation of Chrono Divide, which gave it
    a Chinese translation and a control panel for mobile devices.
 3. **[huangkaoya/redalert2](https://github.com/huangkaoya/redalert2)**, the version on React and

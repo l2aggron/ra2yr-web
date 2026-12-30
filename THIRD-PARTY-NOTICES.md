@@ -20,6 +20,7 @@ That repository descends from **Chrono Divide** by **Alexandru Ciucă**
 (<https://www.ra2web.com>). Chrono Divide's game client has never been
 open-sourced by its author, and huangkaoya's README states that all rights,
 including profit rights, belong to Chrono Divide's owner.
+The author of Chrono Divide has known about this fork since September 2026.
 
 That means the GPL-3.0 grant this repository relies on is **unverified**: a
 licensor who states the rights are someone else's cannot make it operative. This
