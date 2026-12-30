@@ -159,9 +159,9 @@ No iOS build is distributed: iOS code signing does not allow what GPL-3.0 § 6 a
 Nobody outside EA has the source of Red Alert 2. This project is the latest step in a chain of work by
 other people, and it would not exist without any of them.
 
-1. **[Chrono Divide](https://chronodivide.com)** by **Alexandru Ciucă**. He rebuilt the engine of
-   Red Alert 2 from scratch for the browser, over many years. The simulation and the renderer here
-   descend from his work.
+1. **[Chrono Divide](https://chronodivide.com)** by **Alexandru Ciucă**: the engine of Red Alert 2,
+   rebuilt from scratch for the browser over many years. The simulation and the renderer here descend
+   from that work.
 2. **[RA2WEB](https://www.ra2web.com)**, the Chinese-language operation of Chrono Divide, which gave it
    a Chinese translation and a control panel for mobile devices.
 3. **[huangkaoya/redalert2](https://github.com/huangkaoya/redalert2)**, the version on React and
