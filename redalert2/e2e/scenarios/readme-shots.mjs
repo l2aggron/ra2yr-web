@@ -35,28 +35,24 @@ async function waitForBase(page) {
     }, null, { polling: 250, timeout: 300000 });
 }
 
-function formation(rows, house, offset) {
+function formation(rows, house, offset, gap = 1, depth = 1) {
     return rows.flatMap((row, i) => row.map((name, j) => [
-        name, ['E1', 'E2'].includes(name) ? ObjectType.Infantry : ObjectType.Vehicle,
-        offset + i, j - Math.floor(row.length / 2), house, 5,
+        name, ['E1', 'E2', 'SHK'].includes(name) ? ObjectType.Infantry : ObjectType.Vehicle,
+        offset + i * depth, Math.round((j - (row.length - 1) / 2) * gap), house, 5,
     ]));
 }
 
+// The clearing beside the base of the bot on RiverRam. Gaps keep the hulls apart on the picture.
 async function stageBattle(page, seat) {
-    const { rx, ry } = seat.bot.at;
-    const dx = seat.player.at.rx - rx;
-    const dy = seat.player.at.ry - ry;
-    const step = 9 / Math.hypot(dx, dy);
-    const anchor = { rx: Math.round(rx + dx * step), ry: Math.round(ry + dy * step) };
+    const anchor = { rx: seat.bot.at.rx - 12, ry: seat.bot.at.ry - 3 };
     const allies = formation([
-        ['SREF', 'SREF', 'BFRT', 'SREF', 'SREF'],
-        Array(7).fill('MTNK'), Array(8).fill('E1'),
-    ], 'local', -5);
+        ['SREF', 'SREF', 'BFRT', 'SREF', 'SREF'], ['MTNK', 'MTNK', 'MTNK', 'MTNK', 'MTNK'],
+    ], 'local', -6, 2, 2);
     const defenders = formation([
-        Array(8).fill('E2'), Array(7).fill('HTNK'),
-        ['YTNK', 'LTNK', 'APOC', 'LTNK', 'YTNK'],
-    ], 'enemy', 2);
-    await spawnCast(page, { allies, defenders }, { anchor });
+        ['TTNK', 'HTNK', 'TTNK', 'HTNK', 'TTNK'], ['HTNK', 'APOC', 'SHK', 'APOC', 'HTNK'],
+    ], 'enemy', 1, 2, 2);
+    const infantry = [...formation([Array(8).fill('E1')], 'local', -3), ...formation([Array(6).fill('SHK')], 'enemy', 0)];
+    await spawnCast(page, { allies, defenders, infantry }, { anchor });
 }
 
 async function fireDominator(page, target) {
@@ -76,7 +72,7 @@ export async function run({ page, config, expect, log }) {
     // The menu redraws itself after a resize; a click before that ends on a half-open screen.
     await resizeDevice(page, 1920, 1080);
 
-    async function burst(name, stage, fire) {
+    async function burst(name, stage, fire, count = 8) {
         await page.mouse.move(1800, 150);
         await captionOff(page);
         await selectUnits(page, []);
@@ -117,7 +113,7 @@ export async function run({ page, config, expect, log }) {
         const start = await matchTick(page);
         const time = Date.now();
         if (fire) await fire();
-        for (let i = 1; i <= 8; i++) {
+        for (let i = 1; i <= count; i++) {
             await page.waitForTimeout(Math.max(0, time + i * 300 - Date.now()));
             await page.screenshot({ path: join(config.outDir, `${name}-${i}.png`) });
         }
@@ -131,7 +127,7 @@ export async function run({ page, config, expect, log }) {
         await deployLocalMcv(page);
         await waitForBase(page);
         if (shots.has('skirmish-base')) await burst('skirmish-base');
-        if (shots.has('skirmish-battle')) await burst('skirmish-battle', () => stageBattle(page, seat));
+        if (shots.has('skirmish-battle')) await burst('skirmish-battle', () => stageBattle(page, seat), null, 14);
     }
     if (shots.has('yuri-superweapon')) {
         if (skirmish) await toMenu(page);
