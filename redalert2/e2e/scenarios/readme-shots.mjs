@@ -7,6 +7,7 @@ import { toMenu, toMission } from '../lib/browser.mjs';
 import {
     ObjectType, captionOff, frameCast, revealCast, revealMap, selectUnits, shroudOnScreen, spawnCast,
 } from '../lib/game.mjs';
+import { resizeDevice } from '../lib/layout.mjs';
 import { deployLocalMcv, matchTick, toMatch } from '../lib/match.mjs';
 import { AiDifficulty } from '../../src/game/gameopts/GameOpts.ts';
 import { SuperWeaponType } from '../../src/game/type/SuperWeaponType.ts';
@@ -72,10 +73,8 @@ export async function run({ page, config, expect, log }) {
     const shots = new Set(process.env.E2E_SHOTS?.split(',').map(s => s.trim()) ?? names);
     for (const name of shots) expect(names.includes(name), 'AC-9 known frame name', name);
     await mkdir(config.outDir, { recursive: true });
-    const session = await page.context().newCDPSession(page);
-    await session.send('Emulation.setDeviceMetricsOverride', {
-        width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false,
-    });
+    // The menu redraws itself after a resize; a click before that ends on a half-open screen.
+    await resizeDevice(page, 1920, 1080);
 
     async function burst(name, stage, fire) {
         await page.mouse.move(1800, 150);
