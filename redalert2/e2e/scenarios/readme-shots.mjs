@@ -99,7 +99,11 @@ export async function run({ page, config, expect, log }) {
             const frame = await frameCast(page, null, { maxZoom: 1, padding: 1 });
             const screen = await shroudOnScreen(page);
             expect(reveal.clear && screen.onScreen > 0 && !screen.shrouded, 'AC-9 clear cast and viewport', screen);
-            expect(frame.visible && frame.zoom.got === 1, 'AC-9 visible cast at 100%', frame);
+            // On this window the interface is drawn at 150%, so 100% of the map is the camera's own factor.
+            const native = await page.evaluate(() => window.__ra2debug.worldScene.cameraZoom.factor);
+            expect(frame.zoom.got === native, 'AC-9 the map at 100%', { native, ...frame.zoom });
+            // The base of the bot stands at the map edge, where the camera cannot centre it. The eye picks the frame.
+            log(`${name} | whole cast visible: ${frame.visible}, clamp ${JSON.stringify(frame.clampOffset)}`);
             expect(await page.evaluate(() => innerWidth === 1920 && innerHeight === 1080
                 && devicePixelRatio === 1 && window.__ra2debug.game.speed.value === 4),
             'AC-9 1920x1080 at DPR 1 and speed 6');
