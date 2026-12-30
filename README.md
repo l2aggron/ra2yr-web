@@ -199,7 +199,8 @@ The history of this repository keeps the commits of the parent. To see what was 
   [Bun](https://bun.sh), [quadtree-ts](https://github.com/timohausmann/quadtree-ts),
   [js-logger](https://github.com/jonnyreeves/js-logger) and [7-Zip](https://www.7-zip.org).
 
-The code is written with AI and directed by a human. [AI-USE.md](AI-USE.md) says which model did what.
+The code is written with AI and directed by a human. [AI-USE.md](AI-USE.md) says which model did what, here
+and in the project before this one.
 
 ## Licence and disclaimer
 
